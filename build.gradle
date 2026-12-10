@@ -1,0 +1,50 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.17.21'
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base { archivesName = project.archives_base_name }
+
+repositories {
+    maven { url = 'https://maven.fabricmc.net/' }
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('fabric.mod.json') { expand 'version': project.version }
+}
+
+java {
+    withSourcesJar()
+}
+
+// Automatische Prüfung im echten Spiel: ./gradlew runClientGameTest (öffnet kurz ein Minecraft-Fenster, legt eine Testwelt an,
+// sammelt Chunks, rendert ein Bild und macht einen Screenshot der Karte).
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'insel_karte_test'
+        enableGameTests = false
+        enableClientGameTests = true
+        eula = true
+    }
+}
+
+tasks.withType(JavaCompile).configureEach { options.release = 25 }
+
+// Prüft den Kern ohne Minecraft (Speichern, Laden, Bild zeichnen): ./gradlew selbsttest
+tasks.register('selbsttest', JavaExec) {
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'de.ccinsel.karte.kern.Selbsttest'
+    args layout.buildDirectory.dir('selbsttest').get().asFile.absolutePath
+}

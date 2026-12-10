@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "insel_karte_test",
+  "version": "1.0.0",
+  "name": "Insel Karte Test",
+  "environment": "client",
+  "entrypoints": { "fabric-client-gametest": ["de.ccinsel.karte.test.KarteClientTest"] },
+  "depends": { "insel_karte": "*" }
+}

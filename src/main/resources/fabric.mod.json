@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "insel_karte",
+  "version": "${version}",
+  "name": "Insel Karte",
+  "description": "Merkt sich beim Spielen die Oberfläche der Welt und rendert gewählte Ausschnitte als hochauflösendes Bild.",
+  "authors": ["Insel"],
+  "environment": "client",
+  "entrypoints": { "client": ["de.ccinsel.karte.KarteMod"] },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

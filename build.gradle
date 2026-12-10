@@ -28,12 +28,12 @@ java {
     withSourcesJar()
 }
 
-// Automatische Prüfung im echten Spiel: ./gradlew runClientGameTest (öffnet kurz ein Minecraft-Fenster, legt eine Testwelt an,
-// sammelt Chunks, rendert ein Bild und macht einen Screenshot der Karte).
+// Automated test in the real game: ./gradlew runClientGameTest (briefly opens a Minecraft window, creates a test world,
+// scans chunks, renders an image and takes screenshots of the map).
 fabricApi {
     configureTests {
         createSourceSet = true
-        modId = 'insel_karte_test'
+        modId = 'high_resolution_map_picture_test'
         enableGameTests = false
         enableClientGameTests = true
         eula = true
@@ -42,9 +42,9 @@ fabricApi {
 
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
 
-// Prüft den Kern ohne Minecraft (Speichern, Laden, Bild zeichnen): ./gradlew selbsttest
-tasks.register('selbsttest', JavaExec) {
+// Tests the core without Minecraft (saving, loading, drawing an image): ./gradlew selfTest
+tasks.register('selfTest', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath
-    mainClass = 'de.ccinsel.karte.kern.Selbsttest'
-    args layout.buildDirectory.dir('selbsttest').get().asFile.absolutePath
+    mainClass = 'io.github.josuam.highresmap.core.SelfTest'
+    args layout.buildDirectory.dir('selftest').get().asFile.absolutePath
 }

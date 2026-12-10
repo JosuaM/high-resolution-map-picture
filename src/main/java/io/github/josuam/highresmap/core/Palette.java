@@ -1,0 +1,81 @@
+package io.github.josuam.highresmap.core;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * The palette of one world: which textures exist and how they are treated. Every map column only refers to this table with a
+ * small id. The palette only ever grows (ids stay valid forever) and is stored as a text file.
+ */
+public final class Palette {
+    /** The block covers everything below it (no need to look further down). */
+    public static final int OPAQUE = 1;
+    /** Water: gets darker and more opaque with depth. */
+    public static final int WATER = 2;
+    /** Leaves: the texture has holes but is drawn as a closed surface. */
+    public static final int LEAVES = 4;
+
+    /** One entry; {@code texture} is the file below {@code textures/} without extension, e.g. {@code minecraft/block/grass_block_top}. */
+    public record Entry(String texture, int flags, int average, String blockName) {
+        public boolean isOpaque() { return (flags & OPAQUE) != 0; }
+        public boolean isWater() { return (flags & WATER) != 0; }
+        public boolean isLeaves() { return (flags & LEAVES) != 0; }
+    }
+
+    private final Path file;
+    /** Read without a lock (several drawing threads); written rarely, under the lock of {@link #idFor}. */
+    private final List<Entry> entries = new CopyOnWriteArrayList<>();
+    private final Map<String, Integer> ids = new HashMap<>();
+
+    public Palette(Path file) throws IOException {
+        this.file = file;
+        entries.add(null); // id 0 = empty
+        if (Files.isRegularFile(file)) {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String[] parts = line.split("\t", -1);
+                if (parts.length < 4) { entries.add(null); continue; } // still occupy the id
+                try {
+                    Entry e = new Entry(parts[0], Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), parts[3]);
+                    entries.add(e);
+                    ids.put(key(e.texture, e.flags), entries.size() - 1);
+                } catch (NumberFormatException ignored) {
+                    // Skip a damaged line, but keep its id occupied so that all following ids stay correct.
+                    entries.add(null);
+                }
+            }
+        }
+    }
+
+    private static String key(String texture, int flags) { return texture + "|" + flags; }
+
+    /** Returns the id of the entry and creates it if needed. The id fits into 15 bits; 0 means the palette is full. */
+    public synchronized int idFor(String texture, int flags, int average, String blockName) {
+        Integer existing = ids.get(key(texture, flags));
+        if (existing != null) return existing;
+        if (entries.size() >= Short.MAX_VALUE) return 0;
+        entries.add(new Entry(texture, flags, average, blockName));
+        int id = entries.size() - 1;
+        ids.put(key(texture, flags), id);
+        try {
+            Files.createDirectories(file.getParent());
+            String line = texture + "\t" + flags + "\t" + average + "\t" + blockName.replace('\t', ' ') + "\n";
+            Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException ignored) {
+            // Only persisting failed; the entry exists in memory. The next new entry tries again.
+        }
+        return id;
+    }
+
+    public Entry get(int id) {
+        return id > 0 && id < entries.size() ? entries.get(id) : null;
+    }
+
+    public int size() { return entries.size(); }
+}

@@ -1,0 +1,170 @@
+package io.github.josuam.highresmap.core;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
+
+/**
+ * The folder of one world (a server or a single-player world): palette, textures and the map tiles of all dimensions.
+ * Only a limited number of tiles stay in memory; older ones are written out first if they were modified.
+ */
+public final class MapStore {
+    private static final Pattern TILE_FILE = Pattern.compile("r\\.(-?\\d+)\\.(-?\\d+)\\.hrm");
+
+    private final Path root;
+    public final Palette palette;
+    private final int maxTiles;
+    private final Map<String, Region> cache = new LinkedHashMap<>(32, 0.75f, true);
+
+    public MapStore(Path root, int maxTiles) throws IOException {
+        this.root = root;
+        this.maxTiles = Math.max(4, maxTiles);
+        Files.createDirectories(root);
+        this.palette = new Palette(root.resolve("palette.txt"));
+    }
+
+    public Path root() { return root; }
+
+    /** Turns a dimension name like {@code minecraft:overworld} into a folder name. */
+    public static String folderName(String dimension) { return dimension.replaceAll("[^A-Za-z0-9_.-]", "_"); }
+
+    public Path textureFile(String texture) { return root.resolve("textures").resolve(texture + ".png"); }
+
+    private Path tileFile(String dim, int rx, int rz) {
+        return root.resolve(folderName(dim)).resolve("r." + rx + "." + rz + ".hrm");
+    }
+
+    private static String key(String dim, int rx, int rz) { return dim + "/" + rx + "/" + rz; }
+
+    /** Loads the tile, or creates it if {@code create} is set; otherwise {@code null} if there is none yet. */
+    public synchronized Region region(String dim, int rx, int rz, boolean create) {
+        String k = key(dim, rx, rz);
+        Region r = cache.get(k);
+        if (r != null) return r;
+        Path file = tileFile(dim, rx, rz);
+        if (Files.isRegularFile(file)) {
+            try {
+                r = Region.read(file, rx, rz);
+            } catch (IOException e) {
+                // Damaged file: set it aside and start over so that recording does not fail for good.
+                try { Files.move(file, file.resolveSibling(file.getFileName() + ".broken"), StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) { /* nothing to rescue */ }
+                r = null;
+            }
+        }
+        if (r == null && create) r = new Region(rx, rz);
+        if (r == null) return null;
+        cache.put(k, r);
+        evict();
+        return r;
+    }
+
+    /**
+     * Reads a tile for drawing only: if it is already in memory, that one is used; otherwise the file is read
+     * <b>without the shared lock</b> and not cached. This way a large image never blocks the recording that runs on the game
+     * tick. {@code null} if the tile does not exist.
+     */
+    public Region readRegion(String dim, int rx, int rz) {
+        Region r;
+        synchronized (this) { r = cache.get(key(dim, rx, rz)); }
+        if (r != null) return r;
+        Path file = tileFile(dim, rx, rz);
+        if (!Files.isRegularFile(file)) return null;
+        try {
+            return Region.read(file, rx, rz);
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    /** The change counter of a tile that is already in memory (without loading it); otherwise -1. */
+    public synchronized int cachedVersion(String dim, int rx, int rz) {
+        Region r = cache.get(key(dim, rx, rz));
+        return r == null ? -1 : r.version;
+    }
+
+    private void evict() {
+        while (cache.size() > maxTiles) {
+            var it = cache.entrySet().iterator();
+            var oldest = it.next();
+            if (oldest.getValue().dirty) {
+                // Prefer evicting an unmodified tile: writing takes time and would otherwise block the game tick.
+                for (var candidate : cache.entrySet()) {
+                    if (!candidate.getValue().dirty) { oldest = candidate; break; }
+                }
+            }
+            Region r = oldest.getValue();
+            if (r.dirty) {
+                try {
+                    r.write(tileFile(dimensionOf(oldest.getKey()), r.rx, r.rz));
+                } catch (IOException e) {
+                    // Cannot be saved: keep it in memory (otherwise the data would be lost) and exceed the limit.
+                    return;
+                }
+            }
+            cache.remove(oldest.getKey());
+        }
+    }
+
+    private static String dimensionOf(String key) {
+        int b = key.lastIndexOf('/');
+        int a = key.lastIndexOf('/', b - 1);
+        return key.substring(0, a);
+    }
+
+    /** Writes all modified tiles. Returns how many were written. */
+    public int saveAll() {
+        List<Map.Entry<String, Region>> snapshot;
+        synchronized (this) {
+            snapshot = new ArrayList<>(cache.entrySet());
+        }
+        int written = 0;
+        for (var e : snapshot) {
+            Region r = e.getValue();
+            if (!r.dirty) continue;
+            try {
+                r.write(tileFile(dimensionOf(e.getKey()), r.rx, r.rz));
+                written++;
+            } catch (IOException ignored) {
+                // Stays dirty; the next pass tries again.
+            }
+        }
+        return written;
+    }
+
+    /** All tiles of a dimension that are on disk or in memory: {rx, rz}. */
+    public List<int[]> regions(String dim) {
+        List<int[]> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Path folder = root.resolve(folderName(dim));
+        if (Files.isDirectory(folder)) {
+            try (Stream<Path> files = Files.list(folder)) {
+                for (Path p : (Iterable<Path>) files::iterator) {
+                    Matcher m = TILE_FILE.matcher(p.getFileName().toString());
+                    if (m.matches()) {
+                        int rx = Integer.parseInt(m.group(1));
+                        int rz = Integer.parseInt(m.group(2));
+                        if (seen.add(rx + "/" + rz)) result.add(new int[] {rx, rz});
+                    }
+                }
+            } catch (IOException ignored) {
+                // Folder not readable: only the tiles in memory.
+            }
+        }
+        synchronized (this) {
+            for (Region r : cache.values()) {
+                if (seen.add(r.rx + "/" + r.rz)) result.add(new int[] {r.rx, r.rz});
+            }
+        }
+        return result;
+    }
+}

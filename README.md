@@ -1,42 +1,40 @@
-# Insel Karte
+# High Resolution Map Picture
 
-Clientseitige Fabric-Mod für Minecraft Java (26.3). Sie merkt sich beim Spielen die **Oberfläche** der Welt (so, wie man sie von oben sieht) und rendert gewählte Ausschnitte als hochauflösendes PNG, viel schärfer als ein normaler Karten-Export.
+A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. While you play, it remembers the surface of the world as seen from above and shows it as an overview map. Select any rectangle and render it as a high-resolution PNG image, up to 128 pixels per block, with the real block textures, relief, shadows and translucent water.
 
-*Client-side Fabric mod. It remembers the surface of the world as seen from above and renders selected areas as high-resolution PNG images.*
+## What it does and does not do
 
-## Was die Mod tut und nicht tut
+- **Client only.** `"environment": "client"`, there is no server part.
+- **No network code.** The source contains no HTTP, no sockets and no packets. Nothing is sent anywhere.
+- **No mixins.** It does not interfere with the connection to the server or with the game; it only reads chunks the client has already loaded.
+- **Surface only.** It stores what you see from above (plus see-through layers like water, plants and glass). No caves, no interiors, no ores, no seeing through walls.
+- **2D from above only.**
+- Data is stored locally in `<Minecraft>/high-resolution-map-picture/`, exports in `<Minecraft>/high-resolution-map-picture/exports/`.
 
-- **Nur Client.** `"environment": "client"`, es gibt keinen Server-Teil.
-- **Kein Netzwerk.** Der Quelltext enthält keinen Netzwerkcode (kein HTTP, keine Sockets, keine Pakete). Es wird nichts gesendet, auch nicht an den Entwickler.
-- **Keine Mixins.** Die Mod greift nicht in die Kommunikation mit dem Server oder in das Spiel ein, sie liest nur geladene Chunks.
-- **Nur die Oberfläche.** Gespeichert wird, was man von oben sieht (dazu durchsichtige Schichten wie Wasser, Pflanzen, Glas). Keine Höhlen, keine Innenräume, keine Erze, kein Blick durch Wände.
-- **Nur 2D von oben.**
-- Daten liegen lokal unter `<Minecraft>/insel-karte/`, Exporte unter `<Minecraft>/insel-karte/exporte/`.
+## Usage
 
-## Bedienung
+- Press **K** (rebindable) or type `/map` to open the overview. Dark areas have not been visited yet.
+- Drag with the left mouse button to move, scroll to zoom, drag with the right mouse button to select a rectangle.
+- "Render image" saves the rectangle as a PNG (2 to 128 pixels per block) together with a `.json` file of the same name (coordinates, scale).
+- Without a mouse: `/map render x1 z1 x2 z2 [pixels per block]` and `/map folder`.
+- Settings (resolution, shadow strength and length) are stored in `config/high-resolution-map-picture.properties`.
 
-- Taste **K** (änderbar) oder `/karte` öffnet die Übersicht. Dunkel = noch nicht besucht.
-- Linke Maustaste ziehen = verschieben, Mausrad = zoomen, rechte Maustaste ziehen = Rechteck wählen.
-- „Bild rendern“ speichert das Rechteck als PNG (2 bis 128 Pixel pro Block) mit gleichnamiger `.json` (Koordinaten, Maßstab).
-- Ohne Maus: `/karte rendern x1 z1 x2 z2 [Pixel pro Block]`, `/karte ordner`.
-- Einstellungen (Schattenstärke und -länge, Auflösung) liegen in `config/insel-karte.properties`.
+## Requirements
 
-## Voraussetzungen
+Minecraft Java 26.3, Fabric Loader 0.19.5 or newer, Fabric API and Java 25.
 
-Minecraft Java 26.3, Fabric Loader ab 0.19.5, Fabric API, Java 25.
-
-## Selbst bauen
+## Building
 
 ```
-./gradlew jar
+./gradlew build
 ```
 
-Die JAR liegt danach unter `build/libs/`. Der Kern (`de.ccinsel.karte.kern`) kommt ohne Minecraft-Klassen aus und hat einen Selbsttest: `./gradlew selbsttest`.
+The jar ends up in `build/libs/`. The core (`io.github.josuam.highresmap.core`) needs no Minecraft classes and has a self test: `./gradlew selfTest`.
 
-## Lizenz
+## License
 
-MIT, siehe [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
 
 ---
 
-Dieses Repository wird automatisch aus dem Entwicklungsstand gespiegelt. Jede Änderung an der Mod erscheint hier als neuer Commit.
+This repository is mirrored automatically from the development tree. Every change to the mod appears here as a new commit.

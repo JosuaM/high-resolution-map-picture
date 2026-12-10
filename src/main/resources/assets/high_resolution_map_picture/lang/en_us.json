@@ -1,0 +1,47 @@
+{
+  "key.high_resolution_map_picture.open": "Open map",
+  "key.category.high_resolution_map_picture.map": "High Resolution Map Picture",
+
+  "high_resolution_map_picture.title": "High Resolution Map Picture",
+  "high_resolution_map_picture.button.render": "Render image",
+  "high_resolution_map_picture.button.resolution": "Resolution: %s px/block",
+  "high_resolution_map_picture.button.settings": "Settings",
+  "high_resolution_map_picture.button.visible_area": "Visible area",
+  "high_resolution_map_picture.button.clear": "Clear selection",
+  "high_resolution_map_picture.button.folder": "Open folder",
+  "high_resolution_map_picture.button.cancel": "Cancel",
+
+  "high_resolution_map_picture.screen.no_world": "No world open.",
+  "high_resolution_map_picture.screen.hint": "Hold the right mouse button and drag to select an area",
+  "high_resolution_map_picture.screen.selection": "Selection X %s to %s, Z %s to %s  ·  %s × %s blocks  →  %s × %s pixels (%s MP)",
+  "high_resolution_map_picture.screen.selection_invalid": "Selection X %s to %s, Z %s to %s  ·  %s × %s blocks  →  %s × %s pixels (%s MP)  ·  not possible (see message when rendering)",
+
+  "high_resolution_map_picture.status.starting": "Drawing image …",
+  "high_resolution_map_picture.status.rendering": "Drawing image: %s %%",
+  "high_resolution_map_picture.status.done": "Done: %s (%s × %s, %s MB)",
+  "high_resolution_map_picture.status.failed": "Failed: %s",
+  "high_resolution_map_picture.status.cancelled": "Cancelled.",
+
+  "high_resolution_map_picture.msg.prefixed": "High Resolution Map Picture: %s",
+  "high_resolution_map_picture.msg.no_world": "High Resolution Map Picture: You are not in a world right now.",
+  "high_resolution_map_picture.msg.already_rendering": "High Resolution Map Picture: An image is already being drawn. Wait until it is finished.",
+  "high_resolution_map_picture.msg.drawing": "High Resolution Map Picture: Drawing %s × %s pixels …",
+  "high_resolution_map_picture.msg.done": "High Resolution Map Picture: Done. %s × %s pixels, %s MB: %s",
+  "high_resolution_map_picture.msg.failed": "High Resolution Map Picture: Image failed: %s",
+  "high_resolution_map_picture.msg.folder_failed": "High Resolution Map Picture: Could not open the folder: %s",
+
+  "high_resolution_map_picture.problem.resolution": "The resolution must be between 1 and 128 pixels per block.",
+  "high_resolution_map_picture.problem.too_large": "The image would be %s × %s pixels, which is larger than the PNG format allows. Choose fewer pixels per block.",
+  "high_resolution_map_picture.problem.memory": "Not enough memory for %s × %s pixels (about %s MB needed, Minecraft has %s MB). Give Minecraft more RAM in the launcher or choose a smaller area.",
+  "high_resolution_map_picture.problem.out_of_memory": "Not enough memory for this area.",
+
+  "high_resolution_map_picture.settings.title": "High Resolution Map Picture: Settings",
+  "high_resolution_map_picture.settings.heading": "Map settings",
+  "high_resolution_map_picture.settings.resolution": "Resolution: %s",
+  "high_resolution_map_picture.settings.shadow_strength": "Shadow strength: %s",
+  "high_resolution_map_picture.settings.shadow_length": "Shadow length: %s",
+  "high_resolution_map_picture.settings.off": "off",
+  "high_resolution_map_picture.settings.reset": "Reset",
+  "high_resolution_map_picture.settings.done": "Done",
+  "high_resolution_map_picture.settings.hint": "Shadow length: 1.00× = sun at 45°, larger = longer shadows"
+}

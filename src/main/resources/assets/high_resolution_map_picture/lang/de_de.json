@@ -1,0 +1,47 @@
+{
+  "key.high_resolution_map_picture.open": "Karte öffnen",
+  "key.category.high_resolution_map_picture.map": "High Resolution Map Picture",
+
+  "high_resolution_map_picture.title": "High Resolution Map Picture",
+  "high_resolution_map_picture.button.render": "Bild rendern",
+  "high_resolution_map_picture.button.resolution": "Auflösung: %s px/Block",
+  "high_resolution_map_picture.button.settings": "Einstellungen",
+  "high_resolution_map_picture.button.visible_area": "Sichtbarer Bereich",
+  "high_resolution_map_picture.button.clear": "Auswahl weg",
+  "high_resolution_map_picture.button.folder": "Ordner öffnen",
+  "high_resolution_map_picture.button.cancel": "Abbrechen",
+
+  "high_resolution_map_picture.screen.no_world": "Keine Welt geöffnet.",
+  "high_resolution_map_picture.screen.hint": "Rechte Maustaste gedrückt halten und ziehen: Ausschnitt wählen",
+  "high_resolution_map_picture.screen.selection": "Auswahl X %s bis %s, Z %s bis %s  ·  %s × %s Blöcke  →  %s × %s Pixel (%s MP)",
+  "high_resolution_map_picture.screen.selection_invalid": "Auswahl X %s bis %s, Z %s bis %s  ·  %s × %s Blöcke  →  %s × %s Pixel (%s MP)  ·  geht nicht (Meldung beim Rendern)",
+
+  "high_resolution_map_picture.status.starting": "Bild wird gezeichnet …",
+  "high_resolution_map_picture.status.rendering": "Bild wird gezeichnet: %s %%",
+  "high_resolution_map_picture.status.done": "Fertig: %s (%s × %s, %s MB)",
+  "high_resolution_map_picture.status.failed": "Fehlgeschlagen: %s",
+  "high_resolution_map_picture.status.cancelled": "Abgebrochen.",
+
+  "high_resolution_map_picture.msg.prefixed": "High Resolution Map Picture: %s",
+  "high_resolution_map_picture.msg.no_world": "High Resolution Map Picture: Du bist gerade in keiner Welt.",
+  "high_resolution_map_picture.msg.already_rendering": "High Resolution Map Picture: Es läuft schon ein Bild. Warte, bis es fertig ist.",
+  "high_resolution_map_picture.msg.drawing": "High Resolution Map Picture: Zeichne %s × %s Pixel …",
+  "high_resolution_map_picture.msg.done": "High Resolution Map Picture: Fertig. %s × %s Pixel, %s MB: %s",
+  "high_resolution_map_picture.msg.failed": "High Resolution Map Picture: Bild fehlgeschlagen: %s",
+  "high_resolution_map_picture.msg.folder_failed": "High Resolution Map Picture: Ordner konnte nicht geöffnet werden: %s",
+
+  "high_resolution_map_picture.problem.resolution": "Die Auflösung muss zwischen 1 und 128 Pixeln pro Block liegen.",
+  "high_resolution_map_picture.problem.too_large": "Das Bild wäre %s × %s Pixel groß und damit größer als das PNG-Format erlaubt. Wähle weniger Pixel pro Block.",
+  "high_resolution_map_picture.problem.memory": "Für %s × %s Pixel fehlt Arbeitsspeicher (nötig etwa %s MB, Minecraft hat %s MB). Gib Minecraft im Launcher mehr RAM oder wähle einen kleineren Ausschnitt.",
+  "high_resolution_map_picture.problem.out_of_memory": "Zu wenig Arbeitsspeicher für diesen Ausschnitt.",
+
+  "high_resolution_map_picture.settings.title": "High Resolution Map Picture: Einstellungen",
+  "high_resolution_map_picture.settings.heading": "Einstellungen der Karte",
+  "high_resolution_map_picture.settings.resolution": "Auflösung: %s",
+  "high_resolution_map_picture.settings.shadow_strength": "Schattenstärke: %s",
+  "high_resolution_map_picture.settings.shadow_length": "Schattenlänge: %s",
+  "high_resolution_map_picture.settings.off": "aus",
+  "high_resolution_map_picture.settings.reset": "Zurücksetzen",
+  "high_resolution_map_picture.settings.done": "Fertig",
+  "high_resolution_map_picture.settings.hint": "Schattenlänge: 1,00× = Sonne im 45°-Winkel, größer = längere Schatten"
+}

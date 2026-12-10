@@ -1,0 +1,113 @@
+package io.github.josuam.highresmap.core;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.InflaterInputStream;
+
+/**
+ * A map tile of 512 × 512 blocks. Each column (x, z) holds up to three layers from top to bottom: see-through things on top
+ * (water, grass, glass) and, at the very bottom, the block that covers everything. A layer consists of a palette id
+ * (0 = empty), a height and a tint (grass, water and leaves are coloured by biome).
+ */
+public final class Region {
+    public static final int SIZE = 512;
+    public static final int CELLS = SIZE * SIZE;
+    public static final int LAYERS = 3;
+    private static final int MAGIC = 0x48524D31; // "HRM1"
+
+    public final int rx;
+    public final int rz;
+    public final short[][] paletteId = new short[LAYERS][CELLS];
+    public final short[][] height = new short[LAYERS][CELLS];
+    public final int[][] tint = new int[LAYERS][CELLS];
+    /** Counter that increases on every change (the map view reloads its images when it changes). */
+    public volatile int version;
+    /** {@code true} while there are changes that have not been written to disk yet. */
+    public volatile boolean dirty;
+
+    public Region(int rx, int rz) {
+        this.rx = rx;
+        this.rz = rz;
+    }
+
+    public static int index(int x, int z) { return (z & (SIZE - 1)) * SIZE + (x & (SIZE - 1)); }
+
+    public boolean isKnown(int i) { return paletteId[0][i] != 0 || paletteId[1][i] != 0 || paletteId[2][i] != 0; }
+
+    /**
+     * The height that counts for relief and shadows: the water surface for water (flat), otherwise the top of the lowest block
+     * (plants on top do not count). {@link Short#MIN_VALUE} without data.
+     */
+    public int surfaceHeight(int i, Palette palette) {
+        if (paletteId[0][i] != 0) {
+            Palette.Entry top = palette.get(paletteId[0][i]);
+            if (top != null && top.isWater()) return height[0][i];
+        }
+        for (int layer = LAYERS - 1; layer >= 0; layer--) if (paletteId[layer][i] != 0) return height[layer][i];
+        return Short.MIN_VALUE;
+    }
+
+    /** Replaces one column. Returns {@code true} if anything changed. */
+    public boolean set(int i, short[] ids, short[] heights, int[] tints) {
+        boolean changed = false;
+        for (int layer = 0; layer < LAYERS; layer++) {
+            if (paletteId[layer][i] != ids[layer] || height[layer][i] != heights[layer] || tint[layer][i] != tints[layer]) {
+                paletteId[layer][i] = ids[layer];
+                height[layer][i] = heights[layer];
+                tint[layer][i] = tints[layer];
+                changed = true;
+            }
+        }
+        if (changed) {
+            dirty = true;
+            version++;
+        }
+        return changed;
+    }
+
+    public synchronized void write(Path target) throws IOException {
+        // Reset first: changes made while writing set the flag again and are not lost.
+        dirty = false;
+        try {
+            writeFile(target);
+        } catch (IOException | RuntimeException e) {
+            dirty = true;
+            throw e;
+        }
+    }
+
+    private void writeFile(Path target) throws IOException {
+        Files.createDirectories(target.getParent());
+        Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new DeflaterOutputStream(Files.newOutputStream(temp)), 1 << 16))) {
+            out.writeInt(MAGIC);
+            out.writeInt(rx);
+            out.writeInt(rz);
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeShort(paletteId[l][i]);
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeShort(height[l][i]);
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeInt(tint[l][i]);
+        }
+        Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    public static Region read(Path source, int rx, int rz) throws IOException {
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new InflaterInputStream(Files.newInputStream(source)), 1 << 16))) {
+            if (in.readInt() != MAGIC) throw new IOException("Not a map file: " + source);
+            int x = in.readInt();
+            int z = in.readInt();
+            if (x != rx || z != rz) throw new IOException("Wrong tile in " + source);
+            Region r = new Region(rx, rz);
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.paletteId[l][i] = in.readShort();
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.height[l][i] = in.readShort();
+            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.tint[l][i] = in.readInt();
+            return r;
+        }
+    }
+}

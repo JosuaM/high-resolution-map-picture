@@ -1,0 +1,209 @@
+package io.github.josuam.highresmap;
+
+import io.github.josuam.highresmap.core.MapStore;
+import io.github.josuam.highresmap.core.Region;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+/**
+ * Remembers what you see from above while you play. Newly loaded chunks are read right away; chunks near the player are read
+ * again in turn (so that new buildings reach the map). Each game tick has a small time budget.
+ */
+final class ChunkScanner {
+    private static final long BUDGET_IDLE = 1_000_000L;   // 1 ms per tick for the quiet re-check
+    private static final long BUDGET_NEW = 2_500_000L;    // 2.5 ms per tick while new chunks are waiting
+    private static final long BUDGET_BACKLOG = 6_000_000L; // 6 ms per tick on a large backlog (e.g. after teleporting)
+    private static final int BACKLOG_FROM = 24;           // this many waiting chunks count as a backlog
+    private static final int REFRESH_RADIUS = 32;         // chunks around the player that are checked for changes all the time
+    private static final int REFRESH_INTERVAL = 100;      // rebuild the list every 5 seconds
+    private static final int FULL_READ_AFTER_TICKS = 3600; // read a chunk completely again at least every 3 minutes
+
+    private final MapStore store;
+    private final PaletteBuilder palette;
+    private final ArrayDeque<ChunkPos> queue = new ArrayDeque<>();
+    private final Set<Long> queued = new HashSet<>();
+    private List<ChunkPos> refreshList = new ArrayList<>();
+    private int refreshPos;
+    private ChunkPos listCenter;
+    private int lastListBuild;
+    /** Per chunk: fingerprint of the surface at the last read and the tick of that read. Game thread only. */
+    private final Map<Long, long[]> state = new HashMap<>();
+    private int ticks;
+    private String dimension = "";
+    private long scanned;
+    private int reportedErrors;
+
+    ChunkScanner(MapStore store) {
+        this.store = store;
+        this.palette = new PaletteBuilder(store);
+    }
+
+    long scannedChunks() { return scanned; }
+
+    String dimension() { return dimension; }
+
+    void dimensionChanged(String dim) {
+        if (dim.equals(dimension)) return;
+        dimension = dim;
+        queue.clear();
+        queued.clear();
+        refreshList = new ArrayList<>();
+        refreshPos = 0;
+        ticks = 0;
+        lastListBuild = 0;
+        listCenter = null;
+        state.clear();
+    }
+
+    void chunkLoaded(ChunkPos pos) {
+        state.remove(pos.pack()); // a freshly loaded chunk is always read completely
+        if (queued.add(pos.pack())) queue.add(pos);
+    }
+
+    /**
+     * Called once per game tick. New chunks come first (with more time on a large backlog); the rest of the budget is used to
+     * check in turn whether the loaded chunks have changed. Unchanged chunks cost almost nothing.
+     */
+    void tick(Minecraft mc, ClientLevel level) {
+        if (mc.player == null) return;
+        ticks++;
+        ChunkPos here = mc.player.chunkPosition();
+        boolean listDone = refreshPos >= refreshList.size();
+        boolean movedAway = listCenter == null || Math.abs(here.x() - listCenter.x()) >= 4 || Math.abs(here.z() - listCenter.z()) >= 4;
+        // A new round only starts after a pause; whoever walked far gets a list around the new place right away.
+        if (movedAway || (listDone && ticks - lastListBuild >= REFRESH_INTERVAL) || ticks - lastListBuild >= 6 * REFRESH_INTERVAL) buildRefreshList(mc, level);
+
+        long start = System.nanoTime();
+        long budget = queue.size() >= BACKLOG_FROM ? BUDGET_BACKLOG : queue.isEmpty() ? BUDGET_IDLE : BUDGET_NEW;
+        long end = start + budget;
+        while (System.nanoTime() < end && !queue.isEmpty()) {
+            ChunkPos p = queue.poll();
+            queued.remove(p.pack());
+            safeRead(mc, level, p, true);
+        }
+        // Use the rest of the budget to re-check in turn (near before far).
+        while (System.nanoTime() < end && refreshPos < refreshList.size()) {
+            safeRead(mc, level, refreshList.get(refreshPos++), false);
+        }
+    }
+
+    /** An error in one chunk must never crash the game tick (and with it the game). */
+    private void safeRead(Minecraft mc, ClientLevel level, ChunkPos p, boolean fresh) {
+        try {
+            readChunk(mc, level, p, fresh);
+        } catch (RuntimeException e) {
+            if (reportedErrors++ < 5) HighResMapClient.LOG.warn("Could not scan chunk {}", p, e);
+        }
+    }
+
+    private void buildRefreshList(Minecraft mc, ClientLevel level) {
+        ChunkPos center = mc.player.chunkPosition();
+        List<ChunkPos> list = new ArrayList<>();
+        Set<Long> present = new HashSet<>();
+        for (int dz = -REFRESH_RADIUS; dz <= REFRESH_RADIUS; dz++) {
+            for (int dx = -REFRESH_RADIUS; dx <= REFRESH_RADIUS; dx++) {
+                ChunkPos p = new ChunkPos(center.x() + dx, center.z() + dz);
+                ChunkAccess c = level.getChunk(p.x(), p.z(), ChunkStatus.FULL, false);
+                if (c instanceof LevelChunk) { list.add(p); present.add(p.pack()); }
+            }
+        }
+        list.sort(Comparator.comparingInt(p -> (p.x() - center.x()) * (p.x() - center.x()) + (p.z() - center.z()) * (p.z() - center.z())));
+        state.keySet().retainAll(present); // forget unloaded chunks
+        refreshList = list;
+        refreshPos = 0;
+        listCenter = center;
+        lastListBuild = ticks;
+    }
+
+    private void readChunk(Minecraft mc, ClientLevel level, ChunkPos p, boolean fresh) {
+        ChunkAccess access = level.getChunk(p.x(), p.z(), ChunkStatus.FULL, false);
+        if (!(access instanceof LevelChunk chunk)) return;
+        int minY = level.getMinY();
+        int maxY = minY + level.getHeight() - 1;
+        boolean hasCeiling = level.dimensionType().hasCeiling();
+        int playerY = mc.player != null ? (int) mc.player.getY() : maxY;
+        int upperLimit = hasCeiling ? Math.min(maxY, playerY + 6) : maxY; // Nether: the floor below the player, not the ceiling
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+
+        // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
+        long fingerprint = 1125899906842597L;
+        for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+                int start = Math.min(upperLimit, Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz)));
+                pos.set(p.x() * 16 + lx, Math.max(minY, start - 1), p.z() * 16 + lz);
+                fingerprint = fingerprint * 31 + start;
+                fingerprint = fingerprint * 31 + chunk.getBlockState(pos).hashCode();
+            }
+        }
+        long[] previous = state.get(p.pack());
+        boolean full = previous == null || fresh || ticks - previous[1] > FULL_READ_AFTER_TICKS;
+        if (!full && previous[0] == fingerprint) return;
+
+        // A chunk that is already on the map keeps its tints (biomes do not change) as long as block and height are the same.
+        // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything.
+        boolean recomputeTints = previous == null || fresh;
+        Region region = store.region(dimension, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
+        short[] ids = new short[Region.LAYERS];
+        short[] heights = new short[Region.LAYERS];
+        int[] tints = new int[Region.LAYERS];
+        for (int lz = 0; lz < 16; lz++) {
+            for (int lx = 0; lx < 16; lx++) {
+                int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
+                int idx = Region.index(wx, wz);
+                Arrays.fill(ids, (short) 0);
+                Arrays.fill(heights, (short) 0);
+                Arrays.fill(tints, 0);
+                // WORLD_SURFACE is the first free height above the topmost block.
+                int start = Math.min(upperLimit, Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz)));
+                int seeThrough = 0;
+                for (int y = start; y >= minY; y--) {
+                    pos.set(wx, y, wz);
+                    BlockState blockState = chunk.getBlockState(pos);
+                    PaletteBuilder.Info info = palette.info(mc, blockState);
+                    if (info == null) continue;
+                    int layer;
+                    if (info.opaque()) {
+                        layer = Region.LAYERS - 1;
+                    } else {
+                        if (seeThrough >= Region.LAYERS - 1) continue;
+                        // Water under water (and the same plant twice in a row) only counts once.
+                        if (seeThrough > 0 && ids[seeThrough - 1] == info.paletteId()) continue;
+                        layer = seeThrough;
+                    }
+                    int tint;
+                    if (info.tint() == null) {
+                        tint = 0xFFFFFF;
+                    } else if (!recomputeTints && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
+                        tint = region.tint[layer][idx];
+                    } else {
+                        tint = info.tint().colorInWorld(blockState, level, pos) & 0xFFFFFF;
+                    }
+                    ids[layer] = (short) info.paletteId();
+                    heights[layer] = (short) y;
+                    tints[layer] = tint;
+                    if (info.opaque()) break;
+                    seeThrough++;
+                }
+                region.set(idx, ids, heights, tints);
+            }
+        }
+        state.put(p.pack(), new long[] {fingerprint, ticks});
+        scanned++;
+    }
+}

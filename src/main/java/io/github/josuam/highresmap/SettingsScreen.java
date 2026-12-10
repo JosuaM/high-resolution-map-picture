@@ -1,0 +1,89 @@
+package io.github.josuam.highresmap;
+
+import java.util.Locale;
+import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
+
+/** Settings of the map: resolution and shadows of the images. Changes apply immediately and are saved. */
+public final class SettingsScreen extends Screen {
+    private final Screen parent;
+
+    public SettingsScreen(Screen parent) {
+        super(Component.translatable("high_resolution_map_picture.settings.title"));
+        this.parent = parent;
+    }
+
+    /** A slider over whole numbers from {@code min} to {@code max} in steps. */
+    private static final class IntSlider extends AbstractSliderButton {
+        private final String labelKey;
+        private final int min, max, step;
+        private final IntFunction<String> valueText;
+        private final IntConsumer onChange;
+
+        IntSlider(int x, int y, int width, String labelKey, int min, int max, int step, int start, IntFunction<String> valueText, IntConsumer onChange) {
+            super(x, y, width, 20, Component.empty(), (double) (start - min) / (max - min));
+            this.labelKey = labelKey;
+            this.min = min;
+            this.max = max;
+            this.step = step;
+            this.valueText = valueText;
+            this.onChange = onChange;
+            updateMessage();
+        }
+
+        private int current() {
+            int v = min + (int) Math.round(value * (max - min) / step) * step;
+            return Math.max(min, Math.min(max, v));
+        }
+
+        @Override protected void updateMessage() { setMessage(Component.translatable(labelKey, valueText.apply(current()))); }
+
+        @Override protected void applyValue() { onChange.accept(current()); }
+    }
+
+    @Override
+    protected void init() {
+        int w = Math.min(260, width - 20);
+        int x = (width - w) / 2;
+        int y = height / 2 - 62;
+        int steps = Settings.RESOLUTIONS.length;
+        addRenderableWidget(new IntSlider(x, y, w, "high_resolution_map_picture.settings.resolution", 0, steps - 1, 1, indexOf(Settings.pixelsPerBlock),
+                i -> Settings.RESOLUTIONS[i] + " px/block", i -> Settings.pixelsPerBlock = Settings.RESOLUTIONS[i]));
+        addRenderableWidget(new IntSlider(x, y + 26, w, "high_resolution_map_picture.settings.shadow_strength", 0, 100, 5, Settings.shadowStrength,
+                v -> v == 0 ? Component.translatable("high_resolution_map_picture.settings.off").getString() : v + " %", v -> Settings.shadowStrength = v));
+        addRenderableWidget(new IntSlider(x, y + 52, w, "high_resolution_map_picture.settings.shadow_length", 10, 400, 5, Settings.shadowLength,
+                v -> String.format(Locale.ROOT, "%.2f", v / 100.0) + "×", v -> Settings.shadowLength = v));
+        addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.reset"), b -> { Settings.resetToDefaults(); rebuildWidgets(); })
+                .bounds(x, y + 84, w / 2 - 2, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.done"), b -> onClose())
+                .bounds(x + w / 2 + 2, y + 84, w / 2 - 2, 20).build());
+    }
+
+    private static int indexOf(int px) {
+        for (int i = 0; i < Settings.RESOLUTIONS.length; i++) if (Settings.RESOLUTIONS[i] == px) return i;
+        return 3;
+    }
+
+    @Override
+    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partialTick) {
+        g.fill(0, 0, width, height, 0xE00E1216);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 86, 0xFFFFFFFF);
+        super.extractRenderState(g, mx, my, partialTick);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 52, 0xFF9FB0C0);
+    }
+
+    @Override
+    public void onClose() {
+        Settings.save();
+        Minecraft.getInstance().setScreenAndShow(parent);
+    }
+
+    @Override
+    public boolean isPauseScreen() { return false; }
+}

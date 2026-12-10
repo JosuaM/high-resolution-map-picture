@@ -1,0 +1,3 @@
+- Renamed to High Resolution Map Picture. The command is now `/map` (`/map render ...`, `/map folder`).
+- All code, texts and files are now in English; German is still available as a translation.
+- Data and exports now live in `<Minecraft>/high-resolution-map-picture/`. Maps recorded with 0.2.0 are not carried over.

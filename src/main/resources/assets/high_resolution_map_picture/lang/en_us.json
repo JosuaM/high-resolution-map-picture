@@ -43,5 +43,9 @@
   "high_resolution_map_picture.settings.off": "off",
   "high_resolution_map_picture.settings.reset": "Reset",
   "high_resolution_map_picture.settings.done": "Done",
-  "high_resolution_map_picture.settings.hint": "Shadow length: 1.00× = sun at 45°, larger = longer shadows"
+  "high_resolution_map_picture.settings.hint": "Shadow length: 1.00× = sun at 45°, larger = longer shadows",
+
+  "high_resolution_map_picture.name": "Name (optional)",
+  "high_resolution_map_picture.button.save_preset": "Save preset",
+  "high_resolution_map_picture.settings.nether_y": "Below the ceiling (Nether): from %s"
 }

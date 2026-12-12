@@ -43,5 +43,9 @@
   "high_resolution_map_picture.settings.off": "aus",
   "high_resolution_map_picture.settings.reset": "Zurücksetzen",
   "high_resolution_map_picture.settings.done": "Fertig",
-  "high_resolution_map_picture.settings.hint": "Schattenlänge: 1,00× = Sonne im 45°-Winkel, größer = längere Schatten"
+  "high_resolution_map_picture.settings.hint": "Schattenlänge: 1,00× = Sonne im 45°-Winkel, größer = längere Schatten",
+
+  "high_resolution_map_picture.name": "Name (freiwillig)",
+  "high_resolution_map_picture.button.save_preset": "Vorlage speichern",
+  "high_resolution_map_picture.settings.nether_y": "Unter der Decke (Nether): ab %s"
 }

@@ -33,6 +33,13 @@ public class HighResMapClientTest implements FabricClientGameTest {
             server.runCommand("execute as @p at @s run fill ~5 ~ ~6 ~12 ~ ~6 minecraft:stone_brick_stairs");
             server.runCommand("execute as @p at @s run fill ~5 ~ ~8 ~12 ~ ~8 minecraft:red_carpet");
             server.runCommand("execute as @p at @s run fill ~5 ~ ~10 ~12 ~ ~10 minecraft:snow");
+            // Plants and other things that are not full blocks are drawn as seen from above.
+            server.runCommand("execute as @p at @s run fill ~-12 ~ ~-4 ~-5 ~ ~-3 minecraft:short_grass");
+            server.runCommand("execute as @p at @s run fill ~-12 ~ ~-6 ~-5 ~ ~-6 minecraft:dandelion");
+            server.runCommand("execute as @p at @s run fill ~-12 ~ ~-2 ~-5 ~ ~-2 minecraft:oak_fence");
+            server.runCommand("execute as @p at @s run fill ~-12 ~ ~0 ~-5 ~ ~0 minecraft:torch");
+            server.runCommand("execute as @p at @s run fill ~-12 ~-1 ~1 ~-5 ~-1 ~1 minecraft:farmland[moisture=7]");
+            server.runCommand("execute as @p at @s run fill ~-12 ~ ~1 ~-5 ~ ~1 minecraft:wheat[age=7]");
             ctx.waitTicks(40);
             ctx.waitFor(mc -> HighResMapClient.scannedChunks() >= 20, 1200);
             ctx.waitTicks(80);
@@ -45,6 +52,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 palette = Files.readString(HighResMapClient.store().root().resolve("palette.txt"));
             } catch (IOException e) {
                 throw new AssertionError(e);
+            }
+            for (String plant : new String[] {"short_grass", "poppy", "dandelion", "wheat"}) {
+                if (palette.lines().noneMatch(line -> line.startsWith("generated/") && line.endsWith("minecraft:" + plant)))
+                    throw new AssertionError("Not drawn from above: " + plant + "\n" + palette);
             }
             for (String expected : new String[] {"poppy", "oak_slab", "stone_brick_stairs", "red_carpet", "water", "bricks"}) {
                 if (!palette.contains(expected)) throw new AssertionError("Not in the palette: " + expected + "\n" + palette);
@@ -65,6 +76,22 @@ public class HighResMapClientTest implements FabricClientGameTest {
             } catch (IOException e) {
                 throw new AssertionError(e);
             }
+            // A name of your own stands in front of the file name, together with its layer.
+            Settings.name = "Spawn_Overworld";
+            HighResMapClient.lastExport = null;
+            ctx.runOnClient(mc -> HighResMapClient.startRender(new ImageRenderer.Request(pos[0] - 16, pos[1] - 16, pos[0] + 6, pos[1] + 16, 128, 40)));
+            ctx.waitFor(mc -> HighResMapClient.lastExport != null, 2400);
+            String named = HighResMapClient.lastExport.getFileName().toString();
+            if (!named.startsWith("Spawn_Overworld__overworld__x")) throw new AssertionError("Unexpected file name " + named);
+            System.out.println("[MapTest] Named 128 px image: " + HighResMapClient.lastExport);
+            Settings.selection = new int[] {pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20};
+            Settings.putPreset(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld"));
+            Settings.name = "";
+            Settings.save();
+            Settings.presets.clear();
+            Settings.load();
+            if (Settings.presets.size() != 1 || !Settings.presets.get(0).name().equals("Village")) throw new AssertionError("Preset not saved");
+            HighResMapClient.lastExport = null;
             // Long shadows (2.5×) at another resolution, so the file is not overwritten.
             Settings.shadowLength = 250;
             HighResMapClient.lastExport = null;
@@ -79,17 +106,21 @@ public class HighResMapClientTest implements FabricClientGameTest {
             if (ImageRenderer.check(new ImageRenderer.Request(Integer.MIN_VALUE, 0, Integer.MAX_VALUE, 0, 16, 40)) == null)
                 throw new AssertionError("A huge area was not rejected");
             // Dimension change: scan the Nether and come back; the mod must not stumble.
-            String before = ctx.computeOnClient(mc -> HighResMapClient.dimension());
+            String before = ctx.computeOnClient(mc -> HighResMapClient.currentLayer());
             world.getServer().runCommand("execute as @p in minecraft:the_nether run tp @s 0 100 0");
-            ctx.waitFor(mc -> HighResMapClient.dimension().contains("nether"), 600);
+            ctx.waitFor(mc -> HighResMapClient.currentLayer().contains("nether"), 600);
             long scannedBefore = HighResMapClient.scannedChunks();
             ctx.waitFor(mc -> HighResMapClient.scannedChunks() > scannedBefore + 3, 1200);
             ctx.setScreen(MapScreen::new);
             ctx.waitTicks(40);
             ctx.takeScreenshot("map-nether");
+            var layers = ctx.computeOnClient(mc -> HighResMapClient.store().layers());
+            for (String layer : new String[] {"minecraft_overworld", "minecraft_the_nether_roof", "minecraft_the_nether_y70"}) {
+                if (!layers.contains(layer)) throw new AssertionError("Layer missing: " + layer + " in " + layers);
+            }
             ctx.setScreen(() -> null);
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
-            ctx.waitFor(mc -> HighResMapClient.dimension().equals(before), 600);
+            ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
             ctx.setScreen(() -> new SettingsScreen(null));
             ctx.waitTicks(20);
             ctx.takeScreenshot("settings");

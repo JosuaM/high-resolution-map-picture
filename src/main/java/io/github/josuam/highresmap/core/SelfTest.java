@@ -102,7 +102,25 @@ public final class SelfTest {
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);
         ImageIO.write(overviewImage, "png", folder.resolve("test-overview.png").toFile());
+        // Names and layers: a name never turns into a dimension, and two underscores only separate the parts.
+        expect(Names.sanitize(" Insel  Ozean__/x "), "Insel Ozean_ x");
+        expect(Names.fileName("Base_Overworld", "w", Names.belowLayer("minecraft:the_nether", 70), new ImageRenderer.Request(1, 2, 3, 4, 8, 0),
+                java.time.LocalDateTime.of(2026, 1, 2, 3, 4, 5)), "Base_Overworld__nether-y70__x1_z2_x3_z4__8px__2026-01-02_03.04.05.png");
+        expect(Names.label(Names.roofLayer("minecraft:the_nether")), "nether-roof");
+        expect(Names.dimensionOf("minecraft_the_nether_y-10"), "minecraft_the_nether");
+        // A flat face is drawn where it is; upright faces only become a rosette.
+        int[] red = new int[256];
+        java.util.Arrays.fill(red, 0xFFFF0000);
+        float[][] uv = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+        TopView.View half = TopView.draw(java.util.List.of(new TopView.Face(new float[][] {{0, 0.5f, 0}, {0, 0.5f, 1}, {0.5f, 0.5f, 1}, {0.5f, 0.5f, 0}}, uv, red, 16, false)));
+        if (half.rosette() || half.argb()[0] != 0xFFFF0000 || half.argb()[15] != 0) throw new IllegalStateException("Flat face drawn wrong");
+        TopView.View plant = TopView.draw(java.util.List.of(new TopView.Face(new float[][] {{0, 1, 0}, {0, 0, 0}, {1, 0, 1}, {1, 1, 1}}, uv, red, 16, true)));
+        if (!plant.rosette() || !plant.tinted() || plant.argb()[0] != 0 || plant.argb()[8 * 16 + 8] != 0xFFFF0000) throw new IllegalStateException("Plant drawn wrong");
         System.out.println("Self test passed: " + folder.toAbsolutePath());
+    }
+
+    private static void expect(String actual, String expected) {
+        if (!actual.equals(expected)) throw new IllegalStateException("Expected " + expected + " but got " + actual);
     }
 
     private static int[] readTexture(MapStore store, String name) throws Exception {

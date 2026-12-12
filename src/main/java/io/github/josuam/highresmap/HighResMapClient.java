@@ -5,12 +5,14 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
+import io.github.josuam.highresmap.core.Names;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
+import java.util.TreeSet;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -25,6 +27,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,7 +91,36 @@ public final class HighResMapClient implements ClientModInitializer {
     /** How many chunks have been read so far (used by tests). */
     public static long scannedChunks() { return scanner == null ? 0 : scanner.scannedChunks(); }
 
-    public static String dimension() { return scanner == null ? "minecraft:overworld" : scanner.dimension(); }
+    /** The layer of the map that belongs to where you are: the dimension, or below a ceiling the chosen roof or ground. */
+    public static String currentLayer() {
+        ChunkScanner s = scanner;
+        if (s == null) return "minecraft_overworld";
+        String dim = s.dimension();
+        ClientLevel level = Minecraft.getInstance().level;
+        if (level != null && level.dimensionType().hasCeiling()) {
+            return Settings.netherRoof ? Names.roofLayer(dim) : Names.belowLayer(dim, Settings.netherY);
+        }
+        return MapStore.folderName(dim);
+    }
+
+    /** The layer you picked in the map screen; {@code null} follows you. */
+    static volatile String pickedLayer;
+
+    public static String viewedLayer() { return pickedLayer == null ? currentLayer() : pickedLayer; }
+
+    /** Every layer of this world that can be shown. */
+    static List<String> layers() {
+        TreeSet<String> all = new TreeSet<>();
+        MapStore s = store;
+        if (s != null) all.addAll(s.layers());
+        all.add(currentLayer());
+        ClientLevel level = Minecraft.getInstance().level;
+        if (scanner != null && level != null && level.dimensionType().hasCeiling()) {
+            all.add(Names.roofLayer(scanner.dimension()));
+            all.add(Names.belowLayer(scanner.dimension(), Settings.netherY));
+        }
+        return List.copyOf(all);
+    }
 
     private static Path dataRoot() { return FabricLoader.getInstance().getGameDir().resolve("high-resolution-map-picture"); }
 
@@ -113,7 +145,7 @@ public final class HighResMapClient implements ClientModInitializer {
             scanner = new ChunkScanner(store);
             MapTextures.discardAll();
         }
-        scanner.dimensionChanged(level.dimension().identifier().toString());
+        scanner.dimensionChanged(level);
         return true;
     }
 
@@ -124,7 +156,9 @@ public final class HighResMapClient implements ClientModInitializer {
         if (server != null && server.ip != null && !server.ip.isBlank()) {
             raw = "server_" + server.ip.toLowerCase(Locale.ROOT);
         } else if (mc.getSingleplayerServer() != null) {
-            raw = "world_" + mc.getSingleplayerServer().getWorldData().getLevelName();
+            // The folder of the save is unique; two worlds may carry the same name.
+            Path save = mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
+            raw = "world_" + save.getFileName();
         } else {
             return "";
         }
@@ -158,6 +192,7 @@ public final class HighResMapClient implements ClientModInitializer {
         store = null;
         scanner = null;
         worldKey = "";
+        pickedLayer = null;
         MapTextures.discardAll();
     }
 
@@ -207,7 +242,7 @@ public final class HighResMapClient implements ClientModInitializer {
     /** Starts the image job in the background. The game reports the result in chat. */
     public static void startRender(ImageRenderer.Request request) {
         MapStore s = store;
-        String dim = dimension();
+        String layer = viewedLayer();
         if (s == null) return;
         if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
         ImageRenderer.Problem problem = ImageRenderer.check(request);
@@ -218,9 +253,9 @@ public final class HighResMapClient implements ClientModInitializer {
             renderFailed = true;
             return;
         }
-        String name = worldKey + "_" + MapStore.folderName(dim.replace("minecraft:", "")) + "_" + request.x1() + "_" + request.z1() + "_"
-                + request.x2() + "_" + request.z2() + "_" + request.px() + "x_"
-                + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + ".png";
+        String world = worldKey;
+        String label = Settings.name;
+        String name = Names.fileName(label, world, layer, request, LocalDateTime.now());
         Path target = exportFolder().resolve(name);
         rendering = true;
         renderCancelled = false;
@@ -231,10 +266,10 @@ public final class HighResMapClient implements ClientModInitializer {
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-image").start(() -> {
             try {
                 s.saveAll();
-                ImageRenderer.Result result = ImageRenderer.render(s, dim, request, target, new ImageRenderer.Progress() {
+                ImageRenderer.Result result = ImageRenderer.render(s, layer, request, target, new ImageRenderer.Progress() {
                     @Override public void report(double fraction) { renderProgress = fraction; }
                     @Override public boolean cancelled() { return renderCancelled; }
-                });
+                }, label, world);
                 lastExport = result.image();
                 renderStatus = Component.translatable("high_resolution_map_picture.status.done", result.image().getFileName().toString(),
                         result.pixelWidth(), result.pixelHeight(), megabytes(result.bytes()));

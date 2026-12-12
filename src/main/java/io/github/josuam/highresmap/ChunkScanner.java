@@ -3,6 +3,9 @@ package io.github.josuam.highresmap;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -70,6 +73,7 @@ final class ChunkScanner {
         if (dim.equals(dimension) && wanted.equals(layers)) return;
         dimension = dim;
         layers = wanted;
+        if (level.dimensionType().hasCeiling()) adoptOldGround(dim, wanted.get(1));
         queue.clear();
         queued.clear();
         refreshList = new ArrayList<>();
@@ -78,6 +82,16 @@ final class ChunkScanner {
         lastListBuild = 0;
         listCenter = null;
         state.clear();
+    }
+
+    /** Before version 0.4.0 there was one layer below the ceiling; it becomes the layer below the chosen height. */
+    private void adoptOldGround(String dim, String below) {
+        Path old = store.root().resolve(MapStore.folderName(dim)), now = store.root().resolve(below);
+        try {
+            if (Files.isDirectory(old) && !Files.exists(now)) Files.move(old, now);
+        } catch (IOException e) {
+            HighResMapClient.LOG.warn("Could not move the old map of {}", dim, e);
+        }
     }
 
     void chunkLoaded(ChunkPos pos) {

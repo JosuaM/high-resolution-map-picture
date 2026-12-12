@@ -51,18 +51,20 @@ public final class SettingsScreen extends Screen {
     protected void init() {
         int w = Math.min(260, width - 20);
         int x = (width - w) / 2;
-        int y = height / 2 - 62;
+        int y = height / 2 - 74;
         int steps = Settings.RESOLUTIONS.length;
         addRenderableWidget(new IntSlider(x, y, w, "high_resolution_map_picture.settings.resolution", 0, steps - 1, 1, indexOf(Settings.pixelsPerBlock),
-                i -> Settings.RESOLUTIONS[i] + " px/block", i -> Settings.pixelsPerBlock = Settings.RESOLUTIONS[i]));
+                i -> Settings.RESOLUTIONS[i] + " px/block", i -> { Settings.pixelsPerBlock = Settings.RESOLUTIONS[i]; Settings.save(); }));
         addRenderableWidget(new IntSlider(x, y + 26, w, "high_resolution_map_picture.settings.shadow_strength", 0, 100, 5, Settings.shadowStrength,
-                v -> v == 0 ? Component.translatable("high_resolution_map_picture.settings.off").getString() : v + " %", v -> Settings.shadowStrength = v));
+                v -> v == 0 ? Component.translatable("high_resolution_map_picture.settings.off").getString() : v + " %", v -> { Settings.shadowStrength = v; Settings.save(); }));
         addRenderableWidget(new IntSlider(x, y + 52, w, "high_resolution_map_picture.settings.shadow_length", 10, 400, 5, Settings.shadowLength,
-                v -> String.format(Locale.ROOT, "%.2f", v / 100.0) + "×", v -> Settings.shadowLength = v));
+                v -> String.format(Locale.ROOT, "%.2f", v / 100.0) + "×", v -> { Settings.shadowLength = v; Settings.save(); }));
+        addRenderableWidget(new IntSlider(x, y + 78, w, "high_resolution_map_picture.settings.nether_y", 5, 127, 1, Settings.netherY,
+                v -> "Y " + v, v -> { Settings.netherY = v; Settings.save(); }));
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.reset"), b -> { Settings.resetToDefaults(); rebuildWidgets(); })
-                .bounds(x, y + 84, w / 2 - 2, 20).build());
+                .bounds(x, y + 110, w / 2 - 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.done"), b -> onClose())
-                .bounds(x + w / 2 + 2, y + 84, w / 2 - 2, 20).build());
+                .bounds(x + w / 2 + 2, y + 110, w / 2 - 2, 20).build());
     }
 
     private static int indexOf(int px) {
@@ -73,9 +75,9 @@ public final class SettingsScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partialTick) {
         g.fill(0, 0, width, height, 0xE00E1216);
-        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 86, 0xFFFFFFFF);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 96, 0xFFFFFFFF);
         super.extractRenderState(g, mx, my, partialTick);
-        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 52, 0xFF9FB0C0);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 62, 0xFF9FB0C0);
     }
 
     @Override

@@ -1,3 +1,6 @@
-- Renamed to High Resolution Map Picture. The command is now `/map` (`/map render ...`, `/map folder`).
-- All code, texts and files are now in English; German is still available as a translation.
-- Data and exports now live in `<Minecraft>/high-resolution-map-picture/`. Maps recorded with 0.2.0 are not carried over.
+- Default resolution is now 128 pixels per block; everything you choose is saved right away.
+- Grass, flowers, crops and other blocks that are not full cubes are shown as seen from above.
+- Nether: two layers (the roof, and the ground below a height you choose). Switch between all recorded dimensions in the map screen.
+- Your own name in front of the file name, and presets (name, area, resolution, layer).
+- New file name: `name__layer__x1_z1_x2_z2__px__date_time.png`; the `.json` next to it has more details. Much smaller high-resolution files.
+- Fixed: single-player worlds with the same name no longer share a map.

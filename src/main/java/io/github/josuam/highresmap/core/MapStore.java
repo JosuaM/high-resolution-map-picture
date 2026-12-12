@@ -38,6 +38,23 @@ public final class MapStore {
     /** Turns a dimension name like {@code minecraft:overworld} into a folder name. */
     public static String folderName(String dimension) { return dimension.replaceAll("[^A-Za-z0-9_.-]", "_"); }
 
+    /** All layers that have recorded tiles, on disk or in memory. */
+    public List<String> layers() {
+        Set<String> result = new java.util.TreeSet<>();
+        try (Stream<Path> folders = Files.list(root)) {
+            for (Path p : (Iterable<Path>) folders::iterator) {
+                String name = p.getFileName().toString();
+                if (Files.isDirectory(p) && !name.equals("textures") && !regions(name).isEmpty()) result.add(name);
+            }
+        } catch (IOException ignored) {
+            // Folder not readable: only what is in memory.
+        }
+        synchronized (this) {
+            for (String key : cache.keySet()) result.add(folderName(dimensionOf(key)));
+        }
+        return new ArrayList<>(result);
+    }
+
     public Path textureFile(String texture) { return root.resolve("textures").resolve(texture + ".png"); }
 
     private Path tileFile(String dim, int rx, int rz) {

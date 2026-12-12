@@ -104,6 +104,11 @@ public final class ImageRenderer {
     }
 
     public static Result render(MapStore store, String dimension, Request r, Path target, Progress progress) throws IOException {
+        return render(store, dimension, r, target, progress, "", "");
+    }
+
+    /** Like above; {@code name} (typed by the player, may be empty) and {@code world} are noted in the file next to the image. */
+    public static Result render(MapStore store, String dimension, Request r, Path target, Progress progress, String name, String world) throws IOException {
         Problem problem = check(r);
         if (problem != null) throw new IOException("Request cannot be rendered: " + problem.key());
         final int s = r.px();
@@ -192,14 +197,26 @@ public final class ImageRenderer {
         }
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
         Path info = target.resolveSibling(target.getFileName().toString().replaceAll("\\.png$", "") + ".json");
+        long total = (long) blocksWide * blocksHigh;
+        Integer below = Names.belowY(MapStore.folderName(dimension));
         String json = "{\n"
-                + "  \"dimension\": \"" + dimension.replace("\"", "") + "\",\n"
+                + "  \"format\": 2,\n"
+                + "  \"name\": " + Names.json(Names.sanitize(name)) + ",\n"
+                + "  \"world\": " + Names.json(world) + ",\n"
+                + "  \"dimension\": " + Names.json(Names.dimensionLabel(dimension)) + ",\n"
+                + "  \"layer\": " + Names.json(Names.label(dimension)) + ",\n"
+                + "  \"netherRoof\": " + Names.isRoof(MapStore.folderName(dimension)) + ",\n"
+                + (below == null ? "" : "  \"belowY\": " + below + ",\n")
                 + "  \"x1\": " + r.x1() + ", \"z1\": " + r.z1() + ", \"x2\": " + r.x2() + ", \"z2\": " + r.z2() + ",\n"
                 + "  \"pixelsPerBlock\": " + s + ",\n"
+                + "  \"texturePixels\": " + textures.largestSize() + ",\n"
                 + "  \"widthPixels\": " + pw + ", \"heightPixels\": " + ph + ",\n"
-                + "  \"blocksWide\": " + blocksWide + ",\n"
+                + "  \"unknownBlocks\": " + (total - known.sum()) + ",\n"
                 + "  \"created\": \"" + OffsetDateTime.now() + "\"\n}\n";
-        Files.writeString(info, json, StandardCharsets.UTF_8);
+        // Written last and in one step: who finds this file knows that the image next to it is complete.
+        Path infoTemp = info.resolveSibling(info.getFileName() + ".tmp");
+        Files.writeString(infoTemp, json, StandardCharsets.UTF_8);
+        Files.move(infoTemp, info, StandardCopyOption.REPLACE_EXISTING);
         return new Result(target, info, pw, ph, Files.size(target), known.sum());
     }
 

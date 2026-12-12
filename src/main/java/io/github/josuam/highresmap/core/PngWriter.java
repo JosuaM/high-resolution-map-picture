@@ -18,6 +18,8 @@ public final class PngWriter implements AutoCloseable {
     private boolean closed;
     private final Deflater deflater = new Deflater(6);
     private final byte[] rowBuffer;
+    /** The unfiltered bytes of the previous row (for the "up" filter). */
+    private final byte[] previous;
 
     public PngWriter(OutputStream out, int width, int height) throws IOException {
         if (width < 1 || height < 1) throw new IOException("Invalid image size");
@@ -34,22 +36,31 @@ public final class PngWriter implements AutoCloseable {
         idat = new IdatStream(out);
         deflate = new DeflaterOutputStream(idat, deflater, 1 << 16);
         rowBuffer = new byte[1 + width * 4];
+        previous = new byte[width * 4];
     }
 
     /** One image row of {@code width} ARGB values (starting at {@code offset}). */
     public void writeRow(int[] argb, int offset) throws IOException {
         if (rows >= height) throw new IOException("Too many rows");
-        rowBuffer[0] = 0; // filter: none
+        // Filter "up": only the difference to the row above is stored. Enlarged block textures repeat their rows, so this
+        // keeps high-resolution images small even when a row is longer than the compressor can look back.
+        rowBuffer[0] = 2;
         int o = 1;
         for (int x = 0; x < width; x++) {
             int c = argb[offset + x];
-            rowBuffer[o++] = (byte) (c >> 16);
-            rowBuffer[o++] = (byte) (c >> 8);
-            rowBuffer[o++] = (byte) c;
-            rowBuffer[o++] = (byte) (c >>> 24);
+            o = up(o, (byte) (c >> 16));
+            o = up(o, (byte) (c >> 8));
+            o = up(o, (byte) c);
+            o = up(o, (byte) (c >>> 24));
         }
         deflate.write(rowBuffer, 0, rowBuffer.length);
         rows++;
+    }
+
+    private int up(int o, byte value) {
+        rowBuffer[o] = (byte) (value - previous[o - 1]);
+        previous[o - 1] = value;
+        return o + 1;
     }
 
     @Override

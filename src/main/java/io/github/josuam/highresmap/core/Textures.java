@@ -23,6 +23,13 @@ public final class Textures {
 
     public Textures(MapStore store) { this.store = store; }
 
+    /** Side length of the largest texture used so far (16 without a high-resolution resource pack). */
+    public int largestSize() {
+        int largest = 16;
+        for (Image i : raw.values()) largest = Math.max(largest, i.size);
+        return largest;
+    }
+
     /** Reads a texture; for animated strips only the first (square) frame counts. {@code null} if the file is not an image. */
     public static int[] readSquare(Path file, int[] sizeOut) throws IOException {
         BufferedImage image = ImageIO.read(file.toFile());

@@ -73,6 +73,27 @@ public final class Palette {
         return id;
     }
 
+    /**
+     * Gives an existing id another picture (maps recorded by an older version of the mod showed plants from the side).
+     * Rewrites the palette file.
+     */
+    public synchronized void replace(int id, String texture, int flags, int average) throws IOException {
+        Entry old = get(id);
+        if (old == null) return;
+        ids.remove(key(old.texture, old.flags));
+        entries.set(id, new Entry(texture, flags, average, old.blockName));
+        ids.putIfAbsent(key(texture, flags), id);
+        StringBuilder lines = new StringBuilder();
+        for (int i = 1; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            if (e != null) lines.append(e.texture).append('\t').append(e.flags).append('\t').append(e.average).append('\t').append(e.blockName.replace('\t', ' '));
+            lines.append('\n');
+        }
+        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(temp, lines.toString(), StandardCharsets.UTF_8);
+        Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    }
+
     public Entry get(int id) {
         return id > 0 && id < entries.size() ? entries.get(id) : null;
     }

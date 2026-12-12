@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.MapStore;
+import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -46,6 +47,8 @@ final class ChunkScanner {
     private final Map<Long, long[]> state = new HashMap<>();
     private int ticks;
     private String dimension = "";
+    /** The recorded layers of the current dimension: one, or roof and ground below a height (dimensions with a ceiling). */
+    private List<String> layers = List.of();
     private long scanned;
     private int reportedErrors;
 
@@ -58,9 +61,15 @@ final class ChunkScanner {
 
     String dimension() { return dimension; }
 
-    void dimensionChanged(String dim) {
-        if (dim.equals(dimension)) return;
+    /** Called every tick: notices a change of dimension, or of the height chosen for the layer below the ceiling. */
+    void dimensionChanged(ClientLevel level) {
+        String dim = level.dimension().identifier().toString();
+        List<String> wanted = level.dimensionType().hasCeiling()
+                ? List.of(Names.roofLayer(dim), Names.belowLayer(dim, Settings.netherY))
+                : List.of(MapStore.folderName(dim));
+        if (dim.equals(dimension) && wanted.equals(layers)) return;
         dimension = dim;
+        layers = wanted;
         queue.clear();
         queued.clear();
         refreshList = new ArrayList<>();
@@ -136,9 +145,24 @@ final class ChunkScanner {
         if (!(access instanceof LevelChunk chunk)) return;
         int minY = level.getMinY();
         int maxY = minY + level.getHeight() - 1;
-        boolean hasCeiling = level.dimensionType().hasCeiling();
-        int playerY = mc.player != null ? (int) mc.player.getY() : maxY;
-        int upperLimit = hasCeiling ? Math.min(maxY, playerY + 6) : maxY; // Nether: the floor below the player, not the ceiling
+        long[] previous = state.get(p.pack());
+        boolean full = previous == null || fresh || ticks - previous[0] > FULL_READ_AFTER_TICKS;
+        long[] now = new long[layers.size() + 1];
+        now[0] = full ? ticks : previous[0];
+        boolean read = false;
+        for (int n = 0; n < layers.size(); n++) {
+            Integer below = Names.belowY(layers.get(n));
+            int upperLimit = below == null ? maxY : Math.min(maxY, below);
+            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, minY, maxY, full, previous == null ? null : previous[n + 1], previous == null || fresh);
+            if (full || previous == null || previous[n + 1] != now[n + 1]) read = true;
+        }
+        state.put(p.pack(), now);
+        if (read) scanned++;
+    }
+
+    /** Reads one layer of a chunk (unless its surface is unchanged) and returns the fingerprint of its surface. */
+    private long readLayer(Minecraft mc, ClientLevel level, LevelChunk chunk, ChunkPos p, String layerId, int upperLimit, int minY, int maxY,
+            boolean full, Long before, boolean recomputeTints) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
@@ -151,14 +175,11 @@ final class ChunkScanner {
                 fingerprint = fingerprint * 31 + chunk.getBlockState(pos).hashCode();
             }
         }
-        long[] previous = state.get(p.pack());
-        boolean full = previous == null || fresh || ticks - previous[1] > FULL_READ_AFTER_TICKS;
-        if (!full && previous[0] == fingerprint) return;
+        if (!full && before != null && before == fingerprint) return fingerprint;
 
         // A chunk that is already on the map keeps its tints (biomes do not change) as long as block and height are the same.
         // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything.
-        boolean recomputeTints = previous == null || fresh;
-        Region region = store.region(dimension, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
+        Region region = store.region(layerId, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
         short[] ids = new short[Region.LAYERS];
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
@@ -203,7 +224,6 @@ final class ChunkScanner {
                 region.set(idx, ids, heights, tints);
             }
         }
-        state.put(p.pack(), new long[] {fingerprint, ticks});
-        scanned++;
+        return fingerprint;
     }
 }

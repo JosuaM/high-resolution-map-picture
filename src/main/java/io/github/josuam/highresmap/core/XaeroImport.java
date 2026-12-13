@@ -261,6 +261,8 @@ public final class XaeroImport {
         short[] heights = new short[Region.LAYERS];
         int[] colors = new int[Region.LAYERS];
         Set<Long> filled = new HashSet<>();
+        // Chests, banners and the like have no picture from above, and Xaero saved nothing below them: the ground next to them.
+        Look[] ground = {null};
         read(file, rx, rz, (x, z, c) -> {
             int cx = x >> 4, cz = z >> 4;
             long key = ImageRenderer.chunkKey(cx, cz);
@@ -281,9 +283,21 @@ public final class XaeroImport {
             }
             if (c.block() != null && !c.block().equals("minecraft:air")) {
                 Look look = looks.get(c.block());
-                if (look == null) unknown.add(c.block());
-                else {
+                if (look == null) {
+                    unknown.add(c.block());
+                    look = ground[0];
+                } else if (look.opaque()) {
+                    ground[0] = look;
+                }
+                if (look != null) {
                     int at = look.opaque() ? Region.LAYERS - 1 : Math.min(layer, Region.LAYERS - 2);
+                    // Flowers, grass, glass and the like: Xaero saved nothing below them, so the ground of this place goes there.
+                    Look below = ground[0] != null ? ground[0] : looks.get("minecraft:grass_block[snowy=false]");
+                    if (!look.opaque() && below != null) {
+                        ids[Region.LAYERS - 1] = (short) below.id();
+                        heights[Region.LAYERS - 1] = (short) (c.height() - 1);
+                        colors[Region.LAYERS - 1] = color(below, tints, c.biome());
+                    }
                     ids[at] = (short) look.id();
                     heights[at] = (short) c.height();
                     colors[at] = color(look, tints, c.biome());
@@ -339,7 +353,8 @@ public final class XaeroImport {
     private static int[] writeWeb(MapStore store, Path data, String world, Properties settings, int packets, Listener listener) throws IOException {
         List<WebExport.Area> areas = areas(settings, world);
         Path pending = store.root().resolve("xaero-web.txt");
-        if (!Files.isRegularFile(pending)) return new int[] {0, 0};
+        // Without a website area nothing is thrown away: the tiles follow once there is one.
+        if (areas.isEmpty() || !Files.isRegularFile(pending)) return new int[] {0, 0};
         List<Long> waiting = new ArrayList<>();
         for (String line : new LinkedHashSet<>(Files.readAllLines(pending, StandardCharsets.UTF_8))) {
             long key = Long.parseLong(line.trim());

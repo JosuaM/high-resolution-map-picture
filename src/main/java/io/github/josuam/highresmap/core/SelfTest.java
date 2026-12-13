@@ -121,6 +121,7 @@ public final class SelfTest {
         java.util.function.BiFunction<Integer, Integer, Region> only = (x, z) -> x >= 0 && z >= 0 && x < 16 && z < 16 ? biome : null;
         if (Tints.blended(only, biome, 0, 4, 2) != 0 || Tints.blended(only, biome, 8, 4, 2) != 0x404040) throw new IllegalStateException("Blending wrong");
         // Chunk times: known chunks of an older map get the age of their tile; a new look is remembered.
+        Files.deleteIfExists(reloaded.root().resolve(MapStore.folderName("minecraft:overworld")).resolve("t.0.0.bin")); // from an earlier run
         ChunkTimes times = new ChunkTimes(reloaded);
         if (times.seconds("minecraft:overworld", 0, 0) == 0 || times.seconds("minecraft:overworld", 20, 20) != 0) throw new IllegalStateException("Times of an old map wrong");
         times.mark("minecraft:overworld", loaded, 20, 20, 2_000_000_000L);

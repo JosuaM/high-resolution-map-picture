@@ -123,6 +123,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 if (!layers.contains(layer)) throw new AssertionError("Layer missing: " + layer + " in " + layers);
             }
             ctx.setScreen(() -> null);
+            world.getServer().runCommand("gamemode creative @a"); // no death by the fall
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
             ctx.setScreen(() -> new SettingsScreen(null));
@@ -148,6 +149,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 ctx.waitFor(mc -> !HighResMapClient.rendering && Files.isDirectory(web.resolve("outbox")), 1200);
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("hud-live-target");
+                Files.writeString(web.resolve("status.json"),
+                        "{\"state\":\"uploading\",\"percent\":63,\"time\":" + (System.currentTimeMillis() / 1000 + 5) + "}");
+                ctx.waitTicks(100);
+                ctx.takeScreenshot("hud-upload-percent");
                 Files.writeString(web.resolve("status.json"),
                         "{\"state\":\"done\",\"time\":" + (System.currentTimeMillis() / 1000 + 5) + ",\"tiles\":9}");
                 ctx.waitTicks(100);

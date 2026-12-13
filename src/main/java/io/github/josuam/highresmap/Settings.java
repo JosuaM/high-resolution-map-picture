@@ -71,6 +71,11 @@ public final class Settings {
     private static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("high-resolution-map-picture.properties"); }
 
     public static synchronized void load() {
+        read();
+        takeImport();
+    }
+
+    private static void read() {
         Path file = file();
         if (!Files.isRegularFile(file)) return;
         Properties p = new Properties();
@@ -95,14 +100,41 @@ public final class Settings {
         hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
         presets.clear();
+        presets.addAll(presetsOf(p));
+    }
+
+    /**
+     * Areas handed over from outside, for example by a setup script of your website: preset lines like in the settings file
+     * in {@code high-resolution-map-picture.import.properties}. They are added (same name replaces), then the file is gone.
+     * Writing the settings file itself would be lost while the game runs.
+     */
+    private static void takeImport() {
+        Path file = file().resolveSibling("high-resolution-map-picture.import.properties");
+        if (!Files.isRegularFile(file)) return;
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(file)) {
+            p.load(in);
+            Files.delete(file);
+        } catch (IOException | IllegalArgumentException e) {
+            HighResMapClient.LOG.warn("Could not import areas", e);
+            return;
+        }
+        if (Boolean.parseBoolean(p.getProperty("web.enabled"))) webEnabled = true;
+        for (Preset preset : presetsOf(p)) putPreset(preset);
+        save();
+    }
+
+    private static List<Preset> presetsOf(Properties p) {
+        List<Preset> result = new ArrayList<>();
         for (int i = 0; i < MAX_PRESETS; i++) {
             String key = "preset." + i + ".";
             int[] a = area(p.getProperty(key + "area"));
             if (a == null) continue;
-            presets.add(new Preset(p.getProperty(key + "name", ""), a[0], a[1], a[2], a[3],
+            result.add(new Preset(p.getProperty(key + "name", ""), a[0], a[1], a[2], a[3],
                     nearestResolution(number(p, key + "px", DEFAULT_PIXELS_PER_BLOCK)), p.getProperty(key + "layer", "minecraft_overworld"),
                     Boolean.parseBoolean(p.getProperty(key + "web")), p.getProperty(key + "world", "")));
         }
+        return result;
     }
 
     public static synchronized void save() {

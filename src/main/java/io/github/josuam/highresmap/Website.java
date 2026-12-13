@@ -23,9 +23,9 @@ import net.minecraft.network.chat.Component;
  */
 final class Website {
     /** What the uploader reported last. {@code time} and {@code nextAt} are seconds since 1970, 0 = not given. */
-    record Status(String state, String message, long time, long nextAt, int tiles, int seconds) {}
+    record Status(String state, String message, long time, long nextAt, int tiles, int seconds, int percent) {}
 
-    private static final Status NONE = new Status("", "", 0, 0, 0, 0);
+    private static final Status NONE = new Status("", "", 0, 0, 0, 0, 0);
     private static volatile Status status = NONE;
     private static volatile long oldestWaiting;
     private static long announced = System.currentTimeMillis() / 1000;
@@ -71,7 +71,7 @@ final class Website {
         try {
             if (Files.isRegularFile(file) && Files.size(file) < 16_384) {
                 JsonObject o = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
-                now = new Status(text(o, "state"), text(o, "message"), number(o, "time"), number(o, "nextAt"), (int) number(o, "tiles"), (int) number(o, "seconds"));
+                now = new Status(text(o, "state"), text(o, "message"), number(o, "time"), number(o, "nextAt"), (int) number(o, "tiles"), (int) number(o, "seconds"), (int) number(o, "percent"));
             }
         } catch (IOException | RuntimeException e) {
             return; // half-written: next time
@@ -125,7 +125,9 @@ final class Website {
             case "waiting" -> s.nextAt() > now
                     ? Component.translatable("high_resolution_map_picture.upload.waiting_until", clock(s.nextAt()))
                     : Component.translatable("high_resolution_map_picture.upload.waiting", s.message());
-            case "uploading" -> s.seconds() > 0
+            case "uploading" -> s.percent() > 0
+                    ? Component.translatable("high_resolution_map_picture.upload.percent", Math.min(100, s.percent()))
+                    : s.seconds() > 0
                     ? Component.translatable("high_resolution_map_picture.upload.uploading_eta", Math.max(5, s.seconds() - (now - s.time())))
                     : Component.translatable("high_resolution_map_picture.upload.uploading");
             case "done" -> Component.translatable("high_resolution_map_picture.upload.done", clock(s.time()), s.tiles());

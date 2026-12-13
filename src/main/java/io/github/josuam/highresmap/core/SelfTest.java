@@ -102,6 +102,15 @@ public final class SelfTest {
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);
         ImageIO.write(overviewImage, "png", folder.resolve("test-overview.png").toFile());
+        // Website tiles: the first update writes all chunks, the second nothing, a change only what it touches.
+        java.util.List<WebExport.Area> areas = java.util.List.of(new WebExport.Area(0, 0, 159, 159, "minecraft:overworld"));
+        Path web = folder.resolve("web-" + System.nanoTime());
+        int first = WebExport.update(reloaded, web, "server_test", areas, 40, 100, null);
+        if (first != 100) throw new IllegalStateException("Expected 100 tiles, got " + first);
+        if (WebExport.update(reloaded, web, "server_test", areas, 40, 100, null) != 0) throw new IllegalStateException("Unchanged tiles were written again");
+        loaded.set(Region.index(30, 30), new short[] {0, 0, (short) bricks}, new short[] {0, 0, 70}, new int[] {0xFFFFFF, 0xFFFFFF, 0xFFFFFF});
+        int changed = WebExport.update(reloaded, web, "server_test", areas, 40, 100, null);
+        if (changed < 1 || changed > 16) throw new IllegalStateException("A single block changed " + changed + " tiles");
         // Names and layers: a name never turns into a dimension, and two underscores only separate the parts.
         expect(Names.sanitize(" Insel  Ozean__/x "), "Insel Ozean_ x");
         expect(Names.fileName("Base_Overworld", "w", Names.belowLayer("minecraft:the_nether", 70), new ImageRenderer.Request(1, 2, 3, 4, 8, 0),

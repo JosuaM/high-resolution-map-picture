@@ -47,5 +47,9 @@
 
   "high_resolution_map_picture.name": "Name (optional)",
   "high_resolution_map_picture.button.save_preset": "Save preset",
-  "high_resolution_map_picture.settings.nether_y": "Below the ceiling (Nether): from %s"
+  "high_resolution_map_picture.settings.nether_y": "Below the ceiling (Nether): from %s",
+  "high_resolution_map_picture.button.web": "Update website",
+  "high_resolution_map_picture.status.web_done": "Website: %s changed tiles are ready for upload.",
+  "high_resolution_map_picture.status.web_same": "Website: nothing has changed.",
+  "high_resolution_map_picture.msg.web_cleared": "High Resolution Map Picture: The website areas of this world are forgotten."
 }

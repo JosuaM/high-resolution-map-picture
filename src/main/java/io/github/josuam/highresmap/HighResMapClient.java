@@ -6,6 +6,7 @@ import com.mojang.brigadier.context.CommandContext;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
+import io.github.josuam.highresmap.core.WebExport;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -76,6 +77,13 @@ public final class HighResMapClient implements ClientModInitializer {
                 ClientCommands.literal("map")
                         .executes(ctx -> { openMap(); return 1; })
                         .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
+                        .then(ClientCommands.literal("web")
+                                .executes(ctx -> { startWebUpdate(); return 1; })
+                                .then(ClientCommands.literal("clear").executes(ctx -> {
+                                    Settings.clearWebAreas(worldKey);
+                                    chat(Component.translatable("high_resolution_map_picture.msg.web_cleared"));
+                                    return 1;
+                                })))
                         .then(ClientCommands.literal("render")
                                 .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
                                         .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
@@ -238,6 +246,54 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static long megabytes(long bytes) { return bytes / 1024 / 1024; }
+
+    /** The areas of this world that belong on the website (for the map screen). */
+    static List<WebExport.Area> webAreas() { return Settings.webAreas(worldKey); }
+
+    /** Adds the selection to the website areas and writes the tiles that changed in all of them. */
+    static void startWebUpdate() {
+        MapStore s = store;
+        if (s == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
+        if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
+        String world = worldKey;
+        int[] selection = Settings.selection;
+        if (selection != null) Settings.addWebArea(world, selection, viewedLayer());
+        List<WebExport.Area> areas = Settings.webAreas(world);
+        if (areas.isEmpty()) {
+            renderStatus = Component.translatable("high_resolution_map_picture.screen.hint");
+            renderFailed = true;
+            chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            return;
+        }
+        rendering = true;
+        renderCancelled = false;
+        renderFailed = false;
+        renderProgress = 0;
+        renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
+        Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-web").start(() -> {
+            try {
+                s.saveAll();
+                int tiles = WebExport.update(s, dataRoot().resolve("web"), world, areas, Settings.shadowStrength, Settings.shadowLength,
+                        new ImageRenderer.Progress() {
+                            @Override public void report(double fraction) { renderProgress = fraction; }
+                            @Override public boolean cancelled() { return renderCancelled; }
+                        });
+                renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
+                        : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
+                chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            } catch (ImageRenderer.CancelledException ex) {
+                renderFailed = true;
+                renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
+            } catch (Exception | OutOfMemoryError ex) {
+                renderFailed = true;
+                renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
+                chat(Component.translatable("high_resolution_map_picture.msg.failed", String.valueOf(ex.getMessage())));
+                LOG.warn("Website update failed", ex);
+            } finally {
+                rendering = false;
+            }
+        });
+    }
 
     /** Starts the image job in the background. The game reports the result in chat. */
     public static void startRender(ImageRenderer.Request request) {

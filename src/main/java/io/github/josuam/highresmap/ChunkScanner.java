@@ -48,6 +48,8 @@ final class ChunkScanner {
     private int lastListBuild;
     /** Per chunk: fingerprint of the surface at the last read and the tick of that read. Game thread only. */
     private final Map<Long, long[]> state = new HashMap<>();
+    /** Chunks whose biome colours were read while a neighbour was still missing; they are coloured again once all are there. */
+    private final Set<Long> untinted = new HashSet<>();
     private int ticks;
     private String dimension = "";
     /** The recorded layers of the current dimension: one, or roof and ground below a height (dimensions with a ceiling). */
@@ -82,6 +84,7 @@ final class ChunkScanner {
         lastListBuild = 0;
         listCenter = null;
         state.clear();
+        untinted.clear();
     }
 
     /** Before version 0.4.0 there was one layer below the ceiling; it becomes the layer below the chosen height. */
@@ -148,6 +151,7 @@ final class ChunkScanner {
         }
         list.sort(Comparator.comparingInt(p -> (p.x() - center.x()) * (p.x() - center.x()) + (p.z() - center.z()) * (p.z() - center.z())));
         state.keySet().retainAll(present); // forget unloaded chunks
+        untinted.retainAll(present);
         refreshList = list;
         refreshPos = 0;
         listCenter = center;
@@ -160,23 +164,39 @@ final class ChunkScanner {
         int minY = level.getMinY();
         int maxY = minY + level.getHeight() - 1;
         long[] previous = state.get(p.pack());
-        boolean full = previous == null || fresh || ticks - previous[0] > FULL_READ_AFTER_TICKS;
+        // The game blends grass, leaf and water colours with the surrounding blocks. A neighbour that has not arrived yet counts
+        // as plains, which would leave a visible square per chunk on the map.
+        boolean surrounded = surrounded(level, p);
+        boolean repaint = surrounded && untinted.contains(p.pack());
+        boolean full = previous == null || fresh || repaint || ticks - previous[0] > FULL_READ_AFTER_TICKS;
+        boolean recompute = previous == null || fresh || repaint;
         long[] now = new long[layers.size() + 1];
         now[0] = full ? ticks : previous[0];
         boolean read = false;
         for (int n = 0; n < layers.size(); n++) {
             Integer below = Names.belowY(layers.get(n));
             int upperLimit = below == null ? maxY : Math.min(maxY, below);
-            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, minY, maxY, full, previous == null ? null : previous[n + 1], previous == null || fresh);
+            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, minY, maxY, full, previous == null ? null : previous[n + 1], recompute, surrounded);
             if (full || previous == null || previous[n + 1] != now[n + 1]) read = true;
         }
         state.put(p.pack(), now);
+        if (surrounded) untinted.remove(p.pack());
+        else if (recompute) untinted.add(p.pack());
         if (read) scanned++;
+    }
+
+    private static boolean surrounded(ClientLevel level, ChunkPos p) {
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if ((dx != 0 || dz != 0) && !(level.getChunk(p.x() + dx, p.z() + dz, ChunkStatus.FULL, false) instanceof LevelChunk)) return false;
+            }
+        }
+        return true;
     }
 
     /** Reads one layer of a chunk (unless its surface is unchanged) and returns the fingerprint of its surface. */
     private long readLayer(Minecraft mc, ClientLevel level, LevelChunk chunk, ChunkPos p, String layerId, int upperLimit, int minY, int maxY,
-            boolean full, Long before, boolean recomputeTints) {
+            boolean full, Long before, boolean recomputeTints, boolean surrounded) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
         // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
@@ -224,7 +244,8 @@ final class ChunkScanner {
                     int tint;
                     if (info.tint() == null) {
                         tint = 0xFFFFFF;
-                    } else if (!recomputeTints && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
+                    } else if ((!recomputeTints || !surrounded) && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
+                        // Without all neighbours an older colour is better than a new, possibly wrong one.
                         tint = region.tint[layer][idx];
                     } else {
                         tint = info.tint().colorInWorld(blockState, level, pos) & 0xFFFFFF;

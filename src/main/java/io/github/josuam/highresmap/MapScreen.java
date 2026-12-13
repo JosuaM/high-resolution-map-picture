@@ -40,7 +40,7 @@ public final class MapScreen extends Screen {
     private long lastListing;
     private int confirmDelete = -1;
     private EditBox nameBox;
-    private Button renderButton, resolutionButton, clearButton, cancelButton, saveButton;
+    private Button webButton, renderButton, resolutionButton, clearButton, cancelButton, saveButton;
 
     /** Sets the selection rectangle from outside (for automated tests). */
     public static void setSelection(int x1, int z1, int x2, int z2) {
@@ -71,7 +71,8 @@ public final class MapScreen extends Screen {
             Component.translatable("high_resolution_map_picture.button.visible_area"),
             Component.translatable("high_resolution_map_picture.button.clear"),
             Component.translatable("high_resolution_map_picture.button.folder"),
-            Component.translatable("high_resolution_map_picture.button.cancel")};
+            Component.translatable("high_resolution_map_picture.button.cancel"),
+            Component.translatable("high_resolution_map_picture.button.web")};
         int[] widths = new int[labels.length], columns = new int[labels.length], rows = new int[labels.length];
         int x = 6, row = 0;
         for (int i = 0; i < labels.length; i++) {
@@ -90,6 +91,7 @@ public final class MapScreen extends Screen {
         clearButton = addButton(labels[4], columns[4], top + rows[4] * ROW_HEIGHT, widths[4], b -> { Settings.selection = null; Settings.save(); });
         addButton(labels[5], columns[5], top + rows[5] * ROW_HEIGHT, widths[5], b -> HighResMapClient.openExportFolder());
         cancelButton = addButton(labels[6], columns[6], top + rows[6] * ROW_HEIGHT, widths[6], b -> HighResMapClient.renderCancelled = true);
+        webButton = addButton(labels[7], columns[7], top + rows[7] * ROW_HEIGHT, widths[7], b -> HighResMapClient.startWebUpdate());
         updateResolutionLabel();
     }
 
@@ -268,6 +270,14 @@ public final class MapScreen extends Screen {
             g.blit(RenderPipelines.GUI_TEXTURED, id, sx0, sz0, 0f, 0f, sx1 - sx0, sz1 - sz0, n, n, n, n);
         }
 
+        // Areas that are on the website
+        for (var area : HighResMapClient.webAreas()) {
+            if (!area.layer().equals(dimension)) continue;
+            int sx0 = (int) Math.round(blockToScreenX(area.x1())), sx1 = (int) Math.round(blockToScreenX(area.x2() + 1));
+            int sz0 = (int) Math.round(blockToScreenZ(area.z1())), sz1 = (int) Math.round(blockToScreenZ(area.z2() + 1));
+            g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF50D080);
+        }
+
         // Selection rectangle
         int[] sel = Settings.selection;
         if (sel != null) {
@@ -316,6 +326,7 @@ public final class MapScreen extends Screen {
 
         renderButton.active = sel != null && !HighResMapClient.rendering;
         saveButton.active = sel != null && !Names.sanitize(Settings.name).isEmpty();
+        webButton.active = !HighResMapClient.rendering && (sel != null || !HighResMapClient.webAreas().isEmpty());
         cancelButton.active = HighResMapClient.rendering;
         clearButton.active = sel != null;
         super.extractRenderState(g, mx, my, partialTick);

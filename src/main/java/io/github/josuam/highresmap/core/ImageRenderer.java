@@ -158,13 +158,7 @@ public final class ImageRenderer {
                                         int[] row = rows[py - bandStart];
                                         int q0 = py * s;
                                         for (int px = 0; px < s; px++) {
-                                            float alpha = k.pa[q0 + px];
-                                            if (alpha <= 0.003f) {
-                                                row[ox + px] = 0;
-                                            } else {
-                                                float red = k.pr[q0 + px] / alpha, green = k.pg[q0 + px] / alpha, blue = k.pb[q0 + px] / alpha;
-                                                row[ox + px] = (Math.min(255, (int) (alpha * 255f + 0.5f)) << 24) | (clamp(red) << 16) | (clamp(green) << 8) | clamp(blue);
-                                            }
+                                            row[ox + px] = argb(k, q0 + px);
                                         }
                                     }
                                 }
@@ -218,6 +212,117 @@ public final class ImageRenderer {
         Files.writeString(infoTemp, json, StandardCharsets.UTF_8);
         Files.move(infoTemp, info, StandardCopyOption.REPLACE_EXISTING);
         return new Result(target, info, pw, ph, Files.size(target), known.sum());
+    }
+
+    // ----- Tiles for a website ---------------------------------------------------------------------------------------------
+
+    /** Pixels per block of a website tile: block textures have at most this much detail, more would only repeat pixels. */
+    public static final int WEB_PIXELS = 32;
+    /** A website tile is one chunk. */
+    public static final int WEB_BLOCKS = 16;
+
+    /**
+     * Draws the chunks of an area as single PNG files {@code <cx>_<cz>.png}, but only those that look different than at the
+     * last update: {@code seen} holds a fingerprint of everything that goes into each tile and is brought up to date for every
+     * tile written. Returns how many files were written.
+     */
+    public static int webTiles(MapStore store, String dimension, Request area, Map<Long, Long> seen, Path folder, Progress progress) throws IOException {
+        final int s = WEB_PIXELS, size = WEB_BLOCKS * s;
+        final int cx1 = Math.floorDiv(area.x1(), WEB_BLOCKS), cx2 = Math.floorDiv(area.x2(), WEB_BLOCKS);
+        final int cz1 = Math.floorDiv(area.z1(), WEB_BLOCKS), cz2 = Math.floorDiv(area.z2(), WEB_BLOCKS);
+        final Textures textures = new Textures(store);
+        final int workers = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
+        final ExecutorService pool = Executors.newFixedThreadPool(workers, daemonThreads("hrmp-web"));
+        final ThreadLocal<Scratch> scratch = ThreadLocal.withInitial(() -> new Scratch(s));
+        final Terrain terrain = new Terrain(store, dimension, pool,
+                Math.floorDiv(cx1 * WEB_BLOCKS - MAX_SHADOW_REACH, Region.SIZE), Math.floorDiv(cx2 * WEB_BLOCKS + WEB_BLOCKS - 1, Region.SIZE));
+        int written = 0;
+        try {
+            for (int cz = cz1; cz <= cz2; cz++) {
+                if (progress != null && progress.cancelled()) throw new CancelledException();
+                terrain.useStrip(Math.floorDiv(cz * WEB_BLOCKS, Region.SIZE));
+                final int chunkZ = cz;
+                List<Callable<long[]>> tasks = new ArrayList<>();
+                for (int cx = cx1; cx <= cx2; cx++) {
+                    final int chunkX = cx;
+                    final long key = chunkKey(cx, cz);
+                    final Long before = seen.get(key);
+                    tasks.add(() -> {
+                        final int x0 = chunkX * WEB_BLOCKS, z0 = chunkZ * WEB_BLOCKS;
+                        Long hash = fingerprint(terrain, x0, z0, area);
+                        if (hash == null || hash.equals(before)) return null;
+                        Scratch k = scratch.get();
+                        int[] image = new int[size * size];
+                        for (int bz = 0; bz < WEB_BLOCKS; bz++) {
+                            for (int bx = 0; bx < WEB_BLOCKS; bx++) {
+                                drawBlock(store.palette, textures, terrain, terrain.full(x0 + bx, z0 + bz), x0 + bx, z0 + bz, s, 0, s, area.shadow(), area.shadowLength(), k);
+                                for (int py = 0; py < s; py++) {
+                                    for (int px = 0; px < s; px++) image[(bz * s + py) * size + bx * s + px] = argb(k, py * s + px);
+                                }
+                            }
+                        }
+                        Path temp = folder.resolve(chunkX + "_" + chunkZ + ".tmp");
+                        Files.createDirectories(folder);
+                        try (PngWriter png = new PngWriter(new BufferedOutputStream(Files.newOutputStream(temp)), size, size)) {
+                            for (int row = 0; row < size; row++) png.writeRow(image, row * size);
+                        }
+                        Files.move(temp, folder.resolve(chunkX + "_" + chunkZ + ".png"), StandardCopyOption.REPLACE_EXISTING);
+                        return new long[] {key, hash};
+                    });
+                }
+                for (Future<long[]> future : pool.invokeAll(tasks)) {
+                    long[] done = future.get();
+                    if (done == null) continue;
+                    seen.put(done[0], done[1]);
+                    written++;
+                }
+                if (progress != null) progress.report((cz - cz1 + 1) / (double) (cz2 - cz1 + 1));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CancelledException();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof OutOfMemoryError oom) throw oom;
+            throw new IOException("Web tile failed: " + e.getCause(), e.getCause());
+        } finally {
+            pool.shutdownNow();
+        }
+        return written;
+    }
+
+    public static long chunkKey(int cx, int cz) { return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL); }
+
+    /** A number for everything that shows in this chunk, including the heights to the north-west that cast shadows; null if nothing is known. */
+    private static Long fingerprint(Terrain terrain, int x0, int z0, Request area) {
+        long hash = 1125899906842597L * 31 + area.shadow() * 1009L + area.shadowLength();
+        boolean known = false;
+        for (int z = z0; z < z0 + WEB_BLOCKS; z++) {
+            for (int x = x0; x < x0 + WEB_BLOCKS; x++) {
+                Region region = terrain.full(x, z);
+                if (region == null) continue;
+                int i = Region.index(x, z);
+                if (!region.isKnown(i)) continue;
+                known = true;
+                for (int layer = 0; layer < Region.LAYERS; layer++) {
+                    hash = hash * 31 + region.paletteId[layer][i];
+                    hash = hash * 31 + region.height[layer][i];
+                    hash = hash * 31 + region.tint[layer][i];
+                }
+                hash = hash * 31 + i;
+            }
+        }
+        if (!known) return null;
+        for (int z = z0 - MAX_SHADOW_REACH; z < z0 + WEB_BLOCKS; z++) {
+            for (int x = x0 - MAX_SHADOW_REACH; x < x0 + WEB_BLOCKS; x++) hash = hash * 31 + terrain.height(x, z);
+        }
+        return hash;
+    }
+
+    /** One pixel of a drawn block: from premultiplied colour back to ARGB. */
+    private static int argb(Scratch k, int p) {
+        float alpha = k.pa[p];
+        if (alpha <= 0.003f) return 0;
+        return (Math.min(255, (int) (alpha * 255f + 0.5f)) << 24) | (clamp(k.pr[p] / alpha) << 16) | (clamp(k.pg[p] / alpha) << 8) | clamp(k.pb[p] / alpha);
     }
 
     /** Waits for a task and passes its failure on as an {@link IOException}. */

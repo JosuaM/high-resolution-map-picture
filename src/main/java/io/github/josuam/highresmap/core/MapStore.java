@@ -85,6 +85,13 @@ public final class MapStore {
         return r;
     }
 
+    /** Puts a tile that was filled from outside back into memory (it may have been dropped meanwhile) and saves it. */
+    public synchronized void keep(String dim, Region r) throws IOException {
+        cache.put(key(dim, r.rx, r.rz), r);
+        r.write(tileFile(dim, r.rx, r.rz));
+        evict();
+    }
+
     /**
      * Reads a tile for drawing only: if it is already in memory, that one is used; otherwise the file is read
      * <b>without the shared lock</b> and not cached. This way a large image never blocks the recording that runs on the game

@@ -78,6 +78,8 @@ public final class AreasScreen extends Screen {
             updateButton = button(Component.translatable("high_resolution_map_picture.button.web"), x, y, w, b -> HighResMapClient.startWebUpdate());
             y += ROW + 22; // two lines of status
         }
+        button(Component.translatable("high_resolution_map_picture.xaero.button"), x, y, w, b -> HighResMapClient.startXaeroImport());
+        y += ROW;
         listTop = y;
 
         // New area: name and coordinates (filled from your selection on the map).

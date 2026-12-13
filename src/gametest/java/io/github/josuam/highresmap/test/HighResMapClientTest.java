@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap.test;
 
 import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SettingsScreen;
@@ -153,6 +154,14 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("world-walls");
+                ctx.runOnClient(mc -> XaeroTables.writeNow(mc, mc.level, HighResMapClient.store()));
+                Path tables = ctx.computeOnClient(mc -> HighResMapClient.store().root());
+                try {
+                    if (Files.readAllLines(tables.resolve("xaero-blocks.tsv")).size() < 10000 || Files.readAllLines(tables.resolve("xaero-tints.tsv")).size() < 500)
+                        throw new AssertionError("Tables for the Xaero import are too small");
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
                 Files.writeString(web.resolve("status.json"),
                         "{\"state\":\"uploading\",\"percent\":63,\"time\":" + (System.currentTimeMillis() / 1000 + 5) + "}");
                 ctx.waitTicks(100);

@@ -147,6 +147,52 @@ public final class SelfTest {
         if (half.upright() || half.argb()[0] != 0xFFFF0000 || half.argb()[15] != 0) throw new IllegalStateException("Flat face drawn wrong");
         TopView.View plant = TopView.draw(java.util.List.of(new TopView.Face(new float[][] {{0, 1, 0}, {0, 0, 0}, {1, 0, 1}, {1, 1, 1}}, uv, red, 16, true)));
         if (!plant.upright() || !plant.tinted() || plant.argb()[15 * 16] != 0 || plant.argb()[8 * 16 + 8] != 0xFFFF0000) throw new IllegalStateException("Plant drawn wrong");
+        // Xaero's World Map: one saved tile of grass, sand under water and a named biome.
+        Path xaero = folder.resolve("0_0.zip");
+        try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(xaero))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("region.xaero"));
+            var out = new java.io.DataOutputStream(zip);
+            out.writeByte(255);
+            out.writeInt((8 << 16) | 8);
+            out.writeByte(0x12); // tile chunk 1, 2
+            for (int tile = 0; tile < 16; tile++) {
+                if (tile != 0) { out.writeInt(-1); continue; }
+                for (int i = 0; i < 256; i++) {
+                    if (i == 0) {
+                        // Sand under water: new block state, one overlay, top height and a new biome.
+                        out.writeInt(1 | 2 | 0x200000 | 0x1000000 | 0x100000 | 0x400000 | (60 << 12));
+                        out.writeByte(10);
+                        out.writeUTF("");
+                        out.writeByte(8);
+                        out.writeUTF("Name");
+                        out.writeUTF("minecraft:sand");
+                        out.writeByte(0);
+                        out.writeByte(62);
+                        out.writeByte(1);
+                        out.writeInt(10 << 11);
+                        out.writeUTF("minecraft:ocean");
+                    } else {
+                        out.writeInt(70 << 12); // grass
+                    }
+                }
+                out.writeByte(0);
+                out.writeInt(0);
+                out.writeByte(0);
+            }
+            out.flush();
+            zip.closeEntry();
+        }
+        java.util.List<XaeroImport.Column> columns = new java.util.ArrayList<>();
+        int[] corner = new int[2];
+        XaeroImport.read(xaero, 0, 0, (x, z, c) -> {
+            if (columns.isEmpty()) { corner[0] = x; corner[1] = z; }
+            columns.add(c);
+        });
+        XaeroImport.Column under = columns.get(0), meadow = columns.get(1);
+        if (columns.size() != 256 || corner[0] != 64 || corner[1] != 128 || !under.block().equals("minecraft:sand") || under.height() != 60 || under.top() != 62
+                || !under.overlays().equals(java.util.List.of("minecraft:water[level=0]")) || !under.biome().equals("minecraft:ocean")
+                || !meadow.block().startsWith("minecraft:grass_block") || meadow.height() != 70) throw new IllegalStateException("Xaero file read wrong: " + under + " " + meadow);
+
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 

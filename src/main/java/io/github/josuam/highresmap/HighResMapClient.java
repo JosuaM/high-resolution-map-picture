@@ -8,7 +8,10 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.WebExport;
+import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -191,6 +194,7 @@ public final class HighResMapClient implements ClientModInitializer {
                 return false;
             }
             worldKey = key;
+            lockMap(store.root());
             if (webQueue != null) webQueue.save();
             webQueue = new WebQueue(dataRoot().resolve("web").resolve("pending-" + key + ".txt"));
             times = new ChunkTimes(store);
@@ -225,6 +229,7 @@ public final class HighResMapClient implements ClientModInitializer {
         if (level == null || mc.player == null) return;
         if (!prepare(mc, level)) return;
         scanner.tick(mc, level);
+        XaeroTables.tick(mc, level, store);
         if (++ticks % SAVE_INTERVAL_TICKS == 0) {
             MapStore s = store;
             ChunkTimes t = times;
@@ -234,6 +239,21 @@ public final class HighResMapClient implements ClientModInitializer {
         if (Settings.webEnabled && ticks % 40 == 0) Website.poll();
         if (Settings.webLive && ticks % LIVE_INTERVAL_TICKS == 0 && webQueue != null && !webQueue.isEmpty()) runWebUpdate(false);
         Guide.tick(mc);
+    }
+
+    private static FileChannel mapLock;
+
+    /** Tells an import from outside that this map is in use. {@code null}: no map is open any more. */
+    private static void lockMap(Path world) {
+        try {
+            if (mapLock != null) mapLock.close();
+            mapLock = null;
+            if (world == null) return;
+            mapLock = FileChannel.open(world.resolve(XaeroImport.LOCK), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            mapLock.tryLock();
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("Could not mark the map as in use", e);
+        }
     }
 
     /** When re-joining quickly, wait for the save of the old session; otherwise the new one reads outdated files. */
@@ -254,6 +274,7 @@ public final class HighResMapClient implements ClientModInitializer {
         store = null;
         scanner = null;
         worldKey = "";
+        lockMap(null);
         pickedLayer = null;
         MapTextures.discardAll();
     }
@@ -313,6 +334,51 @@ public final class HighResMapClient implements ClientModInitializer {
             return;
         }
         runWebUpdate(true);
+    }
+
+    /** The button: fills what the map has never seen from the files of Xaero's World Map. */
+    static void startXaeroImport() {
+        MapStore s = store;
+        ChunkTimes t = times;
+        if (s == null || t == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
+        if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
+        if (!XaeroTables.ready(s)) {
+            renderStatus = Component.translatable("high_resolution_map_picture.xaero.preparing");
+            renderFailed = true;
+            chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            return;
+        }
+        Path game = FabricLoader.getInstance().getGameDir().toAbsolutePath();
+        Path parent = game.getParent();
+        // With a launcher that keeps one folder per profile, the Xaero maps of the other profiles count as well.
+        Path profiles = parent != null && parent.getFileName() != null && parent.getFileName().toString().matches("(?i)profiles|instances") ? parent : game;
+        renderStarted = System.currentTimeMillis();
+        rendering = true;
+        renderCancelled = false;
+        renderFailed = false;
+        renderProgress = 0;
+        renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
+        Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-xaero").start(() -> {
+            try {
+                s.saveAll();
+                XaeroImport.Result result = XaeroImport.run(game, profiles, s, t, 0, new XaeroImport.Listener() {
+                    @Override public void report(int done, int total, String text) {
+                        renderProgress = total == 0 ? 0 : done / (double) total;
+                        renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
+                    }
+                    @Override public boolean cancelled() { return renderCancelled; }
+                });
+                renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webTiles());
+                MapTextures.discardAll();
+            } catch (Exception | OutOfMemoryError ex) {
+                renderFailed = true;
+                renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
+                LOG.warn("Xaero import failed", ex);
+            } finally {
+                rendering = false;
+                chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            }
+        });
     }
 
     /** {@code all}: everything recorded (the button); otherwise only the chunks that changed, silently in the background. */

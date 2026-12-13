@@ -21,9 +21,13 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. Wh
 - Without a mouse: `/map render x1 z1 x2 z2 [pixels per block]` and `/map folder`.
 - Everything you chose (resolution, shadows, height, name, selection, presets) is saved immediately in `config/high-resolution-map-picture.properties`.
 
+## Download
+
+The jar of the newest version is in [`download/`](download/), together with `fassung.json` (version, Minecraft version, SHA-256).
+
 ## Requirements
 
-Minecraft Java 26.3, Fabric Loader 0.19.5 or newer, Fabric API and Java 25.
+Minecraft Java 26.4, Fabric Loader 0.20.0 or newer, Fabric API and Java 25.
 
 ## Building
 

@@ -73,10 +73,11 @@ public final class SettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX(), my = g.mouseY();
         g.fill(0, 0, width, height, 0xE00E1216);
         g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 96, 0xFFFFFFFF);
-        super.extractRenderState(g, mx, my, partialTick);
+        super.extractRenderState(g);
         g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 62, 0xFF9FB0C0);
     }
 

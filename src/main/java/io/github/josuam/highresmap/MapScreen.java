@@ -10,12 +10,12 @@ import java.util.Locale;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -242,7 +242,8 @@ public final class MapScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor g) {
+        int mx = g.mouseX(), my = g.mouseY();
         MapStore store = HighResMapClient.store();
         int mapHeight = height - barHeight;
         g.fill(0, 0, width, height, 0xFF0E1216);
@@ -268,7 +269,7 @@ public final class MapScreen extends Screen {
                 g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
                 continue;
             }
-            g.blit(RenderPipelines.GUI_TEXTURED, id, sx0, sz0, 0f, 0f, sx1 - sx0, sz1 - sz0, n, n, n, n);
+            g.blit(GuiPipeline.TEXTURED, id, sx0, sz0, 0f, 0f, sx1 - sx0, sz1 - sz0, n, n, n, n);
         }
 
         // The areas of the website maps
@@ -330,7 +331,7 @@ public final class MapScreen extends Screen {
         webButton.active = !HighResMapClient.rendering;
         cancelButton.active = HighResMapClient.rendering;
         clearButton.active = sel != null;
-        super.extractRenderState(g, mx, my, partialTick);
+        super.extractRenderState(g);
     }
 
     @Override

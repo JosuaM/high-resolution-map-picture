@@ -138,6 +138,10 @@ public final class SelfTest {
         expect(Names.fileName("Base_Overworld", "w", Names.belowLayer("minecraft:the_nether", 70), new ImageRenderer.Request(1, 2, 3, 4, 8, 0),
                 java.time.LocalDateTime.of(2026, 1, 2, 3, 4, 5)), "Base_Overworld__nether-y70__x1_z2_x3_z4__8px__2026-01-02_03.04.05.png");
         expect(Names.label(Names.roofLayer("minecraft:the_nether")), "nether-roof");
+        // The website shows the Nether from above its roof, also for an area saved while a lower height was shown.
+        expect(WebExport.dimensionOf(Names.roofLayer("minecraft:the_nether")), "nether");
+        expect(WebExport.dimensionOf(Names.belowLayer("minecraft:the_nether", 70)), "nether-below");
+        expect(WebExport.areaDimension(Names.belowLayer("minecraft:the_nether", 70)), "nether");
         expect(Names.dimensionOf("minecraft_the_nether_y-10"), "minecraft_the_nether");
         // A flat face is drawn where it is; upright faces are drawn leaning to the north.
         int[] red = new int[256];

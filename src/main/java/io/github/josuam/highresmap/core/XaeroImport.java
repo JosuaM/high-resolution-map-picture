@@ -436,7 +436,7 @@ public final class XaeroImport {
             String[] c = area.split(",");
             if (c.length != 4) continue;
             int x1 = Integer.parseInt(c[0].trim()), z1 = Integer.parseInt(c[1].trim()), x2 = Integer.parseInt(c[2].trim()), z2 = Integer.parseInt(c[3].trim());
-            result.add(new WebExport.Area(p.getProperty(key + "name", ""), WebExport.dimensionOf(p.getProperty(key + "layer", LAYER)),
+            result.add(new WebExport.Area(p.getProperty(key + "name", ""), WebExport.areaDimension(p.getProperty(key + "layer", LAYER)),
                     Math.min(x1, x2), Math.min(z1, z2), Math.max(x1, x2), Math.max(z1, z2)));
         }
         return result;

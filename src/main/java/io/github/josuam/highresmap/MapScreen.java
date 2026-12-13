@@ -287,7 +287,7 @@ public final class MapScreen extends Screen {
 
         // The areas that feed your website
         for (var area : Website.areas()) {
-            if (!area.dimension().equals(WebExport.dimensionOf(dimension))) continue;
+            if (!area.dimension().equals(WebExport.areaDimension(dimension))) continue;
             outline(g, area.x1(), area.z1(), area.x2(), area.z2(), 0xFF50D080);
         }
 

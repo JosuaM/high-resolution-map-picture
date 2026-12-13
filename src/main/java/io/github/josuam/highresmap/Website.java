@@ -40,7 +40,7 @@ final class Website {
         synchronized (Settings.class) {
             for (Settings.Preset p : Settings.presets) {
                 if (p.web() && p.in(world)) {
-                    result.add(new WebExport.Area(p.name(), WebExport.dimensionOf(p.layer()), Math.min(p.x1(), p.x2()), Math.min(p.z1(), p.z2()),
+                    result.add(new WebExport.Area(p.name(), WebExport.areaDimension(p.layer()), Math.min(p.x1(), p.x2()), Math.min(p.z1(), p.z2()),
                             Math.max(p.x1(), p.x2()), Math.max(p.z1(), p.z2())));
                 }
             }

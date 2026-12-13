@@ -38,9 +38,19 @@ public final class WebExport {
 
     private WebExport() {}
 
-    /** The folder of the tiles of a map layer: {@code overworld}, {@code nether}, {@code nether-roof}, {@code end} … */
+    /**
+     * The folder of the tiles of a map layer: {@code overworld}, {@code nether}, {@code end} … The Nether of a website is always its
+     * roof; the ground below a height is recorded for the game only ({@code nether-below}, which no area asks for).
+     */
     public static String dimensionOf(String layer) {
-        return Names.isRoof(layer) ? Names.dimensionLabel(layer) + "-roof" : Names.dimensionLabel(layer);
+        String label = Names.dimensionLabel(layer);
+        if (label.equals("nether")) return Names.isRoof(layer) ? label : "nether-below";
+        return Names.isRoof(layer) ? label + "-roof" : label;
+    }
+
+    /** What an area saved in this layer asks for: a Nether area means the roof, whatever height was shown when it was saved. */
+    public static String areaDimension(String layer) {
+        return Names.dimensionLabel(layer).equals("nether") ? "nether" : dimensionOf(layer);
     }
 
     public static boolean wanted(List<Area> areas, String layer, int cx, int cz) {

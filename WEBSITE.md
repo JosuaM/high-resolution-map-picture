@@ -21,7 +21,7 @@ web/
   outbox/
     2026-12-13_16.24.19.614/        one update (local time, sorts by age)
       overworld/blocks.bin          the changed chunks of this layer
-      nether/blocks.bin             other layers: nether-roof, end, ...
+      nether/blocks.bin             other layers: nether (always the roof), end, ...
       palette.tsv                   id, texture, flags of the ids used
       textures/minecraft/block/...  the pictures of these textures
       ready.json                    written last: only now is the folder complete

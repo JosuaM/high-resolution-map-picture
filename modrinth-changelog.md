@@ -1,3 +1,5 @@
+- Import your Xaero's World Map: everything it has seen appears in this map with real textures, in the game or without it.
+- The website coupling hands over block data instead of pictures: many times smaller and faster to upload (see WEBSITE.md).
 - Gallery in the game with zoom and full screen.
 - Goal area: see what is still black, on the map and as red walls in the world over several kilometres, and how old each part is.
 - Coupling with your own website through a folder (areas configurable in game, live update, upload progress in percent).

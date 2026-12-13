@@ -57,7 +57,11 @@ final class ChunkScanner {
     private long scanned;
     private int reportedErrors;
 
-    ChunkScanner(MapStore store) {
+    /** Hears about changed chunks for the website; {@code null} on other servers and worlds. */
+    private final WebQueue web;
+
+    ChunkScanner(MapStore store, WebQueue web) {
+        this.web = web;
         this.store = store;
         this.palette = new PaletteBuilder(store);
     }
@@ -217,6 +221,7 @@ final class ChunkScanner {
         short[] ids = new short[Region.LAYERS];
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
+        boolean changed = false;
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
@@ -256,9 +261,10 @@ final class ChunkScanner {
                     if (info.opaque()) break;
                     seeThrough++;
                 }
-                region.set(idx, ids, heights, tints);
+                changed |= region.set(idx, ids, heights, tints);
             }
         }
+        if (changed && web != null) web.add(layerId, p.x(), p.z());
         return fingerprint;
     }
 }

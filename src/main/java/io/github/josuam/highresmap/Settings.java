@@ -1,6 +1,5 @@
 package io.github.josuam.highresmap;
 
-import io.github.josuam.highresmap.core.WebExport;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -45,11 +44,6 @@ public final class Settings {
     /** The selected rectangle {x1, z1, x2, z2}, or {@code null}. */
     public static volatile int[] selection;
     public static final List<Preset> presets = new ArrayList<>();
-    public static final int MAX_WEB_AREAS = 32;
-    /** The areas that belong on the website, per world. */
-    public static final List<WebArea> webAreas = new ArrayList<>();
-
-    public record WebArea(String world, WebExport.Area area) {}
 
     private Settings() {}
 
@@ -72,13 +66,6 @@ public final class Settings {
         netherRoof = Boolean.parseBoolean(p.getProperty("netherRoof"));
         name = p.getProperty("name", "");
         selection = area(p.getProperty("selection"));
-        webAreas.clear();
-        for (int i = 0; i < MAX_WEB_AREAS; i++) {
-            String key = "web." + i + ".";
-            int[] a = area(p.getProperty(key + "area"));
-            if (a != null) webAreas.add(new WebArea(p.getProperty(key + "world", ""),
-                    new WebExport.Area(a[0], a[1], a[2], a[3], p.getProperty(key + "layer", "minecraft_overworld"))));
-        }
         presets.clear();
         for (int i = 0; i < MAX_PRESETS; i++) {
             String key = "preset." + i + ".";
@@ -100,13 +87,6 @@ public final class Settings {
         p.setProperty("name", name);
         int[] s = selection;
         if (s != null) p.setProperty("selection", s[0] + "," + s[1] + "," + s[2] + "," + s[3]);
-        for (int i = 0; i < webAreas.size(); i++) {
-            WebExport.Area a = webAreas.get(i).area();
-            String key = "web." + i + ".";
-            p.setProperty(key + "world", webAreas.get(i).world());
-            p.setProperty(key + "area", a.x1() + "," + a.z1() + "," + a.x2() + "," + a.z2());
-            p.setProperty(key + "layer", a.layer());
-        }
         for (int i = 0; i < presets.size(); i++) {
             Preset preset = presets.get(i);
             String key = "preset." + i + ".";
@@ -127,30 +107,6 @@ public final class Settings {
         } catch (IOException e) {
             HighResMapClient.LOG.warn("Could not save settings", e);
         }
-    }
-
-    /** Remembers the rectangle for the website; areas that lie inside it are merged into it. */
-    public static synchronized void addWebArea(String world, int[] s, String layer) {
-        WebExport.Area added = new WebExport.Area(Math.min(s[0], s[2]), Math.min(s[1], s[3]), Math.max(s[0], s[2]), Math.max(s[1], s[3]), layer);
-        for (WebArea w : webAreas) {
-            if (w.world().equals(world) && covers(w.area(), added)) return;
-        }
-        webAreas.removeIf(w -> w.world().equals(world) && covers(added, w.area()));
-        if (webAreas.size() < MAX_WEB_AREAS) webAreas.add(new WebArea(world, added));
-        save();
-    }
-
-    private static boolean covers(WebExport.Area a, WebExport.Area b) {
-        return a.layer().equals(b.layer()) && a.x1() <= b.x1() && a.z1() <= b.z1() && a.x2() >= b.x2() && a.z2() >= b.z2();
-    }
-
-    public static synchronized List<WebExport.Area> webAreas(String world) {
-        return webAreas.stream().filter(w -> w.world().equals(world)).map(WebArea::area).toList();
-    }
-
-    public static synchronized void clearWebAreas(String world) {
-        webAreas.removeIf(w -> w.world().equals(world));
-        save();
     }
 
     /** Adds the preset, or replaces the one with the same name. */

@@ -51,5 +51,5 @@
   "high_resolution_map_picture.button.web": "Webseite aktualisieren",
   "high_resolution_map_picture.status.web_done": "Webseite: %s geänderte Kacheln bereit, Milo lädt sie hoch.",
   "high_resolution_map_picture.status.web_same": "Webseite: nichts hat sich geändert.",
-  "high_resolution_map_picture.msg.web_cleared": "High Resolution Map Picture: Die Webseiten-Gebiete dieser Welt sind vergessen."
+  "high_resolution_map_picture.status.web_world": "Webseite: diese Welt gehört nicht dazu (nur CastCrafter)."
 }

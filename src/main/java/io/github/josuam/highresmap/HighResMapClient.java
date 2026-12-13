@@ -13,6 +13,8 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -47,6 +49,9 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static volatile MapStore store;
     private static volatile ChunkScanner scanner;
+    private static volatile WebQueue webQueue;
+    /** How often changed chunks of the website maps are turned into tiles. */
+    private static final int WEB_INTERVAL_TICKS = 1200;
     private static volatile Thread lastSaver;
     private static String worldKey = "";
     private static int ticks;
@@ -71,19 +76,13 @@ public final class HighResMapClient implements ClientModInitializer {
         });
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> leaveWorld());
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); }, "hrmp-save"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommands.literal("map")
                         .executes(ctx -> { openMap(); return 1; })
                         .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
-                        .then(ClientCommands.literal("web")
-                                .executes(ctx -> { startWebUpdate(); return 1; })
-                                .then(ClientCommands.literal("clear").executes(ctx -> {
-                                    Settings.clearWebAreas(worldKey);
-                                    chat(Component.translatable("high_resolution_map_picture.msg.web_cleared"));
-                                    return 1;
-                                })))
+                        .then(ClientCommands.literal("web").executes(ctx -> { startWebUpdate(); return 1; }))
                         .then(ClientCommands.literal("render")
                                 .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
                                         .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
@@ -150,7 +149,9 @@ public final class HighResMapClient implements ClientModInitializer {
                 return false;
             }
             worldKey = key;
-            scanner = new ChunkScanner(store);
+            if (webQueue != null) webQueue.save();
+            webQueue = key.startsWith("server_castcrafter") ? new WebQueue(dataRoot().resolve("web").resolve("pending-" + key + ".txt")) : null;
+            scanner = new ChunkScanner(store, webQueue);
             MapTextures.discardAll();
         }
         scanner.dimensionChanged(level);
@@ -184,7 +185,9 @@ public final class HighResMapClient implements ClientModInitializer {
         if (++ticks % SAVE_INTERVAL_TICKS == 0) {
             MapStore s = store;
             Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(s::saveAll);
+            if (webQueue != null) webQueue.save();
         }
+        if (ticks % WEB_INTERVAL_TICKS == 0 && webQueue != null && !webQueue.isEmpty()) runWebUpdate(false);
     }
 
     /** When re-joining quickly, wait for the save of the old session; otherwise the new one reads outdated files. */
@@ -197,6 +200,8 @@ public final class HighResMapClient implements ClientModInitializer {
     private static void leaveWorld() {
         MapStore s = store;
         if (s != null) lastSaver = Thread.ofPlatform().name("hrmp-save").start(s::saveAll);
+        if (webQueue != null) webQueue.save();
+        webQueue = null;
         store = null;
         scanner = null;
         worldKey = "";
@@ -247,49 +252,60 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static long megabytes(long bytes) { return bytes / 1024 / 1024; }
 
-    /** The areas of this world that belong on the website (for the map screen). */
-    static List<WebExport.Area> webAreas() { return Settings.webAreas(worldKey); }
+    /** Only the server the website is about feeds it. */
+    private static boolean onWebsiteWorld() { return worldKey.startsWith("server_castcrafter"); }
 
-    /** Adds the selection to the website areas and writes the tiles that changed in all of them. */
+    /** The button: looks at everything recorded in the website areas and writes what changed since the last update. */
     static void startWebUpdate() {
-        MapStore s = store;
-        if (s == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
+        if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
         if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
-        String world = worldKey;
-        int[] selection = Settings.selection;
-        if (selection != null) Settings.addWebArea(world, selection, viewedLayer());
-        List<WebExport.Area> areas = Settings.webAreas(world);
-        if (areas.isEmpty()) {
-            renderStatus = Component.translatable("high_resolution_map_picture.screen.hint");
+        if (!onWebsiteWorld()) {
+            renderStatus = Component.translatable("high_resolution_map_picture.status.web_world");
             renderFailed = true;
             chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
             return;
         }
+        runWebUpdate(true);
+    }
+
+    /** {@code all}: everything recorded (the button); otherwise only the chunks that changed, silently in the background. */
+    private static void runWebUpdate(boolean all) {
+        MapStore s = store;
+        WebQueue queue = webQueue;
+        if (s == null || queue == null || rendering) return;
+        String world = worldKey;
         rendering = true;
         renderCancelled = false;
         renderFailed = false;
         renderProgress = 0;
-        renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
+        if (all) renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-web").start(() -> {
+            Map<String, Set<Long>> taken = queue.take();
+            boolean done = false;
             try {
                 s.saveAll();
-                int tiles = WebExport.update(s, dataRoot().resolve("web"), world, areas, Settings.shadowStrength, Settings.shadowLength,
-                        new ImageRenderer.Progress() {
+                Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, WebExport.AREAS) : taken;
+                int tiles = WebExport.update(s, dataRoot().resolve("web"), world, WebExport.AREAS, chunks,
+                        Settings.shadowStrength, Settings.shadowLength, new ImageRenderer.Progress() {
                             @Override public void report(double fraction) { renderProgress = fraction; }
                             @Override public boolean cancelled() { return renderCancelled; }
                         });
-                renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
-                        : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
-                chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+                done = true;
+                if (all || tiles > 0) {
+                    renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
+                            : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
+                }
+                if (all) chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
             } catch (ImageRenderer.CancelledException ex) {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
             } catch (Exception | OutOfMemoryError ex) {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
-                chat(Component.translatable("high_resolution_map_picture.msg.failed", String.valueOf(ex.getMessage())));
                 LOG.warn("Website update failed", ex);
             } finally {
+                if (!done) queue.giveBack(taken);
+                queue.save();
                 rendering = false;
             }
         });

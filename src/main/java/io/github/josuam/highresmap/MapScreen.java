@@ -4,6 +4,7 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
+import io.github.josuam.highresmap.core.WebExport;
 import java.util.List;
 import java.util.Locale;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -270,9 +271,9 @@ public final class MapScreen extends Screen {
             g.blit(RenderPipelines.GUI_TEXTURED, id, sx0, sz0, 0f, 0f, sx1 - sx0, sz1 - sz0, n, n, n, n);
         }
 
-        // Areas that are on the website
-        for (var area : HighResMapClient.webAreas()) {
-            if (!area.layer().equals(dimension)) continue;
+        // The areas of the website maps
+        for (var area : WebExport.AREAS) {
+            if (!area.dimension().equals(WebExport.dimensionOf(dimension))) continue;
             int sx0 = (int) Math.round(blockToScreenX(area.x1())), sx1 = (int) Math.round(blockToScreenX(area.x2() + 1));
             int sz0 = (int) Math.round(blockToScreenZ(area.z1())), sz1 = (int) Math.round(blockToScreenZ(area.z2() + 1));
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF50D080);
@@ -326,7 +327,7 @@ public final class MapScreen extends Screen {
 
         renderButton.active = sel != null && !HighResMapClient.rendering;
         saveButton.active = sel != null && !Names.sanitize(Settings.name).isEmpty();
-        webButton.active = !HighResMapClient.rendering && (sel != null || !HighResMapClient.webAreas().isEmpty());
+        webButton.active = !HighResMapClient.rendering;
         cancelButton.active = HighResMapClient.rendering;
         clearButton.active = sel != null;
         super.extractRenderState(g, mx, my, partialTick);

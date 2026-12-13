@@ -51,5 +51,5 @@
   "high_resolution_map_picture.button.web": "Update website",
   "high_resolution_map_picture.status.web_done": "Website: %s changed tiles are ready for upload.",
   "high_resolution_map_picture.status.web_same": "Website: nothing has changed.",
-  "high_resolution_map_picture.msg.web_cleared": "High Resolution Map Picture: The website areas of this world are forgotten."
+  "high_resolution_map_picture.status.web_world": "Website: this world is not part of it (CastCrafter only)."
 }

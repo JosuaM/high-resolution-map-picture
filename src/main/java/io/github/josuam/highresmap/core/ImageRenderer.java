@@ -222,40 +222,48 @@ public final class ImageRenderer {
     public static final int WEB_BLOCKS = 16;
 
     /**
-     * Draws the chunks of an area as single PNG files {@code <cx>_<cz>.png}, but only those that look different than at the
-     * last update: {@code seen} holds a fingerprint of everything that goes into each tile and is brought up to date for every
-     * tile written. Returns how many files were written.
+     * Draws the given chunks (keys of {@link #chunkKey}) as single PNG files {@code <cx>_<cz>.png}, but only those that look
+     * different than at the last update: {@code seen} holds a fingerprint of everything that goes into each tile and is brought
+     * up to date for every tile written. Returns how many files were written.
      */
-    public static int webTiles(MapStore store, String dimension, Request area, Map<Long, Long> seen, Path folder, Progress progress) throws IOException {
+    public static int webTiles(MapStore store, String dimension, java.util.Collection<Long> chunks, int shadow, int shadowLength,
+            Map<Long, Long> seen, Path folder, Progress progress) throws IOException {
+        if (chunks.isEmpty()) return 0;
         final int s = WEB_PIXELS, size = WEB_BLOCKS * s;
-        final int cx1 = Math.floorDiv(area.x1(), WEB_BLOCKS), cx2 = Math.floorDiv(area.x2(), WEB_BLOCKS);
-        final int cz1 = Math.floorDiv(area.z1(), WEB_BLOCKS), cz2 = Math.floorDiv(area.z2(), WEB_BLOCKS);
+        final java.util.TreeMap<Integer, List<Integer>> rows = new java.util.TreeMap<>();
+        int cx1 = Integer.MAX_VALUE, cx2 = Integer.MIN_VALUE;
+        for (long key : chunks) {
+            int cx = (int) (key >> 32), cz = (int) key;
+            rows.computeIfAbsent(cz, z -> new ArrayList<>()).add(cx);
+            cx1 = Math.min(cx1, cx);
+            cx2 = Math.max(cx2, cx);
+        }
         final Textures textures = new Textures(store);
         final int workers = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
         final ExecutorService pool = Executors.newFixedThreadPool(workers, daemonThreads("hrmp-web"));
         final ThreadLocal<Scratch> scratch = ThreadLocal.withInitial(() -> new Scratch(s));
         final Terrain terrain = new Terrain(store, dimension, pool,
                 Math.floorDiv(cx1 * WEB_BLOCKS - MAX_SHADOW_REACH, Region.SIZE), Math.floorDiv(cx2 * WEB_BLOCKS + WEB_BLOCKS - 1, Region.SIZE));
-        int written = 0;
+        int written = 0, row = 0;
         try {
-            for (int cz = cz1; cz <= cz2; cz++) {
+            for (var entry : rows.entrySet()) {
+                final int cz = entry.getKey();
                 if (progress != null && progress.cancelled()) throw new CancelledException();
                 terrain.useStrip(Math.floorDiv(cz * WEB_BLOCKS, Region.SIZE));
                 final int chunkZ = cz;
                 List<Callable<long[]>> tasks = new ArrayList<>();
-                for (int cx = cx1; cx <= cx2; cx++) {
-                    final int chunkX = cx;
-                    final long key = chunkKey(cx, cz);
+                for (int chunkX : entry.getValue()) {
+                    final long key = chunkKey(chunkX, cz);
                     final Long before = seen.get(key);
                     tasks.add(() -> {
                         final int x0 = chunkX * WEB_BLOCKS, z0 = chunkZ * WEB_BLOCKS;
-                        Long hash = fingerprint(terrain, x0, z0, area);
+                        Long hash = fingerprint(terrain, x0, z0, shadow, shadowLength);
                         if (hash == null || hash.equals(before)) return null;
                         Scratch k = scratch.get();
                         int[] image = new int[size * size];
                         for (int bz = 0; bz < WEB_BLOCKS; bz++) {
                             for (int bx = 0; bx < WEB_BLOCKS; bx++) {
-                                drawBlock(store.palette, textures, terrain, terrain.full(x0 + bx, z0 + bz), x0 + bx, z0 + bz, s, 0, s, area.shadow(), area.shadowLength(), k);
+                                drawBlock(store.palette, textures, terrain, terrain.full(x0 + bx, z0 + bz), x0 + bx, z0 + bz, s, 0, s, shadow, shadowLength, k);
                                 for (int py = 0; py < s; py++) {
                                     for (int px = 0; px < s; px++) image[(bz * s + py) * size + bx * s + px] = argb(k, py * s + px);
                                 }
@@ -264,7 +272,7 @@ public final class ImageRenderer {
                         Path temp = folder.resolve(chunkX + "_" + chunkZ + ".tmp");
                         Files.createDirectories(folder);
                         try (PngWriter png = new PngWriter(new BufferedOutputStream(Files.newOutputStream(temp)), size, size)) {
-                            for (int row = 0; row < size; row++) png.writeRow(image, row * size);
+                            for (int y = 0; y < size; y++) png.writeRow(image, y * size);
                         }
                         Files.move(temp, folder.resolve(chunkX + "_" + chunkZ + ".png"), StandardCopyOption.REPLACE_EXISTING);
                         return new long[] {key, hash};
@@ -276,7 +284,7 @@ public final class ImageRenderer {
                     seen.put(done[0], done[1]);
                     written++;
                 }
-                if (progress != null) progress.report((cz - cz1 + 1) / (double) (cz2 - cz1 + 1));
+                if (progress != null) progress.report(++row / (double) rows.size());
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -290,11 +298,11 @@ public final class ImageRenderer {
         return written;
     }
 
-    public static long chunkKey(int cx, int cz) { return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL); }
+    public static long chunkKey(int cx, int cz) { return ((long) cx << 32) | (cz & 0xFFFFFFFFL); }
 
     /** A number for everything that shows in this chunk, including the heights to the north-west that cast shadows; null if nothing is known. */
-    private static Long fingerprint(Terrain terrain, int x0, int z0, Request area) {
-        long hash = 1125899906842597L * 31 + area.shadow() * 1009L + area.shadowLength();
+    private static Long fingerprint(Terrain terrain, int x0, int z0, int shadow, int shadowLength) {
+        long hash = 1125899906842597L * 31 + shadow * 1009L + shadowLength;
         boolean known = false;
         for (int z = z0; z < z0 + WEB_BLOCKS; z++) {
             for (int x = x0; x < x0 + WEB_BLOCKS; x++) {

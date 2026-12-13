@@ -9,7 +9,6 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -36,7 +35,7 @@ public final class XaeroImport {
     private static final String DONE = "xaero-done.txt";
     private static final String LAYER = "minecraft_overworld";
     /** Chunks of the website maps per update packet, so the upload starts early and nothing huge is held. */
-    private static final int PACKET = 4000;
+    private static final int PACKET = 20000;
 
     /** What happens: {@code done} of {@code total} steps and a sentence. */
     public interface Listener {
@@ -44,8 +43,7 @@ public final class XaeroImport {
         default boolean cancelled() { return false; }
     }
 
-    /** {@code waiting}: chunks that still need website tiles (another run writes them). */
-    public record Result(int chunks, int unknownBlocks, int webTiles, int waiting) {}
+    public record Result(int chunks, int unknownBlocks, int webChunks) {}
 
     /** Held while a world is open in the game, so that a run from outside never writes the same map at the same time. */
     public static final String LOCK = "in-use.lock";
@@ -64,19 +62,19 @@ public final class XaeroImport {
     // ---- command line -------------------------------------------------------------------------------------------------
 
     /**
-     * {@code XaeroImport <profile folder> <folder with all profiles> [packets]}: imports into the map of that profile from the
-     * Xaero maps of all profiles and writes the website tiles, at most {@code packets} update packets per run.
+     * {@code XaeroImport <profile folder> <folder with all profiles>}: imports into the map of that profile from the
+     * Xaero maps of all profiles and writes the data for the website.
      */
     public static void main(String[] args) throws Exception {
         if (args.length < 2) {
-            System.err.println("Usage: XaeroImport <profile> <profiles> [packets]");
+            System.err.println("Usage: XaeroImport <profile> <profiles>");
             System.exit(2);
         }
         Path profile = Path.of(args[0]), profiles = Path.of(args[1]);
         Listener out = (done, total, text) -> System.out.println("PROGRESS\t" + done + "\t" + total + "\t" + text);
         try {
-            Result r = run(profile, profiles, null, null, args.length > 2 ? Integer.parseInt(args[2]) : 0, out);
-            System.out.println("DONE\t" + r.chunks() + "\t" + r.webTiles() + "\t" + r.unknownBlocks() + "\t" + r.waiting());
+            Result r = run(profile, profiles, null, null, out);
+            System.out.println("DONE\t" + r.chunks() + "\t" + r.webChunks() + "\t" + r.unknownBlocks());
         } catch (IOException | RuntimeException e) {
             System.out.println("FAILED\t" + e.getMessage());
             System.exit(1);
@@ -87,7 +85,7 @@ public final class XaeroImport {
      * {@code open} and {@code openTimes}: the map that is in use right now (in the game), or {@code null} to open the maps of
      * the profile. Returns what was added.
      */
-    public static Result run(Path profile, Path profiles, MapStore open, ChunkTimes openTimes, int packets, Listener listener) throws IOException {
+    public static Result run(Path profile, Path profiles, MapStore open, ChunkTimes openTimes, Listener listener) throws IOException {
         Path data = profile.resolve("high-resolution-map-picture");
         List<Path> worlds = new ArrayList<>();
         if (open != null) worlds.add(open.root());
@@ -105,7 +103,7 @@ public final class XaeroImport {
                 settings.load(in);
             }
         }
-        int chunks = 0, web = 0, waiting = 0;
+        int chunks = 0, web = 0;
         Set<String> unknown = new HashSet<>();
         for (Path world : worlds) {
             String key = world.getFileName().toString();
@@ -115,12 +113,10 @@ public final class XaeroImport {
                 ChunkTimes times = openTimes != null ? openTimes : new ChunkTimes(store);
                 Set<Long> added = importWorld(store, times, key, profiles, listener, unknown);
                 chunks += added.size();
-                int[] written = writeWeb(store, data, key, settings, packets, listener);
-                web += written[0];
-                waiting += written[1];
+                web += writeWeb(store, data, key, settings, listener);
             }
         }
-        return new Result(chunks, unknown.size(), web, waiting);
+        return new Result(chunks, unknown.size(), web);
     }
 
     // ---- import ------------------------------------------------------------------------------------------------------
@@ -237,7 +233,6 @@ public final class XaeroImport {
                 Files.writeString(doneFile, mark + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
             }
             added.addAll(here);
-            remember(store.root().resolve("xaero-web.txt"), here);
             listener.report(number, regions.size(), added.size() + " new chunks");
         }
         return added;
@@ -341,48 +336,24 @@ public final class XaeroImport {
 
     // ---- website -----------------------------------------------------------------------------------------------------
 
-    /** Added chunks that still need website tiles, so that a stopped import catches up later. */
-    private static void remember(Path file, Set<Long> chunks) throws IOException {
-        if (chunks.isEmpty()) return;
-        StringBuilder lines = new StringBuilder();
-        for (long key : chunks) lines.append(key).append('\n');
-        Files.writeString(file, lines.toString(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-    }
-
-    /** Returns the tiles written and the chunks still waiting. */
-    private static int[] writeWeb(MapStore store, Path data, String world, Properties settings, int packets, Listener listener) throws IOException {
+    /** Writes everything of the website areas that the website does not have yet; returns the number of chunks. */
+    private static int writeWeb(MapStore store, Path data, String world, Properties settings, Listener listener) throws IOException {
         List<WebExport.Area> areas = areas(settings, world);
-        Path pending = store.root().resolve("xaero-web.txt");
-        // Without a website area nothing is thrown away: the tiles follow once there is one.
-        if (areas.isEmpty() || !Files.isRegularFile(pending)) return new int[] {0, 0};
-        List<Long> waiting = new ArrayList<>();
-        for (String line : new LinkedHashSet<>(Files.readAllLines(pending, StandardCharsets.UTF_8))) {
-            long key = Long.parseLong(line.trim());
-            if (WebExport.wanted(areas, LAYER, (int) (key >> 32), (int) key)) waiting.add(key);
-        }
-        // Row by row, so each packet touches few map tiles.
-        waiting.sort((a, b) -> {
-            int z = Integer.compare((int) (long) a, (int) (long) b);
-            return z != 0 ? z : Long.compare(a, b);
-        });
+        if (areas.isEmpty()) return 0;
         Path web = data.resolve("web");
         String own = settings.getProperty("web.folder", "").strip();
         if (!own.isEmpty() && Path.of(own).isAbsolute()) web = Path.of(own);
         int shadow = number(settings, "shadowStrength", 40), length = number(settings, "shadowLength", 100);
+        List<Map.Entry<String, Long>> all = new ArrayList<>();
+        WebExport.recorded(store, areas).forEach((layer, keys) -> keys.forEach(key -> all.add(Map.entry(layer, key))));
         int written = 0;
-        for (int from = 0, packet = 0; from < waiting.size(); from += PACKET) {
-            if (listener.cancelled() || (packets > 0 && packet >= packets)) return new int[] {written, waiting.size() - from};
-            List<Long> part = waiting.subList(from, Math.min(waiting.size(), from + PACKET));
-            int tiles = WebExport.update(store, web, world, areas, Map.of(LAYER, part), shadow, length, true, null);
-            written += tiles;
-            if (tiles > 0) packet++;
-            Path temp = pending.resolveSibling("xaero-web.tmp");
-            Files.write(temp, waiting.subList(Math.min(waiting.size(), from + PACKET), waiting.size()).stream().map(String::valueOf).toList(), StandardCharsets.UTF_8);
-            Files.move(temp, pending, StandardCopyOption.REPLACE_EXISTING);
-            listener.report(Math.min(waiting.size(), from + PACKET), waiting.size(), written + " website tiles");
+        for (int from = 0; from < all.size() && !listener.cancelled(); from += PACKET) {
+            Map<String, List<Long>> part = new HashMap<>();
+            for (var e : all.subList(from, Math.min(all.size(), from + PACKET))) part.computeIfAbsent(e.getKey(), l -> new ArrayList<>()).add(e.getValue());
+            written += WebExport.update(store, web, world, areas, part, shadow, length, true, null);
+            listener.report(Math.min(all.size(), from + PACKET), all.size(), written + " chunks for the website");
         }
-        Files.deleteIfExists(pending);
-        return new int[] {written, 0};
+        return written;
     }
 
     private static int number(Properties p, String key, int fallback) {

@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.core;
 
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -10,17 +12,21 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.zip.GZIPOutputStream;
 import java.util.stream.Stream;
 
 /**
- * Updates for the website. Only chunks inside the areas of the website maps count. Each update is a folder
- * {@code outbox/<time>/<dimension>/<cx>_<cz>.png} with only the tiles that changed; {@code ready.json} is written last. Whoever
- * uploads the tiles deletes the folder. {@code state/} remembers how every tile looked, so that the next update skips what is
- * the same.
+ * Updates for the website, as block data instead of pictures: the website draws the map itself from the textures. Only chunks
+ * inside the areas of the website maps count. Each update is a folder {@code outbox/<time>} with {@code <dimension>/blocks.bin}
+ * (gzip; per chunk: x, z, then for three layers 256 palette ids, 256 heights and 256 colours), {@code palette.tsv} and
+ * {@code textures/}; {@code ready.json} is written last. Whoever uploads the data deletes the folder. {@code state2/} remembers
+ * how every chunk looked, so that the next update skips what is the same. See WEBSITE.md.
  */
 public final class WebExport {
     /** A part of a website map (one of your areas), in blocks of its own dimension. */
@@ -58,35 +64,53 @@ public final class WebExport {
         return result;
     }
 
-    /** Writes the tiles of these chunks that changed and returns their number. Nothing is kept if it fails or is cancelled. */
+    /** Writes the data of these chunks that changed and returns their number. Nothing is kept if it fails or is cancelled. */
     public static int update(MapStore store, Path web, String world, List<Area> areas, Map<String, ? extends Collection<Long>> chunks,
             int shadow, int shadowLength, boolean manual, ImageRenderer.Progress progress) throws IOException {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss.SSS"));
         Path folder = web.resolve("outbox").resolve(time);
         Map<String, Map<Long, Long>> states = new HashMap<>();
-        int written = 0, done = 0;
-        final int parts = Math.max(1, chunks.size() * areas.size());
+        Set<Integer> used = new TreeSet<>();
+        int written = 0, done = 0, total = 0;
+        for (var layer : chunks.values()) total += layer.size();
         try {
             for (var layer : chunks.entrySet()) {
                 String dimension = dimensionOf(layer.getKey());
                 Map<Long, Long> seen = read(stateFile(web, world, layer.getKey()));
                 states.put(layer.getKey(), seen);
-                for (Area area : areas) {
-                    final int part = done++;
-                    if (!area.dimension().equals(dimension)) continue;
-                    // One area at a time: areas lie far apart and only their own tiles are loaded.
-                    List<Long> inside = new ArrayList<>();
-                    for (long key : layer.getValue()) if (area.containsChunk((int) (key >> 32), (int) key)) inside.add(key);
-                    ImageRenderer.Progress slice = progress == null ? null : new ImageRenderer.Progress() {
-                        @Override public void report(double fraction) { progress.report((part + fraction) / parts); }
-                        @Override public boolean cancelled() { return progress.cancelled(); }
-                    };
-                    written += ImageRenderer.webTiles(store, layer.getKey(), inside, shadow, shadowLength, seen, folder.resolve(dimension), slice);
+                List<Long> inside = new ArrayList<>();
+                for (long key : layer.getValue()) if (wanted(areas, layer.getKey(), (int) (key >> 32), (int) key)) inside.add(key);
+                // Region by region, so that only a few map tiles are loaded at a time.
+                inside.sort((a, b) -> {
+                    int x = Integer.compare((int) (a >> 32) >> 5, (int) (b >> 32) >> 5);
+                    if (x != 0) return x;
+                    int z = Integer.compare(a.intValue() >> 5, b.intValue() >> 5);
+                    return z != 0 ? z : Long.compare(a, b);
+                });
+                if (inside.isEmpty()) continue;
+                Path file = folder.resolve(dimension).resolve("blocks.bin");
+                Files.createDirectories(file.getParent());
+                Tiles tiles = new Tiles(store, layer.getKey());
+                try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(file)), 1 << 16))) {
+                    for (long key : inside) {
+                        if (progress != null) {
+                            if (progress.cancelled()) throw new ImageRenderer.CancelledException();
+                            if ((done++ & 255) == 0) progress.report(done / (double) Math.max(1, total));
+                        }
+                        Long hash = chunk(tiles, (int) (key >> 32), (int) key, out, seen.get(key), used);
+                        if (hash == null) continue;
+                        seen.put(key, hash);
+                        written++;
+                    }
                 }
             }
-            if (written == 0) return 0;
-            Files.writeString(folder.resolve("ready.tmp"), "{\n  \"format\": 1,\n  \"world\": " + Names.json(world) + ",\n  \"pixelsPerBlock\": "
-                    + ImageRenderer.WEB_PIXELS + ",\n  \"tiles\": " + written + ",\n  \"manual\": " + manual + "\n}\n", StandardCharsets.UTF_8);
+            if (written == 0) {
+                delete(folder);
+                return 0;
+            }
+            textures(store, used, folder);
+            Files.writeString(folder.resolve("ready.tmp"), "{\n  \"format\": 2,\n  \"world\": " + Names.json(world) + ",\n  \"shadow\": " + shadow
+                    + ",\n  \"shadowLength\": " + shadowLength + ",\n  \"tiles\": " + written + ",\n  \"manual\": " + manual + "\n}\n", StandardCharsets.UTF_8);
             Files.move(folder.resolve("ready.tmp"), folder.resolve("ready.json"), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
             delete(folder);
@@ -96,8 +120,77 @@ public final class WebExport {
         return written;
     }
 
+    /** The few map tiles around the chunk that is being written (blending colours looks into the neighbours). */
+    private static final class Tiles {
+        private final MapStore store;
+        private final String layer;
+        private final Map<Long, Region> loaded = new LinkedHashMap<>(16, 0.75f, true);
+
+        Tiles(MapStore store, String layer) {
+            this.store = store;
+            this.layer = layer;
+        }
+
+        Region at(int x, int z) {
+            int rx = Math.floorDiv(x, Region.SIZE), rz = Math.floorDiv(z, Region.SIZE);
+            long key = ImageRenderer.chunkKey(rx, rz);
+            if (loaded.containsKey(key)) return loaded.get(key);
+            Region region = store.readRegion(layer, rx, rz);
+            loaded.put(key, region);
+            if (loaded.size() > 9) loaded.remove(loaded.keySet().iterator().next());
+            return region;
+        }
+    }
+
+    /** Writes one chunk if it is known and differs from {@code before}; returns its fingerprint, else {@code null}. */
+    private static Long chunk(Tiles tiles, int cx, int cz, DataOutputStream out, Long before, Set<Integer> used) throws IOException {
+        int x0 = cx * 16, z0 = cz * 16;
+        Region region = tiles.at(x0, z0);
+        if (region == null) return null;
+        short[] ids = new short[Region.LAYERS * 256], heights = new short[Region.LAYERS * 256];
+        int[] colors = new int[Region.LAYERS * 256];
+        boolean known = false;
+        long hash = 1125899906842597L;
+        for (int layer = 0; layer < Region.LAYERS; layer++) {
+            for (int n = 0; n < 256; n++) {
+                int x = x0 + (n & 15), z = z0 + (n >> 4), i = Region.index(x, z), at = layer * 256 + n;
+                ids[at] = region.paletteId[layer][i];
+                if (ids[at] == 0) continue;
+                known = true;
+                heights[at] = region.height[layer][i];
+                colors[at] = Tints.blended(tiles::at, region, x, z, layer);
+                hash = (((hash * 31 + at) * 31 + ids[at]) * 31 + heights[at]) * 31 + colors[at];
+            }
+        }
+        if (!known || (before != null && before == hash)) return null;
+        out.writeInt(cx);
+        out.writeInt(cz);
+        for (short id : ids) {
+            out.writeShort(id);
+            if (id != 0) used.add((int) id);
+        }
+        for (short height : heights) out.writeShort(height);
+        for (int color : colors) out.writeInt(color);
+        return hash;
+    }
+
+    /** The palette entries and pictures the written chunks refer to. */
+    private static void textures(MapStore store, Set<Integer> used, Path folder) throws IOException {
+        StringBuilder lines = new StringBuilder();
+        for (int id : used) {
+            Palette.Entry e = store.palette.get(id);
+            if (e == null) continue;
+            lines.append(id).append('\t').append(e.texture()).append('\t').append(e.flags()).append('\n');
+            Path source = store.textureFile(e.texture()), target = folder.resolve("textures").resolve(e.texture() + ".png");
+            if (!Files.isRegularFile(source) || Files.exists(target)) continue;
+            Files.createDirectories(target.getParent());
+            Files.copy(source, target);
+        }
+        Files.writeString(folder.resolve("palette.tsv"), lines.toString(), StandardCharsets.UTF_8);
+    }
+
     private static Path stateFile(Path web, String world, String layer) {
-        return web.resolve("state").resolve(world).resolve(MapStore.folderName(layer) + ".txt");
+        return web.resolve("state2").resolve(world).resolve(MapStore.folderName(layer) + ".txt");
     }
 
     private static Map<Long, Long> read(Path file) throws IOException {

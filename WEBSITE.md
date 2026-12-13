@@ -1,6 +1,6 @@
 # Coupling High Resolution Map Picture with your own website
 
-The mod has **no network code**. It writes map tiles into a folder; a program of yours (the *uploader*) puts them on your website and tells the mod how it went. That way nothing about any particular website is built into the mod, and you decide what gets published.
+The mod has **no network code**. It writes map data into a folder; a program of yours (the *uploader*) puts them on your website and tells the mod how it went. That way nothing about any particular website is built into the mod, and you decide what gets published.
 
 You do not need any of this if you only want images: leave "Website" switched off and use "Render image".
 
@@ -14,33 +14,44 @@ You do not need any of this if you only want images: leave "Website" switched of
 
 ## 2. What appears in the folder
 
+The mod hands over **block data, not pictures**: your website draws the map itself with the block textures. This is many times smaller than image tiles.
+
 ```
 web/
   outbox/
     2026-12-13_16.24.19.614/        one update (local time, sorts by age)
-      overworld/12_-7.png           one chunk: chunk x = 12, chunk z = -7
-      nether/3_4.png                other layers: nether-roof, end, ...
+      overworld/blocks.bin          the changed chunks of this layer
+      nether/blocks.bin             other layers: nether-roof, end, ...
+      palette.tsv                   id, texture, flags of the ids used
+      textures/minecraft/block/...  the pictures of these textures
       ready.json                    written last: only now is the folder complete
   status.json                       written by your uploader
-  state/                            used by the mod, leave it alone
+  state2/                           used by the mod, leave it alone
 ```
 
-- Every PNG is **512 × 512 pixels = one chunk (16 × 16 blocks) at 32 pixels per block**, north at the top. Blocks never recorded are transparent.
-- The top left corner of `<cx>_<cz>.png` is at block `x = cx * 16`, `z = cz * 16`.
-- An update contains only tiles that look different from the last time.
+`blocks.bin` is gzip, all numbers big-endian. One record per chunk:
+
+| Bytes | Content |
+|---|---|
+| 4 + 4 | chunk x, chunk z |
+| 3 × 256 × 2 | palette id per layer and column (`z * 16 + x`), 0 = empty |
+| 3 × 256 × 2 | height (signed) |
+| 3 × 256 × 4 | colour the texture is multiplied with (`0xRRGGBB`) |
+
+Layer 0 is on top (water, glass, plants), layer 2 is the block that covers everything below. A palette line is `id <tab> texture <tab> flags` (1 = opaque, 2 = water, 4 = leaves). The ids belong to this update only, so map them to your own list by texture and flags. An update contains only chunks that changed since the last one.
 
 `ready.json`:
 
 ```json
-{ "format": 1, "world": "server_example.org", "pixelsPerBlock": 32, "tiles": 90, "manual": true }
+{ "format": 2, "world": "server_example.org", "shadow": 40, "shadowLength": 100, "tiles": 90, "manual": true }
 ```
 
-`manual` is `true` if the player pressed the button, `false` for live updates.
+`tiles` is the number of chunks; `manual` is `true` if the player pressed the button, `false` for live updates.
 
 ## 3. What your uploader has to do
 
 1. Look for `outbox/*/ready.json` every few seconds. Process folders oldest first, so that the newest tile wins.
-2. Paste the tiles into your map (and rebuild the smaller zoom levels).
+2. Merge the chunks into your own data files (and rebuild the overview pictures for zooming out).
 3. Upload, then **delete the processed folders**. Delete only after the upload worked.
 4. Write `status.json` (write a temporary file and rename it):
 
@@ -62,7 +73,7 @@ The mod reads this every two seconds, shows it at the top left and on the map, a
 
 ## 4. What your website needs
 
-- A map that can place image tiles on coordinates, for example [Leaflet](https://leafletjs.com/) with `CRS.Simple`. One block = one unit keeps the math easy (`x` to the right, `z` downwards).
-- Tiles in several zoom levels. Do not serve one file per chunk for large areas: combine for example 2 × 2 chunks into one 1024 px image (WebP keeps them small) and halve them for each smaller level. Many static hosts limit the number of files.
+- A map that can draw on coordinates, for example [Leaflet](https://leafletjs.com/) with `CRS.Simple`. One block = one unit keeps the math easy (`x` to the right, `z` downwards).
+- Data files that cover several chunks (for example 16 × 16) and small overview pictures for zoomed-out views. Many static hosts limit the number of files, so never serve one file per chunk.
 - Something that uploads: a script that copies to your web space, or commits to the repository of your page. If your host limits builds per month, wait some minutes between uploads and answer `waiting` with `nextAt`.
-- A version number on the tile addresses (for example `?v=<upload time>`), so that browsers do not keep showing old tiles.
+- A version number on the file addresses (for example `?v=<upload time>`), so that browsers do not keep showing old tiles.

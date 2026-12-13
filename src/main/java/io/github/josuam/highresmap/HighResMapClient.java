@@ -361,14 +361,14 @@ public final class HighResMapClient implements ClientModInitializer {
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-xaero").start(() -> {
             try {
                 s.saveAll();
-                XaeroImport.Result result = XaeroImport.run(game, profiles, s, t, 0, new XaeroImport.Listener() {
+                XaeroImport.Result result = XaeroImport.run(game, profiles, s, t, new XaeroImport.Listener() {
                     @Override public void report(int done, int total, String text) {
                         renderProgress = total == 0 ? 0 : done / (double) total;
                         renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
                     }
                     @Override public boolean cancelled() { return renderCancelled; }
                 });
-                renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webTiles());
+                renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webChunks());
                 MapTextures.discardAll();
             } catch (Exception | OutOfMemoryError ex) {
                 renderFailed = true;

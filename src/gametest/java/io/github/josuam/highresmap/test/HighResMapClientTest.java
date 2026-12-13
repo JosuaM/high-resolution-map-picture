@@ -149,6 +149,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 ctx.waitFor(mc -> !HighResMapClient.rendering && Files.isDirectory(web.resolve("outbox")), 1200);
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("hud-live-target");
+                // The red walls in the world: look east into the unseen part of the target area.
+                world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
+                ctx.waitTicks(100);
+                ctx.takeScreenshot("world-walls");
                 Files.writeString(web.resolve("status.json"),
                         "{\"state\":\"uploading\",\"percent\":63,\"time\":" + (System.currentTimeMillis() / 1000 + 5) + "}");
                 ctx.waitTicks(100);

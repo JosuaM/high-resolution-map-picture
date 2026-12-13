@@ -1,5 +1,5 @@
 - Gallery in the game with zoom and full screen.
-- Goal area: see what is still black, on the map and in the world, and how old each part is.
+- Goal area: see what is still black, on the map and as red walls in the world over several kilometres, and how old each part is.
 - Coupling with your own website through a folder (areas configurable in game, live update, upload progress in percent).
 - Clearer messages with remaining time.
 - Fixed: visible chunk squares in water and grass (biome colours are blended), too bright stone, grass and leaves, unreadable grass plants from above.

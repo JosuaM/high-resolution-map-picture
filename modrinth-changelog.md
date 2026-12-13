@@ -1,3 +1,4 @@
+- Choose which Xaero map is imported; a chat message says when the import is ready.
 - Import your Xaero's World Map: everything it has seen appears in this map with real textures, in the game or without it.
 - The website coupling hands over block data instead of pictures: many times smaller and faster to upload (see WEBSITE.md).
 - Gallery in the game with zoom and full screen.

@@ -32,6 +32,8 @@ import java.util.zip.ZipInputStream;
 public final class XaeroImport {
     public static final String BLOCKS = "xaero-blocks.tsv";
     public static final String TINTS = "xaero-tints.tsv";
+    /** Setting of the mod: the name of the Xaero map to take; empty = the one that fits the map best. */
+    public static final String MAP_SETTING = "xaero.map";
     private static final String DONE = "xaero-done.txt";
     private static final String LAYER = "minecraft_overworld";
     /** Chunks of the website maps per update packet, so the upload starts early and nothing huge is held. */
@@ -111,7 +113,7 @@ public final class XaeroImport {
                 if (lock != null && lock.tryLock() == null) throw new IOException("Minecraft has this map open. Close the game or use the button in the game.");
                 MapStore store = open != null ? open : new MapStore(world, 8);
                 ChunkTimes times = openTimes != null ? openTimes : new ChunkTimes(store);
-                Set<Long> added = importWorld(store, times, key, profiles, listener, unknown);
+                Set<Long> added = importWorld(store, times, key, profiles, settings.getProperty(MAP_SETTING, ""), listener, unknown);
                 chunks += added.size();
                 web += writeWeb(store, data, key, settings, listener);
             }
@@ -121,9 +123,31 @@ public final class XaeroImport {
 
     // ---- import ------------------------------------------------------------------------------------------------------
 
-    /** The overworld folders of this server, the one of each profile that fits the map best. */
-    static List<Path> sources(MapStore store, String worldKey, Path profiles) throws IOException {
-        List<Path> result = new ArrayList<>();
+    /** One of Xaero's maps of this server: its name there and how many files it has. */
+    public record XaeroMap(String name, int files) {}
+
+    /** The maps Xaero has for this server, over all profiles, the biggest first (for the choice in the game). */
+    public static List<XaeroMap> maps(Path profiles, String worldKey) {
+        Map<String, Integer> found = new HashMap<>();
+        try {
+            for (var candidates : candidates(worldKey, profiles)) {
+                for (var map : candidates.entrySet()) {
+                    try (Stream<Path> files = Files.list(map.getKey())) {
+                        int count = (int) files.filter(f -> f.getFileName().toString().endsWith(".zip")).count();
+                        if (count > 0) found.merge(map.getValue(), count, Math::max);
+                    }
+                }
+            }
+        } catch (IOException e) {
+            return List.of();
+        }
+        return found.entrySet().stream().map(e -> new XaeroMap(e.getKey(), e.getValue()))
+                .sorted((a, b) -> a.files() != b.files() ? b.files() - a.files() : a.name().compareTo(b.name())).toList();
+    }
+
+    /** Per profile the overworld folders of this server with the name Xaero shows for each. */
+    private static List<Map<Path, String>> candidates(String worldKey, Path profiles) throws IOException {
+        List<Map<Path, String>> result = new ArrayList<>();
         String server = worldKey.substring("server_".length());
         List<Path> all = new ArrayList<>();
         all.add(profiles);
@@ -134,22 +158,57 @@ public final class XaeroImport {
             Path map = profile.resolve("xaero").resolve("world-map");
             if (!Files.isDirectory(map)) map = profile.resolve("XaeroWorldMap");
             if (!Files.isDirectory(map)) continue;
-            Path best = null;
-            double bestShare = 0.5;
+            Map<Path, String> here = new TreeMap<>();
             try (Stream<Path> servers = Files.list(map)) {
                 for (Path folder : (Iterable<Path>) servers::iterator) {
                     String name = folder.getFileName().toString();
                     if (!name.startsWith("Multiplayer_") || !name.substring(12).replaceAll("[^A-Za-z0-9_.-]", "_").equalsIgnoreCase(server)) continue;
                     Path dimension = folder.resolve("null");
                     if (!Files.isDirectory(dimension)) continue;
+                    Map<String, String> names = names(folder.resolve("dimension_config.txt"));
+                    names.putAll(names(dimension.resolve("dimension_config.txt")));
                     try (Stream<Path> subs = Files.list(dimension)) {
                         for (Path sub : (Iterable<Path>) subs::iterator) {
                             if (!Files.isDirectory(sub)) continue;
-                            double share = fit(store, sub);
-                            if (share > bestShare) { bestShare = share; best = sub; }
+                            String folderName = sub.getFileName().toString();
+                            here.put(sub, names.getOrDefault(folderName, folderName));
                         }
                     }
                 }
+            }
+            result.add(here);
+        }
+        return result;
+    }
+
+    /** Lines like {@code MWName:mw$793488921:Main}. */
+    private static Map<String, String> names(Path config) {
+        Map<String, String> result = new HashMap<>();
+        if (!Files.isRegularFile(config)) return result;
+        try {
+            for (String line : Files.readAllLines(config, StandardCharsets.UTF_8)) {
+                String[] p = line.split(":", 3);
+                if (p.length == 3 && p[0].equals("MWName")) result.put(p[1], p[2].strip());
+            }
+        } catch (IOException e) {
+            // without names the folders are listed
+        }
+        return result;
+    }
+
+    /** The overworld folders to take: in each profile the chosen map, or without a choice the one that fits best. */
+    static List<Path> sources(MapStore store, String worldKey, Path profiles, String chosen) throws IOException {
+        List<Path> result = new ArrayList<>();
+        for (var candidates : candidates(worldKey, profiles)) {
+            Path best = null;
+            double bestShare = 0.5;
+            for (var candidate : candidates.entrySet()) {
+                if (!chosen.isEmpty()) {
+                    if (candidate.getValue().equals(chosen)) result.add(candidate.getKey());
+                    continue;
+                }
+                double share = fit(store, candidate.getKey());
+                if (share > bestShare) { bestShare = share; best = candidate.getKey(); }
             }
             if (best != null) result.add(best);
         }
@@ -189,11 +248,12 @@ public final class XaeroImport {
         return bracket < 0 ? state : state.substring(0, bracket);
     }
 
-    private static Set<Long> importWorld(MapStore store, ChunkTimes times, String worldKey, Path profiles, Listener listener, Set<String> unknown) throws IOException {
+    private static Set<Long> importWorld(MapStore store, ChunkTimes times, String worldKey, Path profiles, String chosen, Listener listener, Set<String> unknown) throws IOException {
         Map<String, Look> looks = looks(store.root().resolve(BLOCKS));
         Map<String, Integer> tints = tints(store.root().resolve(TINTS));
         listener.report(0, 1, "Looking for Xaero maps");
-        List<Path> folders = sources(store, worldKey, profiles);
+        List<Path> folders = sources(store, worldKey, profiles, chosen);
+        if (folders.isEmpty() && !chosen.isEmpty()) throw new IOException("There is no Xaero map called " + chosen + " for " + worldKey + ".");
         if (folders.isEmpty()) throw new IOException("No Xaero map fits " + worldKey + ". Fly around once on this server with the mod, then try again.");
 
         // Per region the files of all folders, oldest first: a newer file overwrites an older one.

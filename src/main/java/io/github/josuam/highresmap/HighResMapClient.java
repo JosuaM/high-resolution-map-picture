@@ -337,6 +337,18 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** The button: fills what the map has never seen from the files of Xaero's World Map. */
+    /** Where Xaero maps are looked for: with a launcher that keeps one folder per profile, in all of them. */
+    private static Path xaeroProfiles() {
+        Path game = FabricLoader.getInstance().getGameDir().toAbsolutePath();
+        Path parent = game.getParent();
+        return parent != null && parent.getFileName() != null && parent.getFileName().toString().matches("(?i)profiles|instances") ? parent : game;
+    }
+
+    /** Xaero's maps of the world that is open, to choose from. */
+    static List<XaeroImport.XaeroMap> xaeroMaps() {
+        return store == null ? List.of() : XaeroImport.maps(xaeroProfiles(), store.root().getFileName().toString());
+    }
+
     static void startXaeroImport() {
         MapStore s = store;
         ChunkTimes t = times;
@@ -349,9 +361,7 @@ public final class HighResMapClient implements ClientModInitializer {
             return;
         }
         Path game = FabricLoader.getInstance().getGameDir().toAbsolutePath();
-        Path parent = game.getParent();
-        // With a launcher that keeps one folder per profile, the Xaero maps of the other profiles count as well.
-        Path profiles = parent != null && parent.getFileName() != null && parent.getFileName().toString().matches("(?i)profiles|instances") ? parent : game;
+        Path profiles = xaeroProfiles();
         renderStarted = System.currentTimeMillis();
         rendering = true;
         renderCancelled = false;

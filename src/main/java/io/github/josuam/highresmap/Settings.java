@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -58,6 +59,8 @@ public final class Settings {
     public static volatile String webFolder = "";
     /** Address of your map website, only used to open it in the browser. */
     public static volatile String webUrl = "";
+    /** Name of the Xaero map to import ("Main", …); empty = the one that fits best. Read by {@code XaeroImport}. */
+    public static volatile String xaeroMap = "";
     /** Name of the area you want to uncover completely; empty = none. */
     public static volatile String target = "";
     /** The small status lines in the game. */
@@ -96,6 +99,7 @@ public final class Settings {
         webLive = Boolean.parseBoolean(p.getProperty("web.live"));
         webFolder = p.getProperty("web.folder", "");
         webUrl = p.getProperty("web.url", "");
+        xaeroMap = p.getProperty(XaeroImport.MAP_SETTING, "");
         target = p.getProperty("target", "");
         hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
@@ -140,6 +144,7 @@ public final class Settings {
     public static synchronized void save() {
         Properties p = new Properties();
         p.setProperty("version", Integer.toString(VERSION));
+        p.setProperty(XaeroImport.MAP_SETTING, xaeroMap);
         p.setProperty("pixelsPerBlock", Integer.toString(pixelsPerBlock));
         p.setProperty("shadowStrength", Integer.toString(shadowStrength));
         p.setProperty("shadowLength", Integer.toString(shadowLength));

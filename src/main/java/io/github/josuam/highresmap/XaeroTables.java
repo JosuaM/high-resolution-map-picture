@@ -21,6 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.level.ColorResolver;
@@ -34,7 +35,9 @@ import net.minecraft.world.level.block.state.properties.Property;
  * mod version and world, a little in every tick, and only if Xaero's World Map is used.
  */
 public final class XaeroTables {
-    private static final long BUDGET = 3_000_000L; // 3 ms per tick
+    private static final long BUDGET = 10_000_000L; // 10 ms per tick
+    /** Raise only when the content of the tables changes; they take minutes to build. */
+    private static final String FORMAT = "1";
 
     private static Path root;
     private static Iterator<BlockState> states;
@@ -45,11 +48,7 @@ public final class XaeroTables {
 
     private XaeroTables() {}
 
-    static boolean ready(MapStore store) { return Files.isRegularFile(store.root().resolve(XaeroImport.BLOCKS)) && version(store.root()).equals(current()); }
-
-    private static String current() {
-        return FabricLoader.getInstance().getModContainer("high_resolution_map_picture").map(m -> m.getMetadata().getVersion().getFriendlyString()).orElse("?");
-    }
+    static boolean ready(MapStore store) { return Files.isRegularFile(store.root().resolve(XaeroImport.BLOCKS)) && (version(store.root()).equals(FORMAT) || version(store.root()).equals("0.8.0")); }
 
     private static String version(Path folder) {
         try {
@@ -70,6 +69,7 @@ public final class XaeroTables {
             tinted.clear();
             palette = new PaletteBuilder(store);
             states = Block.BLOCK_STATE_REGISTRY.iterator();
+            say(mc, "high_resolution_map_picture.msg.xaero_preparing");
         }
         if (states == null) return;
         long end = System.nanoTime() + BUDGET;
@@ -77,7 +77,12 @@ public final class XaeroTables {
         if (!states.hasNext()) {
             states = null;
             write();
+            say(mc, "high_resolution_map_picture.msg.xaero_ready");
         }
+    }
+
+    private static void say(Minecraft mc, String key) {
+        if (mc.player != null) HighResMapClient.chat(Component.translatable("high_resolution_map_picture.msg.prefixed", Component.translatable(key)));
     }
 
     /** All at once (for the test in the game). */
@@ -148,7 +153,7 @@ public final class XaeroTables {
         try {
             replace(XaeroImport.BLOCKS, blocks);
             replace(XaeroImport.TINTS, tints);
-            Files.writeString(root.resolve("xaero-tables.txt"), current(), StandardCharsets.UTF_8);
+            Files.writeString(root.resolve("xaero-tables.txt"), FORMAT, StandardCharsets.UTF_8);
         } catch (IOException e) {
             HighResMapClient.LOG.warn("Could not write the tables for the Xaero import", e);
         }

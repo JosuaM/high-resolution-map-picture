@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.XaeroImport;
 import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
@@ -78,7 +79,19 @@ public final class AreasScreen extends Screen {
             updateButton = button(Component.translatable("high_resolution_map_picture.button.web"), x, y, w, b -> HighResMapClient.startWebUpdate());
             y += ROW + 22; // two lines of status
         }
-        button(Component.translatable("high_resolution_map_picture.xaero.button"), x, y, w, b -> HighResMapClient.startXaeroImport());
+        List<XaeroImport.XaeroMap> maps = HighResMapClient.xaeroMaps();
+        int half = maps.isEmpty() ? w : (w - 4) / 2;
+        button(Component.translatable("high_resolution_map_picture.xaero.button"), x, y, half, b -> HighResMapClient.startXaeroImport());
+        if (!maps.isEmpty()) {
+            Component chosen = Settings.xaeroMap.isEmpty() ? Component.translatable("high_resolution_map_picture.xaero.map_auto") : Component.literal(Settings.xaeroMap);
+            button(Component.translatable("high_resolution_map_picture.xaero.map", chosen), x + half + 4, y, w - half - 4, b -> {
+                int next = 0;
+                for (int i = 0; i < maps.size(); i++) if (maps.get(i).name().equals(Settings.xaeroMap)) next = i + 1;
+                Settings.xaeroMap = next < maps.size() ? maps.get(next).name() : "";
+                Settings.save();
+                rebuildWidgets();
+            });
+        }
         y += ROW;
         listTop = y;
 

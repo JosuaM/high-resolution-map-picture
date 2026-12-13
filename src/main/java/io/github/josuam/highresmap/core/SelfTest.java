@@ -193,6 +193,19 @@ public final class SelfTest {
                 || !under.overlays().equals(java.util.List.of("minecraft:water[level=0]")) || !under.biome().equals("minecraft:ocean")
                 || !meadow.block().startsWith("minecraft:grass_block") || meadow.height() != 70) throw new IllegalStateException("Xaero file read wrong: " + under + " " + meadow);
 
+        // Choosing one of several Xaero maps by the name Xaero shows.
+        Path world = folder.resolve("profiles/one/xaero/world-map/Multiplayer_Example.org");
+        for (String id : new String[] {"mw$1", "mw$2"}) {
+            Files.createDirectories(world.resolve("null").resolve(id));
+            Files.copy(xaero, world.resolve("null").resolve(id).resolve("0_0.zip"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.copy(xaero, world.resolve("null/mw$2/1_0.zip"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        Files.writeString(world.resolve("dimension_config.txt"), "MWName:mw$2:Main" + System.lineSeparator());
+        var maps = XaeroImport.maps(folder.resolve("profiles"), "server_example.org");
+        if (maps.size() != 2 || !maps.get(0).name().equals("Main") || maps.get(0).files() != 2) throw new IllegalStateException("Xaero maps wrong: " + maps);
+        var chosen = XaeroImport.sources(null, "server_example.org", folder.resolve("profiles"), "Main");
+        if (chosen.size() != 1 || !chosen.get(0).endsWith("mw$2")) throw new IllegalStateException("Xaero choice wrong: " + chosen);
+
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 

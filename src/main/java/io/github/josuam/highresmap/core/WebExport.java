@@ -23,32 +23,22 @@ import java.util.stream.Stream;
  * the same.
  */
 public final class WebExport {
-    /** A part of a website map, in blocks of its own dimension. */
+    /** A part of a website map (one of your areas), in blocks of its own dimension. */
     public record Area(String name, String dimension, int x1, int z1, int x2, int z2) {
         public boolean containsChunk(int cx, int cz) {
             return cx >= Math.floorDiv(x1, 16) && cx <= Math.floorDiv(x2, 16) && cz >= Math.floorDiv(z1, 16) && cz <= Math.floorDiv(z2, 16);
         }
     }
 
-    /** The maps of cc-insel.de (from their {@code meta.js}); the nether ones are the same places divided by eight. */
-    public static final List<Area> AREAS = List.of(
-            new Area("Insel Ozean", "overworld", 3280, -22210, 13739, -14261),
-            new Area("Insel Ozean", "nether", 410, -2777, 1717, -1783),
-            new Area("Projekt Fallschaden", "overworld", -7184, -30080, -6593, -29585),
-            new Area("Projekt Fallschaden", "nether", -892, -3758, -843, -3695));
-
     private WebExport() {}
 
-    /** The website dimension of a map layer, or {@code null} if the layer is not on the website (nether roof, end). */
+    /** The folder of the tiles of a map layer: {@code overworld}, {@code nether}, {@code nether-roof}, {@code end} … */
     public static String dimensionOf(String layer) {
-        if (Names.isRoof(layer)) return null;
-        String dimension = Names.dimensionLabel(layer);
-        return dimension.equals("overworld") || dimension.equals("nether") ? dimension : null;
+        return Names.isRoof(layer) ? Names.dimensionLabel(layer) + "-roof" : Names.dimensionLabel(layer);
     }
 
     public static boolean wanted(List<Area> areas, String layer, int cx, int cz) {
         String dimension = dimensionOf(layer);
-        if (dimension == null) return false;
         for (Area a : areas) if (a.dimension().equals(dimension) && a.containsChunk(cx, cz)) return true;
         return false;
     }
@@ -57,7 +47,6 @@ public final class WebExport {
     public static Map<String, Set<Long>> recorded(MapStore store, List<Area> areas) {
         Map<String, Set<Long>> result = new HashMap<>();
         for (String layer : store.layers()) {
-            if (dimensionOf(layer) == null) continue;
             for (int[] r : store.regions(layer)) {
                 for (int cz = r[1] * 32; cz < r[1] * 32 + 32; cz++) {
                     for (int cx = r[0] * 32; cx < r[0] * 32 + 32; cx++) {
@@ -71,7 +60,7 @@ public final class WebExport {
 
     /** Writes the tiles of these chunks that changed and returns their number. Nothing is kept if it fails or is cancelled. */
     public static int update(MapStore store, Path web, String world, List<Area> areas, Map<String, ? extends Collection<Long>> chunks,
-            int shadow, int shadowLength, ImageRenderer.Progress progress) throws IOException {
+            int shadow, int shadowLength, boolean manual, ImageRenderer.Progress progress) throws IOException {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss.SSS"));
         Path folder = web.resolve("outbox").resolve(time);
         Map<String, Map<Long, Long>> states = new HashMap<>();
@@ -80,11 +69,11 @@ public final class WebExport {
         try {
             for (var layer : chunks.entrySet()) {
                 String dimension = dimensionOf(layer.getKey());
-                Map<Long, Long> seen = dimension == null ? null : read(stateFile(web, world, layer.getKey()));
-                if (seen != null) states.put(layer.getKey(), seen);
+                Map<Long, Long> seen = read(stateFile(web, world, layer.getKey()));
+                states.put(layer.getKey(), seen);
                 for (Area area : areas) {
                     final int part = done++;
-                    if (seen == null || !area.dimension().equals(dimension)) continue;
+                    if (!area.dimension().equals(dimension)) continue;
                     // One area at a time: areas lie far apart and only their own tiles are loaded.
                     List<Long> inside = new ArrayList<>();
                     for (long key : layer.getValue()) if (area.containsChunk((int) (key >> 32), (int) key)) inside.add(key);
@@ -97,7 +86,7 @@ public final class WebExport {
             }
             if (written == 0) return 0;
             Files.writeString(folder.resolve("ready.tmp"), "{\n  \"format\": 1,\n  \"world\": " + Names.json(world) + ",\n  \"pixelsPerBlock\": "
-                    + ImageRenderer.WEB_PIXELS + ",\n  \"tiles\": " + written + "\n}\n", StandardCharsets.UTF_8);
+                    + ImageRenderer.WEB_PIXELS + ",\n  \"tiles\": " + written + ",\n  \"manual\": " + manual + "\n}\n", StandardCharsets.UTF_8);
             Files.move(folder.resolve("ready.tmp"), folder.resolve("ready.json"), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | RuntimeException e) {
             delete(folder);

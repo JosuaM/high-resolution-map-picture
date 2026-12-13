@@ -106,27 +106,46 @@ public final class SelfTest {
         java.util.List<WebExport.Area> areas = java.util.List.of(new WebExport.Area("test", "overworld", 0, 0, 159, 159));
         java.util.Map<String, java.util.Set<Long>> chunks = WebExport.recorded(reloaded, areas);
         Path web = folder.resolve("web-" + System.nanoTime());
-        int first = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, null);
+        int first = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null);
         if (first != 100) throw new IllegalStateException("Expected 100 tiles, got " + first);
-        if (WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, null) != 0) throw new IllegalStateException("Unchanged tiles were written again");
+        if (WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null) != 0) throw new IllegalStateException("Unchanged tiles were written again");
         loaded.set(Region.index(30, 30), new short[] {0, 0, (short) bricks}, new short[] {0, 0, 70}, new int[] {0xFFFFFF, 0xFFFFFF, 0xFFFFFF});
         reloaded.saveAll(); // the mod saves before every update
-        int changed = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, null);
+        int changed = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null);
         if (changed < 1 || changed > 16) throw new IllegalStateException("A single block changed " + changed + " tiles");
+        // Biome colours are blended when drawing: a hard edge becomes a smooth one, plain blocks stay untouched.
+        Region biome = new Region(5, 5);
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            biome.set(Region.index(x, z), new short[] {0, 0, (short) grass}, new short[] {0, 0, 64}, new int[] {0xFFFFFF, 0xFFFFFF, x < 8 ? 0x000000 : 0x707070});
+        }
+        java.util.function.BiFunction<Integer, Integer, Region> only = (x, z) -> x >= 0 && z >= 0 && x < 16 && z < 16 ? biome : null;
+        if (Tints.blended(only, biome, 0, 4, 2) != 0 || Tints.blended(only, biome, 8, 4, 2) != 0x404040) throw new IllegalStateException("Blending wrong");
+        // Chunk times: known chunks of an older map get the age of their tile; a new look is remembered.
+        ChunkTimes times = new ChunkTimes(reloaded);
+        if (times.seconds("minecraft:overworld", 0, 0) == 0 || times.seconds("minecraft:overworld", 20, 20) != 0) throw new IllegalStateException("Times of an old map wrong");
+        times.mark("minecraft:overworld", loaded, 20, 20, 2_000_000_000L);
+        times.save();
+        if (new ChunkTimes(reloaded).seconds("minecraft:overworld", 20, 20) != 2_000_000_000) throw new IllegalStateException("Time not saved");
+        // Gray textures keep the values of the file (Java would brighten them).
+        Path gray = folder.resolve("gray.png");
+        BufferedImage g = new BufferedImage(16, 16, BufferedImage.TYPE_BYTE_GRAY);
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) g.getRaster().setSample(x, y, 0, 125);
+        ImageIO.write(g, "png", gray.toFile());
+        if (Textures.readSquare(gray, new int[1])[0] != 0xFF7D7D7D) throw new IllegalStateException("Gray texture changed: " + Integer.toHexString(Textures.readSquare(gray, new int[1])[0]));
         // Names and layers: a name never turns into a dimension, and two underscores only separate the parts.
         expect(Names.sanitize(" Insel  Ozean__/x "), "Insel Ozean_ x");
         expect(Names.fileName("Base_Overworld", "w", Names.belowLayer("minecraft:the_nether", 70), new ImageRenderer.Request(1, 2, 3, 4, 8, 0),
                 java.time.LocalDateTime.of(2026, 1, 2, 3, 4, 5)), "Base_Overworld__nether-y70__x1_z2_x3_z4__8px__2026-01-02_03.04.05.png");
         expect(Names.label(Names.roofLayer("minecraft:the_nether")), "nether-roof");
         expect(Names.dimensionOf("minecraft_the_nether_y-10"), "minecraft_the_nether");
-        // A flat face is drawn where it is; upright faces only become a rosette.
+        // A flat face is drawn where it is; upright faces are drawn leaning to the north.
         int[] red = new int[256];
         java.util.Arrays.fill(red, 0xFFFF0000);
         float[][] uv = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
         TopView.View half = TopView.draw(java.util.List.of(new TopView.Face(new float[][] {{0, 0.5f, 0}, {0, 0.5f, 1}, {0.5f, 0.5f, 1}, {0.5f, 0.5f, 0}}, uv, red, 16, false)));
-        if (half.rosette() || half.argb()[0] != 0xFFFF0000 || half.argb()[15] != 0) throw new IllegalStateException("Flat face drawn wrong");
+        if (half.upright() || half.argb()[0] != 0xFFFF0000 || half.argb()[15] != 0) throw new IllegalStateException("Flat face drawn wrong");
         TopView.View plant = TopView.draw(java.util.List.of(new TopView.Face(new float[][] {{0, 1, 0}, {0, 0, 0}, {1, 0, 1}, {1, 1, 1}}, uv, red, 16, true)));
-        if (!plant.rosette() || !plant.tinted() || plant.argb()[0] != 0 || plant.argb()[8 * 16 + 8] != 0xFFFF0000) throw new IllegalStateException("Plant drawn wrong");
+        if (!plant.upright() || !plant.tinted() || plant.argb()[15 * 16] != 0 || plant.argb()[8 * 16 + 8] != 0xFFFF0000) throw new IllegalStateException("Plant drawn wrong");
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 

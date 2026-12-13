@@ -36,6 +36,8 @@ import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.joml.Vector3fc;
 
 /**
@@ -58,7 +60,7 @@ final class PaletteBuilder {
 
     /** {@code null} if the block cannot be seen from above (air, invisible blocks). */
     Info info(Minecraft mc, BlockState state) {
-        if (!upgraded) { upgraded = true; upgradeOldPictures(mc); }
+        if (!upgraded) { upgraded = true; upgradeOldPictures(mc); upgradeGrayColors(mc); }
         Info info = cache.get(state);
         if (info == null) {
             try {
@@ -215,7 +217,7 @@ final class PaletteBuilder {
                 BlockState state = BuiltInRegistries.BLOCK.getValue(Identifier.parse(entry.blockName())).defaultBlockState();
                 if (state.isAir() || state.getBlock() instanceof LiquidBlock || isFullCube(state)) continue;
                 Picture picture = picture(mc, state);
-                if (picture == null || !picture.view().rosette()) continue;
+                if (picture == null || !picture.view().upright()) continue;
                 String texture = saveGenerated(picture.view().argb(), picture.view().size());
                 if (texture != null) store.palette.replace(id, texture, 0, Textures.averageColor(picture.view().argb()));
             } catch (IOException | RuntimeException e) {
@@ -227,6 +229,92 @@ final class PaletteBuilder {
         } catch (IOException e) {
             HighResMapClient.LOG.warn("Could not note the map update", e);
         }
+    }
+
+    /**
+     * Maps recorded before version 0.7.0 have gray textures (stone, grass, leaves …) far too bright. Once per world their
+     * overview colours are computed again, and pictures made from them (slabs, walls, plants …) are darkened back.
+     */
+    private void upgradeGrayColors(Minecraft mc) {
+        Path done = store.root().resolve("palette.v3");
+        if (Files.exists(done)) return;
+        for (int id = 1; id < store.palette.size(); id++) {
+            Palette.Entry entry = store.palette.get(id);
+            if (entry == null) continue;
+            try {
+                if (entry.texture().startsWith("generated/") && redrawPlant(mc, id, entry)) continue;
+                if (!entry.texture().startsWith("generated/")) {
+                    Path file = store.textureFile(entry.texture());
+                    if (!Files.isRegularFile(file)) continue;
+                    int[] pixels = Textures.readSquare(file, new int[1]);
+                    if (pixels != null) store.palette.replace(id, entry.texture(), entry.flags(), Textures.averageColor(pixels));
+                } else if (madeFromGray(mc, entry)) {
+                    int[] size = new int[1];
+                    int[] pixels = Textures.readSquare(store.textureFile(entry.texture()), size);
+                    if (pixels == null) continue;
+                    for (int i = 0; i < pixels.length; i++) {
+                        int c = pixels[i], v = c & 255;
+                        if (((c >> 16) & 255) == v && ((c >> 8) & 255) == v) {
+                            int dark = darkened(v);
+                            pixels[i] = (c & 0xFF000000) | (dark << 16) | (dark << 8) | dark;
+                        }
+                    }
+                    String texture = saveGenerated(pixels, size[0]);
+                    if (texture != null) store.palette.replace(id, texture, entry.flags(), Textures.averageColor(pixels));
+                }
+            } catch (IOException | RuntimeException e) {
+                HighResMapClient.LOG.warn("Could not correct the colour of {}", entry.blockName(), e);
+            }
+        }
+        try {
+            Files.createFile(done);
+        } catch (IOException e) {
+            HighResMapClient.LOG.warn("Could not note the colour correction", e);
+        }
+    }
+
+    /**
+     * Grass and flowers were drawn as a solid round blob before version 0.7.0. Plants without growth stages are drawn again
+     * right away; crops follow when you see them again.
+     */
+    private boolean redrawPlant(Minecraft mc, int id, Palette.Entry entry) throws IOException {
+        BlockState state = BuiltInRegistries.BLOCK.getValue(Identifier.parse(entry.blockName())).defaultBlockState();
+        if (state.isAir() || state.getBlock() instanceof LiquidBlock || isFullCube(state)) return false;
+        for (var property : state.getProperties()) if (property.getName().equals("age")) return false;
+        // Of a two block high plant the upper half is what you see.
+        if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) state = state.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER);
+        Picture picture = picture(mc, state);
+        if (picture == null || !picture.view().upright()) return false;
+        String texture = saveGenerated(picture.view().argb(), picture.view().size());
+        if (texture == null) return false;
+        store.palette.replace(id, texture, 0, Textures.averageColor(picture.view().argb()));
+        return true;
+    }
+
+    /** The reverse of the brightening: sRGB value to linear value. */
+    private static int darkened(int v) {
+        double s = v / 255.0;
+        return (int) Math.round(255 * (s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4)));
+    }
+
+    /** Whether one of the textures on the block's model is a gray image. */
+    private boolean madeFromGray(Minecraft mc, Palette.Entry entry) throws IOException {
+        BlockState state = BuiltInRegistries.BLOCK.getValue(Identifier.parse(entry.blockName())).defaultBlockState();
+        if (state.isAir()) return false;
+        List<BlockStateModelPart> parts = new ArrayList<>();
+        mc.getModelManager().getBlockStateModelSet().get(state).collectParts(RandomSource.create(42L), parts);
+        for (BlockStateModelPart part : parts) {
+            List<BakedQuad> quads = new ArrayList<>(part.getQuads(null));
+            for (Direction direction : Direction.values()) quads.addAll(part.getQuads(direction));
+            for (BakedQuad quad : quads) {
+                Identifier name = quad.materialInfo().sprite().contents().name();
+                Path file = store.textureFile(name.getNamespace() + "/" + name.getPath());
+                if (!Files.isRegularFile(file)) continue;
+                BufferedImage image = ImageIO.read(file.toFile());
+                if (image != null && Textures.isGray(image)) return true;
+            }
+        }
+        return false;
     }
 
     /**

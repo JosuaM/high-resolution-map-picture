@@ -3,6 +3,7 @@ package io.github.josuam.highresmap;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.context.CommandContext;
+import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
@@ -23,6 +24,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -50,8 +52,9 @@ public final class HighResMapClient implements ClientModInitializer {
     private static volatile MapStore store;
     private static volatile ChunkScanner scanner;
     private static volatile WebQueue webQueue;
-    /** How often changed chunks of the website maps are turned into tiles. */
-    private static final int WEB_INTERVAL_TICKS = 1200;
+    private static volatile ChunkTimes times;
+    /** In live mode: how often changed chunks of the website areas are turned into tiles. */
+    private static final int LIVE_INTERVAL_TICKS = 200;
     private static volatile Thread lastSaver;
     private static String worldKey = "";
     private static int ticks;
@@ -59,6 +62,8 @@ public final class HighResMapClient implements ClientModInitializer {
     // State of the running or last finished image job (shown in the map screen).
     public static volatile boolean rendering;
     static volatile double renderProgress;
+    /** When the running job started (milliseconds), for the remaining time. */
+    static volatile long renderStarted;
     public static volatile Component renderStatus = Component.empty();
     public static volatile boolean renderFailed;
     public static volatile Path lastExport;
@@ -76,13 +81,16 @@ public final class HighResMapClient implements ClientModInitializer {
         });
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> leaveWorld());
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
+
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommands.literal("map")
                         .executes(ctx -> { openMap(); return 1; })
                         .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
                         .then(ClientCommands.literal("web").executes(ctx -> { startWebUpdate(); return 1; }))
+                        .then(ClientCommands.literal("live").executes(ctx -> { toggleLive(); return 1; }))
                         .then(ClientCommands.literal("render")
                                 .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
                                         .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
@@ -94,6 +102,39 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     public static MapStore store() { return store; }
+
+    static ChunkTimes times() { return times; }
+
+    static String worldKey() { return worldKey; }
+
+    static void toggleLive() {
+        Settings.webLive = !Settings.webLive;
+        if (Settings.webLive) Settings.webEnabled = true;
+        Settings.save();
+        chat(Component.translatable(Settings.webLive ? "high_resolution_map_picture.msg.live_on" : "high_resolution_map_picture.msg.live_off"));
+        if (Settings.webLive && Website.areas().isEmpty()) chat(Component.translatable("high_resolution_map_picture.msg.no_web_area"));
+    }
+
+    /** Seconds the running job still needs, or -1 while that cannot be told yet. */
+    static long remainingSeconds() {
+        double done = renderProgress;
+        long passed = System.currentTimeMillis() - renderStarted;
+        if (!rendering || done < 0.02 || passed < 1500) return -1;
+        return Math.max(1, Math.round(passed * (1 - done) / done / 1000));
+    }
+
+    static String duration(long seconds) {
+        return seconds < 60 ? seconds + " s" : seconds < 3600 ? seconds / 60 + " min " + seconds % 60 + " s" : seconds / 3600 + " h " + seconds % 3600 / 60 + " min";
+    }
+
+    /** "Rendering: 40 % · about 2 min left" or the result of the last job. */
+    static Component renderLine() {
+        if (!rendering) return renderStatus;
+        long left = remainingSeconds();
+        int percent = (int) (renderProgress * 100);
+        return left < 0 ? Component.translatable("high_resolution_map_picture.status.rendering", percent)
+                : Component.translatable("high_resolution_map_picture.status.rendering_eta", percent, duration(left));
+    }
 
     /** How many chunks have been read so far (used by tests). */
     public static long scannedChunks() { return scanner == null ? 0 : scanner.scannedChunks(); }
@@ -129,7 +170,7 @@ public final class HighResMapClient implements ClientModInitializer {
         return List.copyOf(all);
     }
 
-    private static Path dataRoot() { return FabricLoader.getInstance().getGameDir().resolve("high-resolution-map-picture"); }
+    static Path dataRoot() { return FabricLoader.getInstance().getGameDir().resolve("high-resolution-map-picture"); }
 
     public static Path exportFolder() { return dataRoot().resolve("exports"); }
 
@@ -139,6 +180,7 @@ public final class HighResMapClient implements ClientModInitializer {
         if (key.isEmpty()) return false;
         if (store == null || !key.equals(worldKey)) {
             if (store != null) store.saveAll();
+            if (times != null) times.save();
             awaitPendingSave();
             try {
                 store = new MapStore(dataRoot().resolve(key), MAX_TILES_IN_MEMORY);
@@ -150,8 +192,9 @@ public final class HighResMapClient implements ClientModInitializer {
             }
             worldKey = key;
             if (webQueue != null) webQueue.save();
-            webQueue = key.startsWith("server_castcrafter") ? new WebQueue(dataRoot().resolve("web").resolve("pending-" + key + ".txt")) : null;
-            scanner = new ChunkScanner(store, webQueue);
+            webQueue = new WebQueue(dataRoot().resolve("web").resolve("pending-" + key + ".txt"));
+            times = new ChunkTimes(store);
+            scanner = new ChunkScanner(store, times, webQueue);
             MapTextures.discardAll();
         }
         scanner.dimensionChanged(level);
@@ -184,10 +227,13 @@ public final class HighResMapClient implements ClientModInitializer {
         scanner.tick(mc, level);
         if (++ticks % SAVE_INTERVAL_TICKS == 0) {
             MapStore s = store;
-            Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(s::saveAll);
+            ChunkTimes t = times;
+            Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(() -> { s.saveAll(); t.save(); });
             if (webQueue != null) webQueue.save();
         }
-        if (ticks % WEB_INTERVAL_TICKS == 0 && webQueue != null && !webQueue.isEmpty()) runWebUpdate(false);
+        if (Settings.webEnabled && ticks % 40 == 0) Website.poll();
+        if (Settings.webLive && ticks % LIVE_INTERVAL_TICKS == 0 && webQueue != null && !webQueue.isEmpty()) runWebUpdate(false);
+        Guide.tick(mc);
     }
 
     /** When re-joining quickly, wait for the save of the old session; otherwise the new one reads outdated files. */
@@ -199,9 +245,12 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static void leaveWorld() {
         MapStore s = store;
-        if (s != null) lastSaver = Thread.ofPlatform().name("hrmp-save").start(s::saveAll);
+        ChunkTimes t = times;
+        if (s != null) lastSaver = Thread.ofPlatform().name("hrmp-save").start(() -> { s.saveAll(); if (t != null) t.save(); });
         if (webQueue != null) webQueue.save();
         webQueue = null;
+        times = null;
+        Guide.reset();
         store = null;
         scanner = null;
         worldKey = "";
@@ -218,9 +267,10 @@ public final class HighResMapClient implements ClientModInitializer {
         mc.setScreenAndShow(new MapScreen());
     }
 
-    static void openExportFolder() {
+    static void openExportFolder() { openFolder(exportFolder()); }
+
+    static void openFolder(Path folder) {
         try {
-            Path folder = exportFolder();
             Files.createDirectories(folder);
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             String[] command = os.contains("win") ? new String[] {"explorer.exe", folder.toString()}
@@ -252,17 +302,14 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static long megabytes(long bytes) { return bytes / 1024 / 1024; }
 
-    /** Only the server the website is about feeds it. */
-    private static boolean onWebsiteWorld() { return worldKey.startsWith("server_castcrafter"); }
-
-    /** The button: looks at everything recorded in the website areas and writes what changed since the last update. */
+    /** The button: looks at everything recorded in your website areas and writes what changed since the last update. */
     static void startWebUpdate() {
         if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
         if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
-        if (!onWebsiteWorld()) {
-            renderStatus = Component.translatable("high_resolution_map_picture.status.web_world");
+        if (Website.areas().isEmpty()) {
+            renderStatus = Component.translatable("high_resolution_map_picture.msg.no_web_area");
             renderFailed = true;
-            chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            chat(renderStatus);
             return;
         }
         runWebUpdate(true);
@@ -272,8 +319,11 @@ public final class HighResMapClient implements ClientModInitializer {
     private static void runWebUpdate(boolean all) {
         MapStore s = store;
         WebQueue queue = webQueue;
-        if (s == null || queue == null || rendering) return;
+        List<WebExport.Area> areas = Website.areas();
+        if (s == null || queue == null || rendering || areas.isEmpty()) return;
         String world = worldKey;
+        Path web = Website.folder();
+        renderStarted = System.currentTimeMillis();
         rendering = true;
         renderCancelled = false;
         renderFailed = false;
@@ -284,9 +334,9 @@ public final class HighResMapClient implements ClientModInitializer {
             boolean done = false;
             try {
                 s.saveAll();
-                Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, WebExport.AREAS) : taken;
-                int tiles = WebExport.update(s, dataRoot().resolve("web"), world, WebExport.AREAS, chunks,
-                        Settings.shadowStrength, Settings.shadowLength, new ImageRenderer.Progress() {
+                Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, areas) : taken;
+                int tiles = WebExport.update(s, web, world, areas, chunks,
+                        Settings.shadowStrength, Settings.shadowLength, all, new ImageRenderer.Progress() {
                             @Override public void report(double fraction) { renderProgress = fraction; }
                             @Override public boolean cancelled() { return renderCancelled; }
                         });
@@ -333,6 +383,7 @@ public final class HighResMapClient implements ClientModInitializer {
         renderCancelled = false;
         renderFailed = false;
         renderProgress = 0;
+        renderStarted = System.currentTimeMillis();
         renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
         chat(Component.translatable("high_resolution_map_picture.msg.drawing", request.pixelWidth(), request.pixelHeight()));
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-image").start(() -> {
@@ -342,11 +393,13 @@ public final class HighResMapClient implements ClientModInitializer {
                     @Override public void report(double fraction) { renderProgress = fraction; }
                     @Override public boolean cancelled() { return renderCancelled; }
                 }, label, world);
+                Previews.write(s, layer, request, result.image());
                 lastExport = result.image();
                 renderStatus = Component.translatable("high_resolution_map_picture.status.done", result.image().getFileName().toString(),
                         result.pixelWidth(), result.pixelHeight(), megabytes(result.bytes()));
                 chat(Component.translatable("high_resolution_map_picture.msg.done", result.pixelWidth(), result.pixelHeight(),
                         megabytes(result.bytes()), result.image().toString()));
+                if ((long) result.pixelWidth() * result.pixelHeight() > Previews.HUGE_PIXELS) chat(Component.translatable("high_resolution_map_picture.msg.huge"));
             } catch (ImageRenderer.CancelledException ex) {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");

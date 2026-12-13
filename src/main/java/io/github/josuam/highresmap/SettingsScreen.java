@@ -51,7 +51,7 @@ public final class SettingsScreen extends Screen {
     protected void init() {
         int w = Math.min(260, width - 20);
         int x = (width - w) / 2;
-        int y = height / 2 - 74;
+        int y = height / 2 - 87;
         int steps = Settings.RESOLUTIONS.length;
         addRenderableWidget(new IntSlider(x, y, w, "high_resolution_map_picture.settings.resolution", 0, steps - 1, 1, indexOf(Settings.pixelsPerBlock),
                 i -> Settings.RESOLUTIONS[i] + " px/block", i -> { Settings.pixelsPerBlock = Settings.RESOLUTIONS[i]; Settings.save(); }));
@@ -61,10 +61,16 @@ public final class SettingsScreen extends Screen {
                 v -> String.format(Locale.ROOT, "%.2f", v / 100.0) + "×", v -> { Settings.shadowLength = v; Settings.save(); }));
         addRenderableWidget(new IntSlider(x, y + 78, w, "high_resolution_map_picture.settings.nether_y", 5, 127, 1, Settings.netherY,
                 v -> "Y " + v, v -> { Settings.netherY = v; Settings.save(); }));
+        addRenderableWidget(Button.builder(hudLabel(), b -> { Settings.hud = !Settings.hud; Settings.save(); b.setMessage(hudLabel()); })
+                .bounds(x, y + 104, w, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.reset"), b -> { Settings.resetToDefaults(); rebuildWidgets(); })
-                .bounds(x, y + 110, w / 2 - 2, 20).build());
+                .bounds(x, y + 130, w / 2 - 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.done"), b -> onClose())
-                .bounds(x + w / 2 + 2, y + 110, w / 2 - 2, 20).build());
+                .bounds(x + w / 2 + 2, y + 130, w / 2 - 2, 20).build());
+    }
+
+    private static Component hudLabel() {
+        return Component.translatable(Settings.hud ? "high_resolution_map_picture.settings.hud_on" : "high_resolution_map_picture.settings.hud_off");
     }
 
     private static int indexOf(int px) {
@@ -76,9 +82,9 @@ public final class SettingsScreen extends Screen {
     public void extractRenderState(GuiGraphicsExtractor g) {
         int mx = g.mouseX(), my = g.mouseY();
         g.fill(0, 0, width, height, 0xE00E1216);
-        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 96, 0xFFFFFFFF);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 108, 0xFFFFFFFF);
         super.extractRenderState(g);
-        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 62, 0xFF9FB0C0);
+        g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 68, 0xFF9FB0C0);
     }
 
     @Override

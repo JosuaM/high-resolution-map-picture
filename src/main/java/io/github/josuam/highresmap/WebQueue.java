@@ -34,10 +34,11 @@ final class WebQueue {
     }
 
     /** A chunk changed. Its shadow reaches into the chunks to the south-east, so those are checked as well. */
-    synchronized void add(String layer, int cx, int cz) {
+    synchronized void add(List<WebExport.Area> areas, String layer, int cx, int cz) {
+        if (areas.isEmpty()) return;
         for (int dz = 0; dz <= 1; dz++) {
             for (int dx = 0; dx <= 1; dx++) {
-                if (WebExport.wanted(WebExport.AREAS, layer, cx + dx, cz + dz)
+                if (WebExport.wanted(areas, layer, cx + dx, cz + dz)
                         && waiting.computeIfAbsent(layer, l -> new HashSet<>()).add(ImageRenderer.chunkKey(cx + dx, cz + dz))) changed = true;
             }
         }

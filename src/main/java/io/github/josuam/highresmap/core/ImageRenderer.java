@@ -218,6 +218,8 @@ public final class ImageRenderer {
 
     /** Pixels per block of a website tile: block textures have at most this much detail, more would only repeat pixels. */
     public static final int WEB_PIXELS = 32;
+    /** Raised when tiles start to look different (version 2: biome colours blended), so that all of them are drawn again. */
+    private static final int WEB_LOOK = 2;
     /** A website tile is one chunk. */
     public static final int WEB_BLOCKS = 16;
 
@@ -302,7 +304,7 @@ public final class ImageRenderer {
 
     /** A number for everything that shows in this chunk, including the heights to the north-west that cast shadows; null if nothing is known. */
     private static Long fingerprint(Terrain terrain, int x0, int z0, int shadow, int shadowLength) {
-        long hash = 1125899906842597L * 31 + shadow * 1009L + shadowLength;
+        long hash = (1125899906842597L * 31 + WEB_LOOK) * 31 + shadow * 1009L + shadowLength;
         boolean known = false;
         for (int z = z0; z < z0 + WEB_BLOCKS; z++) {
             for (int x = x0; x < x0 + WEB_BLOCKS; x++) {
@@ -314,7 +316,8 @@ public final class ImageRenderer {
                 for (int layer = 0; layer < Region.LAYERS; layer++) {
                     hash = hash * 31 + region.paletteId[layer][i];
                     hash = hash * 31 + region.height[layer][i];
-                    hash = hash * 31 + region.tint[layer][i];
+                    // The blended colour, so a biome change just outside the chunk counts as well.
+                    hash = hash * 31 + (region.paletteId[layer][i] == 0 ? 0 : Tints.blended(terrain::full, region, x, z, layer));
                 }
                 hash = hash * 31 + i;
             }
@@ -455,7 +458,7 @@ public final class ImageRenderer {
             Palette.Entry entry = palette.get(id);
             if (entry == null) continue;
             int[] tex = textures.scaled(id, s);
-            int tint = region.tint[layer][i];
+            int tint = Tints.blended(terrain::full, region, bx, bz, layer);
             float tr = ((tint >> 16) & 255) / 255f, tg = ((tint >> 8) & 255) / 255f, tb = (tint & 255) / 255f;
             float alphaFactor = 1f;
             float darkness = 1f;

@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
@@ -17,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.block.BlockAndTintGetter;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
@@ -48,7 +50,7 @@ final class ChunkScanner {
     private int lastListBuild;
     /** Per chunk: fingerprint of the surface at the last read and the tick of that read. Game thread only. */
     private final Map<Long, long[]> state = new HashMap<>();
-    /** Chunks whose biome colours were read while a neighbour was still missing; they are coloured again once all are there. */
+    /** Chunks whose biome colours were read while a neighbour was still missing; they are read again once all are there. */
     private final Set<Long> untinted = new HashSet<>();
     private int ticks;
     private String dimension = "";
@@ -57,10 +59,13 @@ final class ChunkScanner {
     private long scanned;
     private int reportedErrors;
 
-    /** Hears about changed chunks for the website; {@code null} on other servers and worlds. */
+    /** Hears about changed chunks for the website. */
     private final WebQueue web;
 
-    ChunkScanner(MapStore store, WebQueue web) {
+    private final ChunkTimes times;
+
+    ChunkScanner(MapStore store, ChunkTimes times, WebQueue web) {
+        this.times = times;
         this.web = web;
         this.store = store;
         this.palette = new PaletteBuilder(store);
@@ -168,8 +173,7 @@ final class ChunkScanner {
         int minY = level.getMinY();
         int maxY = minY + level.getHeight() - 1;
         long[] previous = state.get(p.pack());
-        // The game blends grass, leaf and water colours with the surrounding blocks. A neighbour that has not arrived yet counts
-        // as plains, which would leave a visible square per chunk on the map.
+        // Near a neighbour that has not arrived yet the biome is unknown (it would count as plains).
         boolean surrounded = surrounded(level, p);
         boolean repaint = surrounded && untinted.contains(p.pack());
         boolean full = previous == null || fresh || repaint || ticks - previous[0] > FULL_READ_AFTER_TICKS;
@@ -202,6 +206,8 @@ final class ChunkScanner {
     private long readLayer(Minecraft mc, ClientLevel level, LevelChunk chunk, ChunkPos p, String layerId, int upperLimit, int minY, int maxY,
             boolean full, Long before, boolean recomputeTints, boolean surrounded) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // Colours come from the biome itself, unblended; the renderer blends them (see core/Tints).
+        BlockAndTintGetter biomeColors = BiomeColors.of(level, p, surrounded);
 
         // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
         long fingerprint = 1125899906842597L;
@@ -213,11 +219,12 @@ final class ChunkScanner {
                 fingerprint = fingerprint * 31 + chunk.getBlockState(pos).hashCode();
             }
         }
+        Region region = store.region(layerId, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
+        times.mark(layerId, region, p.x(), p.z(), System.currentTimeMillis() / 1000);
         if (!full && before != null && before == fingerprint) return fingerprint;
 
         // A chunk that is already on the map keeps its tints (biomes do not change) as long as block and height are the same.
         // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything.
-        Region region = store.region(layerId, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
         short[] ids = new short[Region.LAYERS];
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
@@ -249,11 +256,10 @@ final class ChunkScanner {
                     int tint;
                     if (info.tint() == null) {
                         tint = 0xFFFFFF;
-                    } else if ((!recomputeTints || !surrounded) && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
-                        // Without all neighbours an older colour is better than a new, possibly wrong one.
+                    } else if (!recomputeTints && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
                         tint = region.tint[layer][idx];
                     } else {
-                        tint = info.tint().colorInWorld(blockState, level, pos) & 0xFFFFFF;
+                        tint = info.tint().colorInWorld(blockState, biomeColors, pos) & 0xFFFFFF;
                     }
                     ids[layer] = (short) info.paletteId();
                     heights[layer] = (short) y;
@@ -264,7 +270,7 @@ final class ChunkScanner {
                 changed |= region.set(idx, ids, heights, tints);
             }
         }
-        if (changed && web != null) web.add(layerId, p.x(), p.z());
+        if (changed && web != null) web.add(Website.areas(), layerId, p.x(), p.z());
         return fingerprint;
     }
 }

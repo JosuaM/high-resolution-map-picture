@@ -17,7 +17,8 @@ public final class Overview {
                     if (id == 0) continue;
                     Palette.Entry entry = palette.get(id);
                     if (entry == null) continue;
-                    int avg = entry.average(), tint = region.tint[layer][i];
+                    int avg = entry.average();
+                    int tint = Tints.blended((bx, bz) -> bx >= 0 && bz >= 0 && bx < Region.SIZE && bz < Region.SIZE ? region : null, region, x, z, layer);
                     float qr = ((avg >> 16) & 255) * ((tint >> 16) & 255) / 255f;
                     float qg = ((avg >> 8) & 255) * ((tint >> 8) & 255) / 255f;
                     float qb = (avg & 255) * (tint & 255) / 255f;

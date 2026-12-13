@@ -1,6 +1,8 @@
 package io.github.josuam.highresmap.core;
 
+import java.awt.color.ColorSpace;
 import java.awt.image.BufferedImage;
+import java.awt.image.IndexColorModel;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,7 +39,8 @@ public final class Textures {
         int w = image.getWidth();
         int h = Math.min(image.getHeight(), w);
         int[] pixels = new int[w * h];
-        image.getRGB(0, 0, w, h, pixels, 0, w);
+        if (isGray(image)) grayPixels(image, w, h, pixels);
+        else image.getRGB(0, 0, w, h, pixels, 0, w);
         // Square crops only: for (rare) images wider than tall, take the left square.
         if (h < w) {
             int[] square = new int[h * h];
@@ -47,6 +50,29 @@ public final class Textures {
         }
         sizeOut[0] = w;
         return pixels;
+    }
+
+    /** Stone, grass, leaves and water are stored as gray images. */
+    public static boolean isGray(BufferedImage image) {
+        return image.getColorModel().getColorSpace().getType() == ColorSpace.TYPE_GRAY && !(image.getColorModel() instanceof IndexColorModel);
+    }
+
+    /**
+     * The values exactly as they are in the file. {@code getRGB} would treat gray as linear light and make it much brighter
+     * than in the game (stone 185 instead of 125).
+     */
+    private static void grayPixels(BufferedImage image, int w, int h, int[] out) {
+        var raster = image.getRaster();
+        int bands = raster.getNumBands();
+        int max = (1 << raster.getSampleModel().getSampleSize(0)) - 1;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int v = raster.getSample(x, y, 0) * 255 / max;
+                int a = bands > 1 ? raster.getSample(x, y, 1) * 255 / max : 255;
+                if (bands == 1 && image.getColorModel().hasAlpha()) a = 255;
+                out[y * w + x] = (a << 24) | (v << 16) | (v << 8) | v;
+            }
+        }
     }
 
     private Image raw(String texture) {

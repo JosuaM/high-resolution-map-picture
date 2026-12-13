@@ -27,8 +27,15 @@ public final class Settings {
     /** Files written before this number carry the old default resolution (16), which is not a choice you made. */
     private static final int VERSION = 2;
 
-    /** A saved quick choice: the name, the area, the resolution and the layer of the map. */
-    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) {}
+    /**
+     * One of your areas: name, rectangle, resolution and layer of the map. {@code web}: it feeds your website. {@code world}:
+     * the server or single-player world it belongs to; empty for all.
+     */
+    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world) {
+        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) { this(name, x1, z1, x2, z2, px, layer, false, ""); }
+        Preset withWeb(boolean on) { return new Preset(name, x1, z1, x2, z2, px, layer, on, world); }
+        boolean in(String current) { return world.isEmpty() || world.equals(current); }
+    }
 
     public static volatile int pixelsPerBlock = DEFAULT_PIXELS_PER_BLOCK;
     /** Strength of the shadows in percent (0 = none). */
@@ -43,6 +50,20 @@ public final class Settings {
     public static volatile String name = "";
     /** The selected rectangle {x1, z1, x2, z2}, or {@code null}. */
     public static volatile int[] selection;
+    /** Coupling with a website of your own: off = images only. */
+    public static volatile boolean webEnabled;
+    /** While on, changed places of the website areas are written right away, without the button. */
+    public static volatile boolean webLive;
+    /** Where the tiles for the website go; empty = {@code high-resolution-map-picture/web}. */
+    public static volatile String webFolder = "";
+    /** Address of your map website, only used to open it in the browser. */
+    public static volatile String webUrl = "";
+    /** Name of the area you want to uncover completely; empty = none. */
+    public static volatile String target = "";
+    /** The small status lines in the game. */
+    public static volatile boolean hud = true;
+    /** The map screen colours chunks by how long ago you saw them. */
+    public static volatile boolean ageView;
     public static final List<Preset> presets = new ArrayList<>();
 
     private Settings() {}
@@ -66,13 +87,21 @@ public final class Settings {
         netherRoof = Boolean.parseBoolean(p.getProperty("netherRoof"));
         name = p.getProperty("name", "");
         selection = area(p.getProperty("selection"));
+        webEnabled = Boolean.parseBoolean(p.getProperty("web.enabled"));
+        webLive = Boolean.parseBoolean(p.getProperty("web.live"));
+        webFolder = p.getProperty("web.folder", "");
+        webUrl = p.getProperty("web.url", "");
+        target = p.getProperty("target", "");
+        hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
+        ageView = Boolean.parseBoolean(p.getProperty("ageView"));
         presets.clear();
         for (int i = 0; i < MAX_PRESETS; i++) {
             String key = "preset." + i + ".";
             int[] a = area(p.getProperty(key + "area"));
             if (a == null) continue;
             presets.add(new Preset(p.getProperty(key + "name", ""), a[0], a[1], a[2], a[3],
-                    nearestResolution(number(p, key + "px", DEFAULT_PIXELS_PER_BLOCK)), p.getProperty(key + "layer", "minecraft_overworld")));
+                    nearestResolution(number(p, key + "px", DEFAULT_PIXELS_PER_BLOCK)), p.getProperty(key + "layer", "minecraft_overworld"),
+                    Boolean.parseBoolean(p.getProperty(key + "web")), p.getProperty(key + "world", "")));
         }
     }
 
@@ -85,6 +114,13 @@ public final class Settings {
         p.setProperty("netherY", Integer.toString(netherY));
         p.setProperty("netherRoof", Boolean.toString(netherRoof));
         p.setProperty("name", name);
+        p.setProperty("web.enabled", Boolean.toString(webEnabled));
+        p.setProperty("web.live", Boolean.toString(webLive));
+        p.setProperty("web.folder", webFolder);
+        p.setProperty("web.url", webUrl);
+        p.setProperty("target", target);
+        p.setProperty("hud", Boolean.toString(hud));
+        p.setProperty("ageView", Boolean.toString(ageView));
         int[] s = selection;
         if (s != null) p.setProperty("selection", s[0] + "," + s[1] + "," + s[2] + "," + s[3]);
         for (int i = 0; i < presets.size(); i++) {
@@ -94,6 +130,8 @@ public final class Settings {
             p.setProperty(key + "area", preset.x1() + "," + preset.z1() + "," + preset.x2() + "," + preset.z2());
             p.setProperty(key + "px", Integer.toString(preset.px()));
             p.setProperty(key + "layer", preset.layer());
+            p.setProperty(key + "web", Boolean.toString(preset.web()));
+            p.setProperty(key + "world", preset.world());
         }
         try {
             Path file = file();
@@ -113,12 +151,18 @@ public final class Settings {
     public static synchronized void putPreset(Preset preset) {
         for (int i = 0; i < presets.size(); i++) {
             if (presets.get(i).name().equalsIgnoreCase(preset.name())) {
-                presets.set(i, preset);
+                // Saving an area again keeps its website switch.
+                presets.set(i, preset.withWeb(preset.web() || presets.get(i).web()));
                 save();
                 return;
             }
         }
         if (presets.size() < MAX_PRESETS) presets.add(preset);
+        save();
+    }
+
+    public static synchronized void setPresetWeb(int index, boolean on) {
+        if (index >= 0 && index < presets.size()) presets.set(index, presets.get(index).withWeb(on));
         save();
     }
 

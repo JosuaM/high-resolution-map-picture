@@ -4,8 +4,8 @@ import java.util.List;
 
 /**
  * Draws a block model as seen from straight above, from its faces. Faces that point upwards are projected with their texture.
- * Models made only of upright faces (grass, flowers, crops, saplings) have nothing to project, so for them a small rosette is
- * built from the texture: the topmost pixel of every texture column, arranged around the centre.
+ * Models made only of upright faces (grass, flowers, crops, saplings) have nothing to project, so they are drawn slightly
+ * from the side, leaning to the north.
  */
 public final class TopView {
     /**
@@ -15,7 +15,7 @@ public final class TopView {
     public record Face(float[][] pos, float[][] uv, int[] texture, int size, boolean tinted) {}
 
     /** The finished picture; {@code tinted}: most of its pixels come from faces that are coloured by the biome. */
-    public record View(int[] argb, int size, boolean tinted, boolean rosette) {}
+    public record View(int[] argb, int size, boolean tinted, boolean upright) {}
 
     private TopView() {}
 
@@ -39,7 +39,7 @@ public final class TopView {
             if (tinted[i]) coloured++;
         }
         if (covered > 0) return new View(out, size, coloured * 2 > covered, false);
-        return rosette(faces, size);
+        return upright(faces, size);
     }
 
     /** Whether the face can be seen from above (its normal has a part pointing up). */
@@ -80,43 +80,32 @@ public final class TopView {
         }
     }
 
-    /** A plant seen from above: round, the middle of the texture in the centre, the outer columns around it. */
-    private static View rosette(List<Face> faces, int size) {
-        if (faces.isEmpty()) return null;
-        Face plant = faces.get(0);
-        int n = plant.size();
+    /**
+     * A plant has nothing that faces up. It is drawn as if looked at slightly from the south: what stands higher lies further
+     * to the north. So blades and blossoms show exactly as in the texture, with the gaps between them.
+     */
+    private static View upright(List<Face> faces, int size) {
         int[] out = new int[size * size];
-        int covered = 0;
-        float centre = size / 2f;
-        for (int z = 0; z < size; z++) {
-            for (int x = 0; x < size; x++) {
-                float dx = x + 0.5f - centre, dz = z + 0.5f - centre;
-                int hash = mix(x, z);
-                double radius = Math.sqrt(dx * dx + dz * dz) + ((hash >>> 8) % 3 - 1) * 0.6;
-                if (radius > size * 0.47) continue;
-                int offset = (int) (Math.max(0, radius) * n / size);
-                int column = (hash & 1) == 0 ? n / 2 + offset : n / 2 - 1 - offset;
-                if (column < 0 || column >= n) continue;
-                // The topmost pixel of the column (now and then one just below, so the plant does not look flat).
-                int skip = (hash >>> 4) % 3;
-                int colour = 0;
-                for (int y = 0; y < n; y++) {
-                    int c = plant.texture()[y * n + column];
-                    if ((c >>> 24) < 128) continue;
-                    colour = c;
-                    if (skip-- == 0) break;
-                }
-                if (colour == 0) continue;
-                out[z * size + x] = colour | 0xFF000000;
-                covered++;
+        float[] depth = new float[size * size];
+        boolean[] tinted = new boolean[size * size];
+        java.util.Arrays.fill(depth, -Float.MAX_VALUE);
+        for (Face f : faces) {
+            float[][] leaning = new float[4][];
+            for (int i = 0; i < 4; i++) {
+                float[] p = f.pos()[i];
+                float y = Math.max(0f, Math.min(1f, p[1]));
+                leaning[i] = new float[] {p[0], p[1], p[2] * 0.45f + (1f - y) * 0.55f};
             }
+            Face lean = new Face(leaning, f.uv(), f.texture(), f.size(), f.tinted());
+            triangle(lean, 0, 1, 2, out, depth, tinted, size);
+            triangle(lean, 0, 2, 3, out, depth, tinted, size);
         }
-        return covered == 0 ? null : new View(out, size, plant.tinted(), true);
-    }
-
-    private static int mix(int x, int z) {
-        int h = x * 374761393 + z * 668265263;
-        h = (h ^ (h >>> 13)) * 1274126177;
-        return (h ^ (h >>> 16)) & 0x7FFFFFFF;
+        int covered = 0, coloured = 0;
+        for (int i = 0; i < out.length; i++) {
+            if ((out[i] >>> 24) == 0) continue;
+            covered++;
+            if (tinted[i]) coloured++;
+        }
+        return covered == 0 ? null : new View(out, size, coloured * 2 > covered, true);
     }
 }

@@ -4,7 +4,10 @@ import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SettingsScreen;
+import io.github.josuam.highresmap.AreasScreen;
+import io.github.josuam.highresmap.GalleryScreen;
 import io.github.josuam.highresmap.core.ImageRenderer;
+import io.github.josuam.highresmap.core.Textures;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +24,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             var server = world.getServer();
             // A small scene: sand patch, pond, brick house, tree made of wood and leaves.
             server.runCommand("execute as @p at @s run fill ~-14 ~-1 ~-14 ~14 ~-1 ~14 minecraft:grass_block");
+            server.runCommand("execute as @p at @s run fill ~6 ~-1 ~12 ~13 ~-1 ~14 minecraft:stone");
             server.runCommand("execute as @p at @s run fill ~-12 ~-1 ~3 ~-4 ~-1 ~11 minecraft:sand");
             server.runCommand("execute as @p at @s run fill ~-11 ~-4 ~4 ~-5 ~-1 ~10 minecraft:water");
             server.runCommand("execute as @p at @s run fill ~3 ~ ~-10 ~10 ~5 ~-4 minecraft:bricks hollow");
@@ -125,6 +129,47 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.waitTicks(20);
             ctx.takeScreenshot("settings");
             ctx.setScreen(() -> null);
+
+            // Stone keeps the colour of its texture (gray pictures must not be brightened).
+            try {
+                int[] stone = Textures.readSquare(HighResMapClient.store().textureFile("minecraft/block/stone"), new int[1]);
+                int average = Textures.averageColor(stone) & 255;
+                if (average < 110 || average > 140) throw new AssertionError("Stone is too bright or dark: " + average);
+                // Website coupling: an area of your own, tiles in the folder, the answer of an uploader.
+                Settings.presets.clear();
+                Settings.webEnabled = true;
+                Settings.presets.add(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld", true, ""));
+                Settings.presets.add(new Settings.Preset("Big goal", pos[0] - 100, pos[1] - 100, pos[0] + 900, pos[1] + 100, 16, "minecraft_overworld", false, ""));
+                Settings.target = "Big goal";
+                Settings.webLive = true;
+                Settings.save();
+                Path web = HighResMapClient.exportFolder().getParent().resolve("web");
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map web"));
+                ctx.waitFor(mc -> !HighResMapClient.rendering && Files.isDirectory(web.resolve("outbox")), 1200);
+                ctx.waitTicks(100);
+                ctx.takeScreenshot("hud-live-target");
+                Files.writeString(web.resolve("status.json"),
+                        "{\"state\":\"done\",\"time\":" + (System.currentTimeMillis() / 1000 + 5) + ",\"tiles\":9}");
+                ctx.waitTicks(100);
+                ctx.setScreen(() -> new AreasScreen(null));
+                ctx.waitTicks(40);
+                ctx.takeScreenshot("areas");
+                ctx.setScreen(() -> new GalleryScreen(null));
+                ctx.waitTicks(100);
+                ctx.takeScreenshot("gallery");
+                ctx.setScreen(MapScreen::new);
+                Settings.ageView = true;
+                ctx.waitTicks(60);
+                ctx.takeScreenshot("map-target-age");
+                Settings.ageView = false;
+                Settings.webEnabled = false;
+                Settings.webLive = false;
+                Settings.target = "";
+                Settings.save();
+                ctx.setScreen(() -> null);
+            } catch (IOException e) {
+                throw new AssertionError(e);
+            }
         }
     }
 

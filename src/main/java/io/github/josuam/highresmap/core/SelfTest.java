@@ -113,6 +113,10 @@ public final class SelfTest {
         reloaded.saveAll(); // the mod saves before every update
         int changed = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null);
         if (changed < 1 || changed > 16) throw new IllegalStateException("A single block changed " + changed + " tiles");
+        // Another colour alone is not a change for the website.
+        loaded.set(Region.index(30, 30), new short[] {0, 0, (short) bricks}, new short[] {0, 0, 70}, new int[] {0xFFFFFF, 0xFFFFFF, 0x123456});
+        reloaded.saveAll();
+        if (WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null) != 0) throw new IllegalStateException("A colour change alone was written");
         // Biome colours are blended when drawing: a hard edge becomes a smooth one, plain blocks stay untouched.
         Region biome = new Region(5, 5);
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {

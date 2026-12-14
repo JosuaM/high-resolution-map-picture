@@ -224,11 +224,12 @@ final class ChunkScanner {
         if (!full && before != null && before == fingerprint) return fingerprint;
 
         // A chunk that is already on the map keeps its tints (biomes do not change) as long as block and height are the same.
-        // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything.
+        // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything, but only once all neighbours
+        // are there: at the edge of the view the biome is only a guess and would replace a correct colour.
         short[] ids = new short[Region.LAYERS];
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
-        boolean changed = false;
+        boolean blocksChanged = false;
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
@@ -256,7 +257,7 @@ final class ChunkScanner {
                     int tint;
                     if (info.tint() == null) {
                         tint = 0xFFFFFF;
-                    } else if (!recomputeTints && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
+                    } else if (!(recomputeTints && surrounded) && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
                         tint = region.tint[layer][idx];
                     } else {
                         tint = info.tint().colorInWorld(blockState, biomeColors, pos) & 0xFFFFFF;
@@ -267,10 +268,12 @@ final class ChunkScanner {
                     if (info.opaque()) break;
                     seeThrough++;
                 }
-                changed |= region.set(idx, ids, heights, tints);
+                // Only other blocks or heights are news for the website; a new shade of grass is not.
+                blocksChanged |= region.blocksDiffer(idx, ids, heights);
+                region.set(idx, ids, heights, tints);
             }
         }
-        if (changed && web != null) web.add(Website.areas(), layerId, p.x(), p.z());
+        if (blocksChanged && web != null) web.add(Website.areas(), layerId, p.x(), p.z());
         return fingerprint;
     }
 }

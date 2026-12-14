@@ -1,3 +1,5 @@
+- The website update (live and button) only sends chunks whose blocks or heights changed, not ones where just the shade of grass, leaves or water differs.
+- Chunks at the edge of the view no longer replace correct biome colours with guessed ones.
 - The Nether on the website is always shown from above its roof, also for areas saved while a lower height was shown.
 - Choose which Xaero map is imported; a chat message says when the import is ready.
 - Import your Xaero's World Map: everything it has seen appears in this map with real textures, in the game or without it.

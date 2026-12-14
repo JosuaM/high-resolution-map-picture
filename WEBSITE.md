@@ -38,7 +38,7 @@ web/
 | 3 × 256 × 2 | height (signed) |
 | 3 × 256 × 4 | colour the texture is multiplied with (`0xRRGGBB`) |
 
-Layer 0 is on top (water, glass, plants), layer 2 is the block that covers everything below. A palette line is `id <tab> texture <tab> flags` (1 = opaque, 2 = water, 4 = leaves). The ids belong to this update only, so map them to your own list by texture and flags. An update contains only chunks that changed since the last one.
+Layer 0 is on top (water, glass, plants), layer 2 is the block that covers everything below. A palette line is `id <tab> texture <tab> flags` (1 = opaque, 2 = water, 4 = leaves). The ids belong to this update only, so map them to your own list by texture and flags. An update contains only chunks whose blocks or heights changed since the last one; a different shade of grass, leaves or water alone does not count.
 
 `ready.json`:
 

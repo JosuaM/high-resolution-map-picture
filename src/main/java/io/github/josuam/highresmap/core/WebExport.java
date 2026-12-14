@@ -26,7 +26,8 @@ import java.util.stream.Stream;
  * inside the areas of the website maps count. Each update is a folder {@code outbox/<time>} with {@code <dimension>/blocks.bin}
  * (gzip; per chunk: x, z, then for three layers 256 palette ids, 256 heights and 256 colours), {@code palette.tsv} and
  * {@code textures/}; {@code ready.json} is written last. Whoever uploads the data deletes the folder. {@code state2/} remembers
- * how every chunk looked, so that the next update skips what is the same. See WEBSITE.md.
+ * which blocks and heights every chunk had, so that the next update skips what is the same (a different shade
+ * of grass or water alone is not a change). See WEBSITE.md.
  */
 public final class WebExport {
     /** A part of a website map (one of your areas), in blocks of its own dimension. */
@@ -82,6 +83,7 @@ public final class WebExport {
         Map<String, Map<Long, Long>> states = new HashMap<>();
         Set<Integer> used = new TreeSet<>();
         int written = 0, done = 0, total = 0;
+        boolean converted = false;
         for (var layer : chunks.values()) total += layer.size();
         try {
             for (var layer : chunks.entrySet()) {
@@ -107,15 +109,18 @@ public final class WebExport {
                             if (progress.cancelled()) throw new ImageRenderer.CancelledException();
                             if ((done++ & 255) == 0) progress.report(done / (double) Math.max(1, total));
                         }
-                        Long hash = chunk(tiles, (int) (key >> 32), (int) key, out, seen.get(key), used);
-                        if (hash == null) continue;
-                        seen.put(key, hash);
-                        written++;
+                        Long before = seen.get(key);
+                        Result result = chunk(tiles, (int) (key >> 32), (int) key, out, before, used);
+                        if (result == null) continue;
+                        converted |= !result.written() && (before == null || before != result.hash());
+                        seen.put(key, result.hash());
+                        if (result.written()) written++;
                     }
                 }
             }
             if (written == 0) {
                 delete(folder);
+                if (converted) for (var state : states.entrySet()) write(stateFile(web, world, state.getKey()), state.getValue());
                 return 0;
             }
             textures(store, used, folder);
@@ -152,15 +157,21 @@ public final class WebExport {
         }
     }
 
-    /** Writes one chunk if it is known and differs from {@code before}; returns its fingerprint, else {@code null}. */
-    private static Long chunk(Tiles tiles, int cx, int cz, DataOutputStream out, Long before, Set<Integer> used) throws IOException {
+    /** The fingerprint of a chunk's blocks and whether the chunk was written. */
+    private record Result(long hash, boolean written) {}
+
+    /**
+     * Writes one chunk if it is known and its blocks or heights differ from {@code before}; {@code null} if nothing of it is
+     * known. {@code before} may still be a fingerprint of version 0.8.2, which included the colours.
+     */
+    private static Result chunk(Tiles tiles, int cx, int cz, DataOutputStream out, Long before, Set<Integer> used) throws IOException {
         int x0 = cx * 16, z0 = cz * 16;
         Region region = tiles.at(x0, z0);
         if (region == null) return null;
         short[] ids = new short[Region.LAYERS * 256], heights = new short[Region.LAYERS * 256];
         int[] colors = new int[Region.LAYERS * 256];
         boolean known = false;
-        long hash = 1125899906842597L;
+        long hash = 1125899906842597L, withColors = hash;
         for (int layer = 0; layer < Region.LAYERS; layer++) {
             for (int n = 0; n < 256; n++) {
                 int x = x0 + (n & 15), z = z0 + (n >> 4), i = Region.index(x, z), at = layer * 256 + n;
@@ -169,10 +180,12 @@ public final class WebExport {
                 known = true;
                 heights[at] = region.height[layer][i];
                 colors[at] = Tints.blended(tiles::at, region, x, z, layer);
-                hash = (((hash * 31 + at) * 31 + ids[at]) * 31 + heights[at]) * 31 + colors[at];
+                hash = ((hash * 31 + at) * 31 + ids[at]) * 31 + heights[at];
+                withColors = (((withColors * 31 + at) * 31 + ids[at]) * 31 + heights[at]) * 31 + colors[at];
             }
         }
-        if (!known || (before != null && before == hash)) return null;
+        if (!known) return null;
+        if (before != null && (before == hash || before == withColors)) return new Result(hash, false);
         out.writeInt(cx);
         out.writeInt(cz);
         for (short id : ids) {
@@ -181,7 +194,7 @@ public final class WebExport {
         }
         for (short height : heights) out.writeShort(height);
         for (int color : colors) out.writeInt(color);
-        return hash;
+        return new Result(hash, true);
     }
 
     /** The palette entries and pictures the written chunks refer to. */

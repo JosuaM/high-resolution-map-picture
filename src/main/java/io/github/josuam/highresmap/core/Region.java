@@ -54,6 +54,14 @@ public final class Region {
         return Short.MIN_VALUE;
     }
 
+    /** Whether other blocks or heights would come into this column; the colour does not count. */
+    public boolean blocksDiffer(int i, short[] ids, short[] heights) {
+        for (int layer = 0; layer < LAYERS; layer++) {
+            if (paletteId[layer][i] != ids[layer] || height[layer][i] != heights[layer]) return true;
+        }
+        return false;
+    }
+
     /** Replaces one column. Returns {@code true} if anything changed. */
     public boolean set(int i, short[] ids, short[] heights, int[] tints) {
         boolean changed = false;

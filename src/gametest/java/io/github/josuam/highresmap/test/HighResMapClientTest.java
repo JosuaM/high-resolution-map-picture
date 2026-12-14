@@ -5,6 +5,8 @@ import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SettingsScreen;
+import io.github.josuam.highresmap.ErrorsScreen;
+import io.github.josuam.highresmap.KeyMemory;
 import io.github.josuam.highresmap.AreasScreen;
 import io.github.josuam.highresmap.GalleryScreen;
 import io.github.josuam.highresmap.core.ImageRenderer;
@@ -166,6 +168,33 @@ public class HighResMapClientTest implements FabricClientGameTest {
                         "{\"state\":\"uploading\",\"percent\":63,\"time\":" + (System.currentTimeMillis() / 1000 + 5) + "}");
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("hud-upload-percent");
+                // A failure is shown for a few seconds only; the history in the settings keeps it.
+                Files.writeString(web.resolve("status.json"), "{\"state\":\"failed\",\"message\":\"Cloudflare is not reachable: network error, only part of the files arrived\",\"time\":" + (System.currentTimeMillis() / 1000) + "}");
+                ctx.waitTicks(60);
+                ctx.takeScreenshot("hud-failed");
+                ctx.waitTicks(200);
+                ctx.takeScreenshot("hud-failed-gone");
+                ctx.setScreen(() -> new SettingsScreen(null));
+                ctx.waitTicks(20);
+                ctx.takeScreenshot("settings-with-errors");
+                ctx.setScreen(() -> new ErrorsScreen(null));
+                ctx.waitTicks(20);
+                ctx.takeScreenshot("errors");
+                ctx.setScreen(() -> null);
+                // A chosen key is noted and comes back when a profile falls back to K.
+                var key = ctx.computeOnClient(mc -> java.util.Arrays.stream(mc.options.keyMappings)
+                        .filter(k -> k.getName().equals("key.high_resolution_map_picture.open")).findFirst().orElseThrow());
+                ctx.runOnClient(mc -> { key.setKey(com.mojang.blaze3d.platform.InputConstants.getKey("key.keyboard.j")); net.minecraft.client.KeyMapping.resetMapping(); });
+                ctx.waitTicks(5);
+                String back = ctx.computeOnClient(mc -> {
+                    key.setKey(key.getDefaultKey());
+                    KeyMemory.restore(mc, key);
+                    String restored = key.saveString();
+                    key.setKey(key.getDefaultKey());
+                    net.minecraft.client.KeyMapping.resetMapping();
+                    return restored;
+                });
+                if (!back.equals("key.keyboard.j")) throw new AssertionError("The chosen key did not come back: " + back);
                 Files.writeString(web.resolve("status.json"),
                         "{\"state\":\"done\",\"time\":" + (System.currentTimeMillis() / 1000 + 5) + ",\"tiles\":9}");
                 ctx.waitTicks(100);

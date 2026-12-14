@@ -33,8 +33,13 @@ final class Hud {
         }
         if (Settings.webEnabled) {
             Website.Status s = Website.status();
-            // Old news disappears after ten minutes; a waiting or running upload stays.
-            boolean recent = now / 1000 - s.time() < 600 || !s.state().equals("done");
+            // Old news disappears: success after ten minutes, a failure after a few seconds (the error history keeps it).
+            // A waiting or running upload stays.
+            boolean recent = switch (s.state()) {
+                case "done" -> now / 1000 - s.time() < 600;
+                case "failed" -> Website.failureIsNew();
+                default -> true;
+            };
             Component upload = Website.line();
             if (recent && !upload.getString().isEmpty()) lines.add(new Line(upload, Website.failed() ? 0xFFFF9090 : 0xFFB0D0F0));
         }

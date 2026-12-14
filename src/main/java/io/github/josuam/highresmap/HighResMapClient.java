@@ -25,6 +25,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -82,6 +83,7 @@ public final class HighResMapClient implements ClientModInitializer {
             if (!prepare(Minecraft.getInstance(), level)) return;
             scanner.chunkLoaded(chunk.getPos());
         });
+        ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> leaveWorld());
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
@@ -222,6 +224,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static void tick(Minecraft mc) {
+        KeyMemory.watch(openKey);
         while (openKey.consumeClick()) {
             if (mc.level != null && mc.gui.screen() == null) openMap();
         }
@@ -429,6 +432,7 @@ public final class HighResMapClient implements ClientModInitializer {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
                 LOG.warn("Website update failed", ex);
+                Website.remember(System.currentTimeMillis() / 1000, renderStatus.getString());
             } finally {
                 if (!done) queue.giveBack(taken);
                 queue.save();

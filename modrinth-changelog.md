@@ -1,3 +1,5 @@
+- A failed upload is shown for a few seconds only; the new error history in the settings keeps it.
+- The key you chose for the map comes back in new or updated launcher profiles.
 - The website update (live and button) only sends chunks whose blocks or heights changed, not ones where just the shade of grass, leaves or water differs.
 - Chunks at the edge of the view no longer replace correct biome colours with guessed ones.
 - The Nether on the website is always shown from above its roof, also for areas saved while a lower height was shown.

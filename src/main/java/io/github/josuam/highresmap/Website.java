@@ -29,6 +29,14 @@ final class Website {
     private static volatile Status status = NONE;
     private static volatile long oldestWaiting;
     private static long announced = System.currentTimeMillis() / 1000;
+    /** How long a failure stays at the top left of the screen; afterwards it is only in the error history. */
+    private static final long SHOW_FAILURE_MILLIS = 8_000;
+    private static final int HISTORY = 50;
+    /** When the current answer of the uploader was first seen (milliseconds). */
+    private static volatile long seenAt;
+
+    /** One failure; {@code time} in seconds since 1970. */
+    record Failure(long time, String message) {}
 
     private Website() {}
 
@@ -76,7 +84,9 @@ final class Website {
         } catch (IOException | RuntimeException e) {
             return; // half-written: next time
         }
+        if (now.time() != status.time() || !now.state().equals(status.state())) seenAt = System.currentTimeMillis();
         status = now;
+        if (now.state().equals("failed")) remember(now.time(), now.message());
         long oldest = 0;
         Path outbox = folder.resolve("outbox");
         if (Files.isDirectory(outbox)) {
@@ -137,6 +147,39 @@ final class Website {
     }
 
     static boolean failed() { return status.state().equals("failed"); }
+
+    /** Whether a failure is still news worth showing while you play. */
+    static boolean failureIsNew() { return System.currentTimeMillis() - seenAt < SHOW_FAILURE_MILLIS; }
+
+    /** Notes a failure in {@code errors.txt}, once. */
+    static synchronized void remember(long time, String message) {
+        List<Failure> all = new ArrayList<>(failures());
+        for (Failure f : all) if (f.time() == time) return;
+        all.add(0, new Failure(time, message.replaceAll("[\\t\\r\\n]+", " ")));
+        List<String> lines = all.stream().limit(HISTORY).map(f -> f.time() + "\t" + f.message()).toList();
+        try {
+            Files.createDirectories(folder());
+            Files.write(folder().resolve("errors.txt"), lines, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            HighResMapClient.LOG.warn("Could not note the failure", e);
+        }
+    }
+
+    /** The noted failures, newest first. */
+    static synchronized List<Failure> failures() {
+        Path file = folder().resolve("errors.txt");
+        List<Failure> result = new ArrayList<>();
+        if (!Files.isRegularFile(file)) return result;
+        try {
+            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) result.add(new Failure(Long.parseLong(line.substring(0, tab)), line.substring(tab + 1)));
+            }
+        } catch (IOException | NumberFormatException e) {
+            HighResMapClient.LOG.warn("Could not read the error history", e);
+        }
+        return result;
+    }
 
     /** {@code overworld}, {@code nether} … of a layer, for labels. */
     static String dimension(String layer) { return Names.label(layer); }

@@ -5,6 +5,7 @@ import io.github.josuam.highresmap.core.Palette;
 import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -40,6 +41,8 @@ public final class XaeroTables {
     private static final String FORMAT = "1";
 
     private static Path root;
+    /** The map the tables are built for. The folder alone is not enough: a map opened again later is a new object with its own palette. */
+    private static MapStore owner;
     private static Iterator<BlockState> states;
     private static PaletteBuilder palette;
     private static final List<String> blocks = new ArrayList<>();
@@ -59,7 +62,8 @@ public final class XaeroTables {
     }
 
     static void tick(Minecraft mc, ClientLevel level, MapStore store) {
-        if (!store.root().equals(root)) {
+        if (store != owner) {
+            owner = store;
             root = store.root();
             states = null;
             Path game = FabricLoader.getInstance().getGameDir();
@@ -87,8 +91,9 @@ public final class XaeroTables {
 
     /** All at once (for the test in the game). */
     public static void writeNow(Minecraft mc, ClientLevel level, MapStore store) {
-        root = null;
+        owner = null;
         tick(mc, level, store);
+        owner = store;
         root = store.root();
         blocks.clear();
         tints.clear();
@@ -131,7 +136,11 @@ public final class XaeroTables {
                 BlockPos pos = (BlockPos) args[0];
                 return ((ColorResolver) args[1]).getColor(biome, pos.getX(), pos.getZ());
             }
-            return method.invoke(level, args);
+            try {
+                return method.invoke(level, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause(); // the real error, not the wrapper
+            }
         };
         return (BlockAndTintGetter) Proxy.newProxyInstance(BlockAndTintGetter.class.getClassLoader(), new Class<?>[] {BlockAndTintGetter.class}, handler);
     }

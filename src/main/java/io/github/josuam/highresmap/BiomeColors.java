@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap;
 
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
@@ -27,7 +28,11 @@ final class BiomeColors {
                 }
                 return ((ColorResolver) args[1]).getColor(level.getBiome(new BlockPos(x, pos.getY(), z)).value(), x, z);
             }
-            return method.invoke(level, args);
+            try {
+                return method.invoke(level, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause(); // the real error, not the wrapper
+            }
         };
         return (BlockAndTintGetter) Proxy.newProxyInstance(BlockAndTintGetter.class.getClassLoader(), new Class<?>[] {BlockAndTintGetter.class}, handler);
     }

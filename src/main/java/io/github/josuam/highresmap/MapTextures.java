@@ -39,6 +39,8 @@ final class MapTextures {
     private static final Map<Key, Entry> ENTRIES = new HashMap<>();
     private static ExecutorService pool;
     private static long clock;
+    /** Value of {@link #clock} at the start of the frame being drawn and of the one before; what was used since is never thrown out. */
+    private static long thisFrame, previousFrame;
     private static int generation;
 
     private MapTextures() {}
@@ -71,6 +73,15 @@ final class MapTextures {
         e.texture = null;
     }
 
+    /**
+     * Called by the map screen before it draws a frame. Without it, a view with more than {@link #MAX_TEXTURES} tiles (a large map
+     * zoomed out) would throw out the tiles it has just drawn, and every frame would compute them again.
+     */
+    static void newFrame() {
+        previousFrame = thisFrame;
+        thisFrame = clock;
+    }
+
     /** Returns the texture, or {@code null} while it is still being computed. Call on the game thread only. */
     static Identifier get(MapStore store, String dimension, int rx, int rz, int lod) {
         Key key = new Key(dimension, rx, rz, lod);
@@ -85,7 +96,8 @@ final class MapTextures {
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {
                 try {
-                    Region region = store.region(dimension, rx, rz, false);
+                    // Read without the lock of the store: the recording on the game tick must not wait for a file.
+                    Region region = store.readRegion(dimension, rx, rz);
                     if (region == null) { mc.execute(() -> e.empty = true); return; }
                     int version = region.version;
                     int[] full = Overview.colors(region, store.palette);
@@ -131,7 +143,7 @@ final class MapTextures {
         int excess = ENTRIES.size() - MAX_TEXTURES;
         for (var entry : list) {
             if (excess <= 0) break;
-            if (entry.getValue().loading) continue;
+            if (entry.getValue().loading || entry.getValue().lastUsed > previousFrame) continue;
             release(mc, entry.getValue());
             ENTRIES.remove(entry.getKey());
             excess--;

@@ -98,6 +98,23 @@ public final class SelfTest {
         }
         // An area beyond the edge: unknown blocks stay transparent.
         ImageRenderer.render(reloaded, "minecraft:overworld", new ImageRenderer.Request(140, 140, 200, 200, 8, 40), folder.resolve("test-edge.png"), null);
+        // Coordinates at the end of the number range would make the loops run for ever: such a request is refused.
+        if (ImageRenderer.check(new ImageRenderer.Request(Integer.MAX_VALUE, 0, Integer.MAX_VALUE, 0, 1, 40)) == null
+                || ImageRenderer.check(new ImageRenderer.Request(0, Integer.MIN_VALUE, 0, Integer.MIN_VALUE, 1, 40)) == null
+                || ImageRenderer.check(new ImageRenderer.Request(-30_000_000, -30_000_000, -29_999_000, -29_999_000, 1, 40)) != null) {
+            throw new IllegalStateException("Coordinates at the edge of the number range are not handled");
+        }
+        // Even when memory runs out, no half-written image stays behind.
+        Path broken = folder.resolve("test-memory.png");
+        try {
+            ImageRenderer.render(reloaded, "minecraft:overworld", new ImageRenderer.Request(0, 0, 40, 40, 4, 40), broken, new ImageRenderer.Progress() {
+                @Override public void report(double fraction) { throw new OutOfMemoryError("test"); }
+                @Override public boolean cancelled() { return false; }
+            });
+            throw new IllegalStateException("The memory error was swallowed");
+        } catch (OutOfMemoryError expected) {
+            if (Files.exists(broken.resolveSibling(broken.getFileName() + ".tmp")) || Files.exists(broken)) throw new IllegalStateException("A half-written image was left behind");
+        }
         int[] overview = Overview.colors(loaded, reloaded.palette);
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);

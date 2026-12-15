@@ -62,6 +62,10 @@ public final class HighResMapClient implements ClientModInitializer {
     private static volatile Thread lastSaver;
     private static String worldKey = "";
     private static int ticks;
+    /** The world whose map folder could not be opened last, and when: the error is logged and tried again only every 10 seconds. */
+    private static String failedKey = "";
+    private static long failedAt;
+    private static final long RETRY_MILLIS = 10_000;
 
     // State of the running or last finished image job (shown in the map screen).
     public static volatile boolean rendering;
@@ -184,6 +188,8 @@ public final class HighResMapClient implements ClientModInitializer {
         String key = worldKeyOf(mc);
         if (key.isEmpty()) return false;
         if (store == null || !key.equals(worldKey)) {
+            // A folder that cannot be used is tried again only every few seconds (this runs on every tick and chunk).
+            if (key.equals(failedKey) && System.currentTimeMillis() - failedAt < RETRY_MILLIS) return false;
             if (store != null) store.saveAll();
             if (times != null) times.save();
             awaitPendingSave();
@@ -193,8 +199,11 @@ public final class HighResMapClient implements ClientModInitializer {
                 LOG.error("Map folder is not usable", e);
                 store = null;
                 scanner = null;
+                failedKey = key;
+                failedAt = System.currentTimeMillis();
                 return false;
             }
+            failedKey = "";
             worldKey = key;
             lockMap(store.root());
             if (webQueue != null) webQueue.save();
@@ -339,7 +348,6 @@ public final class HighResMapClient implements ClientModInitializer {
         runWebUpdate(true);
     }
 
-    /** The button: fills what the map has never seen from the files of Xaero's World Map. */
     /** Where Xaero maps are looked for: with a launcher that keeps one folder per profile, in all of them. */
     private static Path xaeroProfiles() {
         Path game = FabricLoader.getInstance().getGameDir().toAbsolutePath();
@@ -352,6 +360,7 @@ public final class HighResMapClient implements ClientModInitializer {
         return store == null ? List.of() : XaeroImport.maps(xaeroProfiles(), store.root().getFileName().toString());
     }
 
+    /** The button: fills what the map has never seen from the files of Xaero's World Map. */
     static void startXaeroImport() {
         MapStore s = store;
         ChunkTimes t = times;

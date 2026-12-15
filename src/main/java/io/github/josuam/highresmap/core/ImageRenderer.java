@@ -86,6 +86,11 @@ public final class ImageRenderer {
      */
     public static Problem check(Request r) {
         if (r.px() < 1 || r.px() > 128) return new Problem("high_resolution_map_picture.problem.resolution");
+        // The loops over block coordinates would run past the largest number and never end (the world itself ends at 30 000 000).
+        long edge = Integer.MAX_VALUE - 1024L;
+        if (r.x1() < -edge || r.z1() < -edge || r.x2() > edge || r.z2() > edge) {
+            return new Problem("high_resolution_map_picture.problem.too_large", r.pixelWidth(), r.pixelHeight());
+        }
         if (r.pixelWidth() > MAX_SIDE / 4 || r.pixelHeight() > MAX_SIDE) {
             return new Problem("high_resolution_map_picture.problem.too_large", r.pixelWidth(), r.pixelHeight());
         }
@@ -185,7 +190,8 @@ public final class ImageRenderer {
                 writer.shutdown();
                 try { writer.awaitTermination(30, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            // Also when memory ran out: otherwise a half-written file of many gigabytes stays in the export folder.
             try { Files.deleteIfExists(temp); } catch (IOException ignored) { /* nothing to do */ }
             throw e;
         }
@@ -216,8 +222,7 @@ public final class ImageRenderer {
 
     // ----- Tiles for a website ---------------------------------------------------------------------------------------------
 
-    /** Raised when tiles start to look different (version 2: biome colours blended), so that all of them are drawn again. */
-
+    /** The chunk position as one number (used for the lists of changed chunks). */
     public static long chunkKey(int cx, int cz) { return ((long) cx << 32) | (cz & 0xFFFFFFFFL); }
 
     /** One pixel of a drawn block: from premultiplied colour back to ARGB. */

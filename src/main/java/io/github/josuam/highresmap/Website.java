@@ -28,6 +28,8 @@ final class Website {
     private static final Status NONE = new Status("", "", 0, 0, 0, 0, 0);
     private static volatile Status status = NONE;
     private static volatile long oldestWaiting;
+    /** Time of the last failure of the uploader that went into the history. */
+    private static long rememberedTime = -1;
     private static long announced = System.currentTimeMillis() / 1000;
     /** How long a failure stays at the top left of the screen; afterwards it is only in the error history. */
     private static final long SHOW_FAILURE_MILLIS = 8_000;
@@ -86,7 +88,11 @@ final class Website {
         }
         if (now.time() != status.time() || !now.state().equals(status.state())) seenAt = System.currentTimeMillis();
         status = now;
-        if (now.state().equals("failed")) remember(now.time(), now.message());
+        // Once per failure: remembering reads the history file, and this runs every two seconds for as long as the failure stands.
+        if (now.state().equals("failed") && now.time() != rememberedTime) {
+            remember(now.time(), now.message());
+            rememberedTime = now.time();
+        }
         long oldest = 0;
         Path outbox = folder.resolve("outbox");
         if (Files.isDirectory(outbox)) {

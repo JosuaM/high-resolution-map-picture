@@ -264,6 +264,7 @@ public final class MapScreen extends Screen {
         String dimension = HighResMapClient.viewedLayer();
         if (!dimension.equals(listedLayer)) tick();
 
+        MapTextures.newFrame();
         g.enableScissor(0, 0, width, mapHeight);
         int lod = zoom < 0.35 ? 4 : 1;
         int n = Region.SIZE / lod;

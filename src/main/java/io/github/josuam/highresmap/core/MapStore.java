@@ -110,6 +110,11 @@ public final class MapStore {
         }
     }
 
+    /** Whether there is a file for the tile (it may still be unreadable). Tells a missing tile from a read that failed. */
+    public boolean tileFileExists(String dim, int rx, int rz) {
+        return Files.isRegularFile(tileFile(dim, rx, rz));
+    }
+
     /** The change counter of a tile that is already in memory (without loading it); otherwise -1. */
     public synchronized int cachedVersion(String dim, int rx, int rz) {
         Region r = cache.get(key(dim, rx, rz));

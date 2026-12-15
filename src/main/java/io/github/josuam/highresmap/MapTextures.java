@@ -33,6 +33,8 @@ final class MapTextures {
         int version = -1;
         boolean loading;
         boolean empty;
+        /** Reads that failed although the file is there (a file in the moment of being replaced); after a few the tile counts as empty. */
+        int failedReads;
         long lastUsed;
     }
 
@@ -98,7 +100,12 @@ final class MapTextures {
                 try {
                     // Read without the lock of the store: the recording on the game tick must not wait for a file.
                     Region region = store.readRegion(dimension, rx, rz);
-                    if (region == null) { mc.execute(() -> e.empty = true); return; }
+                    if (region == null) {
+                        // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
+                        boolean there = store.tileFileExists(dimension, rx, rz);
+                        mc.execute(() -> { if (!there || ++e.failedReads >= 3) e.empty = true; });
+                        return;
+                    }
                     int version = region.version;
                     int[] full = Overview.colors(region, store.palette);
                     int[] image = lod == 1 ? full : Overview.downscaled(full, lod);
@@ -125,6 +132,7 @@ final class MapTextures {
             if (e.texture != null) {
                 image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), e.texture.texture());
                 e.version = version;
+                e.failedReads = 0;
                 return;
             }
             String name = "region/" + MapStore.folderName(key.dimension()).toLowerCase(Locale.ROOT) + "_" + key.rx() + "_" + key.rz() + "_" + key.lod();
@@ -133,6 +141,7 @@ final class MapTextures {
                     RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST));
             mc.getTextureManager().registerProvider(e.id, new ExternalTextureProvider(e.texture));
             e.version = version;
+            e.failedReads = 0;
         }
     }
 

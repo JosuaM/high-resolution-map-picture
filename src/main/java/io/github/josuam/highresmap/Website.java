@@ -2,6 +2,7 @@ package io.github.josuam.highresmap;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.josuam.highresmap.core.FailureLog;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.WebExport;
 import java.io.IOException;
@@ -30,6 +31,9 @@ final class Website {
     private static volatile long oldestWaiting;
     /** Time of the last failure of the uploader that went into the history. */
     private static long rememberedTime = -1;
+    /** The folder that history belongs to: another folder has its own history file. */
+    private static Path rememberedFolder;
+    private static long warnedTime = -1;
     private static long announced = System.currentTimeMillis() / 1000;
     /** How long a failure stays at the top left of the screen; afterwards it is only in the error history. */
     private static final long SHOW_FAILURE_MILLIS = 8_000;
@@ -89,9 +93,11 @@ final class Website {
         if (now.time() != status.time() || !now.state().equals(status.state())) seenAt = System.currentTimeMillis();
         status = now;
         // Once per failure: remembering reads the history file, and this runs every two seconds for as long as the failure stands.
-        if (now.state().equals("failed") && now.time() != rememberedTime) {
-            remember(now.time(), now.message());
+        // Only counted as done when it was written; otherwise the next poll tries again.
+        if (now.state().equals("failed") && (now.time() != rememberedTime || !folder.equals(rememberedFolder))
+                && remember(now.time(), now.message())) {
             rememberedTime = now.time();
+            rememberedFolder = folder;
         }
         long oldest = 0;
         Path outbox = folder.resolve("outbox");
@@ -157,33 +163,21 @@ final class Website {
     /** Whether a failure is still news worth showing while you play. */
     static boolean failureIsNew() { return System.currentTimeMillis() - seenAt < SHOW_FAILURE_MILLIS; }
 
-    /** Notes a failure in {@code errors.txt}, once. */
-    static synchronized void remember(long time, String message) {
-        List<Failure> all = new ArrayList<>(failures());
-        for (Failure f : all) if (f.time() == time) return;
-        all.add(0, new Failure(time, message.replaceAll("[\\t\\r\\n]+", " ")));
-        List<String> lines = all.stream().limit(HISTORY).map(f -> f.time() + "\t" + f.message()).toList();
-        try {
-            Files.createDirectories(folder());
-            Files.write(folder().resolve("errors.txt"), lines, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            HighResMapClient.LOG.warn("Could not note the failure", e);
+    /** Notes a failure in {@code errors.txt}, once. Returns {@code false} when it could not be written. */
+    static synchronized boolean remember(long time, String message) {
+        boolean written = FailureLog.add(folder().resolve("errors.txt"), time, message, HISTORY);
+        // Once per failure in the log, although the poll tries again every two seconds.
+        if (!written && time != warnedTime) {
+            warnedTime = time;
+            HighResMapClient.LOG.warn("Could not note the failure");
         }
+        return written;
     }
 
     /** The noted failures, newest first. */
     static synchronized List<Failure> failures() {
-        Path file = folder().resolve("errors.txt");
         List<Failure> result = new ArrayList<>();
-        if (!Files.isRegularFile(file)) return result;
-        try {
-            for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                int tab = line.indexOf('\t');
-                if (tab > 0) result.add(new Failure(Long.parseLong(line.substring(0, tab)), line.substring(tab + 1)));
-            }
-        } catch (IOException | NumberFormatException e) {
-            HighResMapClient.LOG.warn("Could not read the error history", e);
-        }
+        for (FailureLog.Entry e : FailureLog.read(folder().resolve("errors.txt"))) result.add(new Failure(e.time(), e.message()));
         return result;
     }
 

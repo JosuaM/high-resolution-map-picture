@@ -115,6 +115,23 @@ public final class SelfTest {
         } catch (OutOfMemoryError expected) {
             if (Files.exists(broken.resolveSibling(broken.getFileName() + ".tmp")) || Files.exists(broken)) throw new IllegalStateException("A half-written image was left behind");
         }
+        // A tile on disk is not "missing", and a tile that does not exist is.
+        if (!reloaded.tileFileExists("minecraft:overworld", 0, 0) || reloaded.tileFileExists("minecraft:overworld", 77, 77)) {
+            throw new IllegalStateException("tileFileExists is wrong");
+        }
+        // The history of failures: a broken line costs only itself, a new entry never throws the old ones away.
+        Path history = folder.resolve("test-errors.txt");
+        Files.deleteIfExists(history);
+        Files.write(history, java.util.List.of("100\tfirst", "no number\there", "garbage", "200\tsecond"), java.nio.charset.StandardCharsets.UTF_8);
+        if (FailureLog.read(history).size() != 2) throw new IllegalStateException("A broken line must be skipped, not the file");
+        if (!FailureLog.add(history, 300, "third\nline", 50) || !FailureLog.add(history, 300, "again", 50)) throw new IllegalStateException("Failure not written");
+        var failures = FailureLog.read(history);
+        if (failures.size() != 3 || failures.get(0).time() != 300 || failures.get(2).time() != 200 || failures.get(0).message().contains("\n")) {
+            throw new IllegalStateException("The failure history is wrong: " + failures);
+        }
+        Files.write(history, new byte[] {'1', '\t', (byte) 0xFF, (byte) 0xFE, '\n'});
+        if (FailureLog.read(history).size() != 1) throw new IllegalStateException("Wrong bytes must not hide the history");
+        Files.deleteIfExists(history);
         int[] overview = Overview.colors(loaded, reloaded.palette);
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);

@@ -226,6 +226,82 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 throw new AssertionError(e);
             }
         }
+        checkLobby(ctx);
+    }
+
+    /** Two different worlds behind the same server address (an island and its lobby) get a map each. */
+    private static void checkLobby(ClientGameTestContext ctx) {
+        java.util.Properties island = new java.util.Properties();
+        island.setProperty("level-seed", "1234");
+        island.setProperty("gamemode", "creative");
+        island.setProperty("force-gamemode", "true");
+        java.util.Properties lobby = new java.util.Properties();
+        lobby.putAll(island);
+        lobby.setProperty("level-seed", "987654");
+        java.util.List<String> problems = new java.util.ArrayList<>();
+
+        Path main = visit(ctx, island);
+        if (!main.getFileName().toString().startsWith("server_")) throw new AssertionError("Not recorded as a server: " + main);
+        var before = tiles(main);
+        if (before.isEmpty()) throw new AssertionError("Nothing was recorded on the island server");
+        Path second = visit(ctx, lobby);
+        if (second.equals(main)) problems.add("The lobby was recorded into the map of the island: " + second.getFileName());
+        if (!tiles(main).equals(before)) problems.add("Being in the lobby changed the map of the island");
+        Path back = visit(ctx, island);
+        if (!back.equals(main)) problems.add("Back on the island the mod opened another map: " + back.getFileName());
+        Path lobbyAgain = visit(ctx, lobby);
+        if (!lobbyAgain.equals(second)) problems.add("The lobby got a new map on the second visit: " + lobbyAgain.getFileName());
+        if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
+        // Your own word wins: the lobby can be given to the normal map, and taken out of it again.
+        try (var server = world(ctx, lobby).createServer(lobby)) {
+            try (var connection = server.connect()) {
+                connection.waitForChunksDownload();
+                ctx.waitFor(mc -> HighResMapClient.store() != null, 600);
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map world main"));
+                ctx.waitFor(mc -> HighResMapClient.store() != null && HighResMapClient.store().root().equals(main), 600);
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map world own"));
+                ctx.waitFor(mc -> HighResMapClient.store() != null && HighResMapClient.store().root().getFileName().toString().startsWith("other_"), 600);
+            }
+        }
+        ctx.waitTicks(100);
+        System.out.println("[MapTest] Island " + main.getFileName() + ", lobby " + second.getFileName());
+    }
+
+    /** Joins a fresh server with these settings, waits until the mod has recorded something, leaves and returns the map folder. */
+    private static Path visit(ClientGameTestContext ctx, java.util.Properties properties) {
+        Path root;
+        try (var server = world(ctx, properties).createServer(properties)) {
+            try (var connection = server.connect()) {
+                connection.waitForChunksDownload();
+                ctx.waitFor(mc -> HighResMapClient.store() != null && HighResMapClient.scannedChunks() >= 20, 1800);
+                ctx.waitTicks(100);
+                root = ctx.computeOnClient(mc -> HighResMapClient.store().root());
+                System.out.println("[MapTest] " + properties.getProperty("level-seed") + " -> " + root.getFileName());
+            }
+        }
+        ctx.waitTicks(100); // the map is saved in the background after leaving
+        return root;
+    }
+
+    /** The island is a normal landscape with a fixed seed, the lobby the flat world of the test harness. */
+    private static net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldBuilder world(ClientGameTestContext ctx, java.util.Properties properties) {
+        String seed = properties.getProperty("level-seed");
+        if (!seed.equals("1234")) return ctx.worldBuilder();
+        return ctx.worldBuilder().setUseConsistentSettings(false).adjustSettings(settings -> settings.setSeed(seed));
+    }
+
+    /** Name, size and time of the recorded tiles of a map. */
+    private static java.util.Map<String, String> tiles(Path root) {
+        java.util.Map<String, String> result = new java.util.TreeMap<>();
+        try (var files = Files.walk(root)) {
+            for (Path p : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".hrm"))::iterator) {
+                var digest = java.security.MessageDigest.getInstance("SHA-256");
+                result.put(root.relativize(p).toString(), java.util.HexFormat.of().formatHex(digest.digest(Files.readAllBytes(p))));
+            }
+        } catch (IOException | java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+        return result;
     }
 
     /** Dragging the height slider in the Nether must not leave a map layer behind for every height it passes. */

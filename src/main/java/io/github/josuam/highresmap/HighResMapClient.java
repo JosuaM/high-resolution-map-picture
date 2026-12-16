@@ -8,6 +8,7 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.WebExport;
+import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -93,7 +94,7 @@ public final class HighResMapClient implements ClientModInitializer {
         });
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> leaveWorld());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { leaveWorld(); WorldGuard.reset(); });
         Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
 
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
@@ -104,6 +105,9 @@ public final class HighResMapClient implements ClientModInitializer {
                         .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
                         .then(ClientCommands.literal("web").executes(ctx -> { startWebUpdate(); return 1; }))
                         .then(ClientCommands.literal("live").executes(ctx -> { toggleLive(); return 1; }))
+                        .then(ClientCommands.literal("world")
+                                .then(ClientCommands.literal("main").executes(ctx -> chooseWorld(false)))
+                                .then(ClientCommands.literal("own").executes(ctx -> chooseWorld(true))))
                         .then(ClientCommands.literal("render")
                                 .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
                                         .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
@@ -119,6 +123,18 @@ public final class HighResMapClient implements ClientModInitializer {
     static ChunkTimes times() { return times; }
 
     static String worldKey() { return worldKey; }
+
+    /** {@code /map world main|own}: for when the mod took the lobby for your world, or your world for a lobby. */
+    private static int chooseWorld(boolean own) {
+        if (!WorldGuard.choose(own)) {
+            chat(Component.translatable("high_resolution_map_picture.msg.only_on_servers"));
+            return 0;
+        }
+        leaveWorld();
+        chat(Component.translatable("high_resolution_map_picture.msg.prefixed",
+                Component.translatable(own ? "high_resolution_map_picture.msg.world_own" : "high_resolution_map_picture.msg.world_main")));
+        return 1;
+    }
 
     static void toggleLive() {
         Settings.webLive = !Settings.webLive;
@@ -189,12 +205,19 @@ public final class HighResMapClient implements ClientModInitializer {
 
     /** Opens the map folder of the current world if needed. Returns {@code false} when no world is open. */
     private static boolean prepare(Minecraft mc, ClientLevel level) {
-        String key = worldKeyOf(mc);
-        if (key.isEmpty()) return false;
+        String address = worldKeyOf(mc);
+        if (address.isEmpty()) return false;
+        String key = WorldGuard.resolve(level, address);
+        // Just entered a world behind this address and not recognised it yet: nothing of it may reach a map.
+        if (key == null) return false;
         if (store == null || !key.equals(worldKey)) {
             // A folder that cannot be used is tried again only every few seconds (this runs on every tick and chunk).
             if (key.equals(failedKey) && System.currentTimeMillis() - failedAt < RETRY_MILLIS) return false;
-            if (store != null) store.saveAll();
+            if (store != null) {
+                store.saveAll();
+                Guide.reset();
+                pickedLayer = null;
+            }
             if (times != null) times.save();
             awaitPendingSave();
             try {
@@ -243,6 +266,7 @@ public final class HighResMapClient implements ClientModInitializer {
         }
         ClientLevel level = mc.level;
         if (level == null || mc.player == null) return;
+        WorldGuard.tick(mc, level);
         if (!prepare(mc, level)) return;
         scanner.tick(mc, level);
         XaeroTables.tick(mc, level, store);
@@ -279,6 +303,12 @@ public final class HighResMapClient implements ClientModInitializer {
         try { t.join(10_000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
+    /** Whether the map of the world that was left is still being written. */
+    static boolean saving() {
+        Thread t = lastSaver;
+        return t != null && t.isAlive();
+    }
+
     private static void leaveWorld() {
         MapStore s = store;
         ChunkTimes t = times;
@@ -298,7 +328,7 @@ public final class HighResMapClient implements ClientModInitializer {
     static void openMap() {
         Minecraft mc = Minecraft.getInstance();
         if (store == null || mc.level == null) {
-            chat(Component.translatable("high_resolution_map_picture.msg.no_world"));
+            chat(Component.translatable(WorldGuard.looking() ? "high_resolution_map_picture.msg.checking_world" : "high_resolution_map_picture.msg.no_world"));
             return;
         }
         mc.setScreenAndShow(new MapScreen());
@@ -371,6 +401,12 @@ public final class HighResMapClient implements ClientModInitializer {
         ChunkTimes t = times;
         if (s == null || t == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
         if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
+        if (worldKey.startsWith(Worlds.OTHER)) {
+            renderStatus = Component.translatable("high_resolution_map_picture.xaero.other_world");
+            renderFailed = true;
+            chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+            return;
+        }
         if (!XaeroTables.ready(s)) {
             renderStatus = Component.translatable("high_resolution_map_picture.xaero.preparing");
             renderFailed = true;

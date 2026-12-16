@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
 import java.io.InputStream;
@@ -35,7 +36,8 @@ public final class Settings {
     public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world) {
         public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) { this(name, x1, z1, x2, z2, px, layer, false, ""); }
         Preset withWeb(boolean on) { return new Preset(name, x1, z1, x2, z2, px, layer, on, world); }
-        boolean in(String current) { return world.isEmpty() || world.equals(current); }
+        /** An area without a world is for all of them, except the lobbies and side worlds of a server. */
+        boolean in(String current) { return world.isEmpty() ? !current.startsWith(Worlds.OTHER) : world.equals(current); }
     }
 
     public static volatile int pixelsPerBlock = DEFAULT_PIXELS_PER_BLOCK;
@@ -188,7 +190,7 @@ public final class Settings {
     public static synchronized void putPreset(Preset preset) {
         for (int i = 0; i < presets.size(); i++) {
             Preset old = presets.get(i);
-            if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || preset.world().isEmpty())) {
+            if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || (preset.world().isEmpty() && !old.world().startsWith(Worlds.OTHER)))) {
                 // Saving an area again keeps its website switch.
                 presets.set(i, preset.withWeb(preset.web() || presets.get(i).web()));
                 save();

@@ -111,5 +111,11 @@
   "high_resolution_map_picture.gallery.unknown": "Unbekannte Blöcke: %s",
   "high_resolution_map_picture.gallery.size": "Datei: %s MB",
   "high_resolution_map_picture.gallery.created": "Erstellt: %s",
-  "high_resolution_map_picture.gallery.huge": "⚠ Riesiges Bild: nicht mit der Windows-Fotoanzeige öffnen, sie stürzt ab."
+  "high_resolution_map_picture.gallery.huge": "⚠ Riesiges Bild: nicht mit der Windows-Fotoanzeige öffnen, sie stürzt ab.",
+  "high_resolution_map_picture.msg.other_world": "Das hier ist eine andere Welt auf diesem Server (zum Beispiel eine Lobby). Sie bekommt ihre eigene Karte und kommt nicht auf deine Webseite. Ist das deine normale Welt? /map world main",
+  "high_resolution_map_picture.msg.world_main": "Diese Welt benutzt jetzt die normale Karte dieses Servers.",
+  "high_resolution_map_picture.msg.world_own": "Diese Welt hat jetzt eine eigene Karte.",
+  "high_resolution_map_picture.msg.only_on_servers": "Das geht nur, während du auf einem Server bist.",
+  "high_resolution_map_picture.msg.checking_world": "Einen Moment: Ich sehe nach, welche Welt dieses Servers das ist.",
+  "high_resolution_map_picture.xaero.other_world": "Xaeros Karte lässt sich nur in die normale Karte des Servers übernehmen."
 }

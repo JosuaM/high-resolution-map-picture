@@ -267,6 +267,29 @@ public final class SelfTest {
             throw new IllegalStateException("One failed write shifted the palette: " + Files.readAllLines(paletteFile));
         }
 
+        // Several worlds behind one server address: which map is taken, and that the choice is remembered.
+        Path servers = folder.resolve("servers-" + System.nanoTime());
+        Files.createDirectories(servers.resolve("server_x"));
+        Worlds worlds = new Worlds(servers, "server_x");
+        if (!worlds.untouched()) throw new IllegalStateException("A server without any tile counts as known");
+        String island = "minecraft:overworld|63|-64|384|0,0", lobby = "minecraft:overworld|-63|-64|384|8,8", nether = "minecraft:the_nether|32|0|256|0,0";
+        java.util.function.BiFunction<Integer, Integer, java.util.List<Worlds.Score>> main = (checked, same) -> java.util.List.of(new Worlds.Score("server_x", checked, same));
+        expect(String.valueOf(worlds.decide(island, main.apply(500, 480), false)), "server_x");
+        expect(String.valueOf(worlds.decide(island, main.apply(500, 40), false)), "other_server_x_2");
+        expect(String.valueOf(worlds.decide(island, main.apply(100, 90), false)), "null");
+        expect(String.valueOf(worlds.decide(island, java.util.List.of(new Worlds.Score("server_x", 500, 40), new Worlds.Score("other_server_x_2", 100, 95)), false)), "null");
+        expect(String.valueOf(worlds.decide(island, main.apply(100, 90), true)), "server_x");
+        expect(String.valueOf(worlds.decide(island, main.apply(0, 0), true)), "server_x");
+        worlds.assign(island, "server_x", false);
+        worlds.assign(lobby, "other_server_x_2", true);
+        Worlds remembered = new Worlds(servers, "server_x");
+        expect(remembered.mapOf(island) + " " + remembered.mapOf(lobby) + " " + remembered.pinned(island) + " " + remembered.pinned(lobby), "server_x other_server_x_2 false true");
+        expect(remembered.newMap(), "other_server_x_3");
+        // Nothing to compare: a known world keeps its map, a new dimension is the normal world, another spawn point is not.
+        expect(String.valueOf(remembered.decide(island, main.apply(0, 0), true)), "server_x");
+        expect(String.valueOf(remembered.decide(nether, main.apply(0, 0), true)), "server_x");
+        expect(String.valueOf(remembered.decide("minecraft:overworld|63|-64|384|9000,9000", main.apply(0, 0), true)), "other_server_x_3");
+
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 

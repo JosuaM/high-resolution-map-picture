@@ -111,5 +111,11 @@
   "high_resolution_map_picture.gallery.unknown": "Unknown blocks: %s",
   "high_resolution_map_picture.gallery.size": "File: %s MB",
   "high_resolution_map_picture.gallery.created": "Created: %s",
-  "high_resolution_map_picture.gallery.huge": "⚠ Huge image: do not open it with Windows Photos, it crashes."
+  "high_resolution_map_picture.gallery.huge": "⚠ Huge image: do not open it with Windows Photos, it crashes.",
+  "high_resolution_map_picture.msg.other_world": "This is another world on this server (a lobby, for example). It gets its own map and stays off your website. Is this your normal world? /map world main",
+  "high_resolution_map_picture.msg.world_main": "This world now uses the normal map of this server.",
+  "high_resolution_map_picture.msg.world_own": "This world now has a map of its own.",
+  "high_resolution_map_picture.msg.only_on_servers": "This only works while you are on a server.",
+  "high_resolution_map_picture.msg.checking_world": "One moment: checking which world of this server this is.",
+  "high_resolution_map_picture.xaero.other_world": "Xaero's map can only be imported into the normal map of the server."
 }

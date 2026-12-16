@@ -67,7 +67,8 @@ public final class XaeroTables {
             root = store.root();
             states = null;
             Path game = FabricLoader.getInstance().getGameDir();
-            if ((!Files.isDirectory(game.resolve("xaero")) && !Files.isDirectory(game.resolve("XaeroWorldMap"))) || ready(store)) return;
+            if ((!Files.isDirectory(game.resolve("xaero")) && !Files.isDirectory(game.resolve("XaeroWorldMap"))) || ready(store)
+                    || root.getFileName().toString().startsWith(io.github.josuam.highresmap.core.Worlds.OTHER)) return;
             blocks.clear();
             tints.clear();
             tinted.clear();

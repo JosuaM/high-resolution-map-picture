@@ -407,8 +407,10 @@ public final class HighResMapClient implements ClientModInitializer {
             return;
         }
         if (!XaeroTables.ready(s)) {
+            // Only now, because you asked for it: the import starts by itself as soon as this is done.
+            XaeroTables.prepare(s, HighResMapClient::startXaeroImport);
             renderStatus = Component.translatable("high_resolution_map_picture.xaero.preparing");
-            renderFailed = true;
+            renderFailed = false;
             chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
             return;
         }

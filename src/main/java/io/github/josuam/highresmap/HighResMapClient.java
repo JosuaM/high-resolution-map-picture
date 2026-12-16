@@ -58,7 +58,7 @@ public final class HighResMapClient implements ClientModInitializer {
     private static volatile WebQueue webQueue;
     private static volatile ChunkTimes times;
     /** In live mode: how often changed chunks of the website areas are turned into tiles. */
-    private static final int LIVE_INTERVAL_TICKS = 200;
+    private static final int LIVE_INTERVAL_TICKS = 60;
     private static volatile Thread lastSaver;
     private static String worldKey = "";
     private static int ticks;
@@ -484,7 +484,7 @@ public final class HighResMapClient implements ClientModInitializer {
         try {
             s.saveAll();
             Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, areas) : taken;
-            int tiles = WebExport.update(s, web, world, areas, chunks,
+            int tiles = WebExport.update(s, web, world, areas, chunks, all ? Map.of() : queue.takenColumns(),
                     Settings.shadowStrength, Settings.shadowLength, all, new ImageRenderer.Progress() {
                         @Override public void report(double fraction) { if (all) renderProgress = fraction; }
                         @Override public boolean cancelled() { return all && renderCancelled; }

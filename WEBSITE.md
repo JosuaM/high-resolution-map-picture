@@ -48,6 +48,8 @@ Layer 0 is on top (water, glass, plants), layer 2 is the block that covers every
 
 `tiles` is the number of chunks; `manual` is `true` if the player pressed the button, `false` for live updates.
 
+Since 0.8.9, `<dimension>/spalten.bin` may sit next to `blocks.bin` (gzip; per chunk: x and z as big-endian ints, then 32 bytes). Bit `z * 16 + x` (least significant bit of each byte first) is set for every column that changed while playing, so a website can send or redraw only those. A chunk that is not listed has to be compared as a whole. The file is optional: `blocks.bin` always holds the complete chunks.
+
 ## 3. What your uploader has to do
 
 1. Look for `outbox/*/ready.json` every few seconds. Process folders oldest first, so that the newest tile wins.

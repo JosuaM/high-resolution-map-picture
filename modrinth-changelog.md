@@ -1,3 +1,5 @@
+0.8.9: Live update is faster (a placed block is written after a few seconds instead of up to 20) and remembers exactly which blocks changed, so an uploader only has to send those.
+
 - Joining a world no longer prepares the Xaero import. That happens only when you press the import button, and the import then starts by itself.
 - A failed upload is shown for a few seconds only; the new error history in the settings keeps it.
 - The key you chose for the map comes back in new or updated launcher profiles.

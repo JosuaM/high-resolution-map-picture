@@ -128,6 +128,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
             ctx.setScreen(() -> null);
             java.util.List<String> problems = new java.util.ArrayList<>();
+            checkChangedColumns(problems);
             checkHeightSlider(ctx, problems);
             checkPresetsOfTwoWorlds(problems);
             checkQueueWhileWriting(problems);
@@ -160,6 +161,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 ctx.waitFor(mc -> !HighResMapClient.rendering && Files.isDirectory(web.resolve("outbox")), 1200);
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("hud-live-target");
+                checkOneBlockLive(ctx, world, web, pos);
                 // The red walls in the world: look east into the unseen part of the target area.
                 world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
                 ctx.waitTicks(100);
@@ -449,5 +451,102 @@ public class HighResMapClientTest implements FabricClientGameTest {
         } catch (IOException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** One placed block reaches the outbox within a few seconds, marked as exactly one changed column. */
+    private static void checkOneBlockLive(ClientGameTestContext ctx, TestSingleplayerContext world, Path web, int[] pos) {
+        ctx.waitTicks(400);
+        Path outbox = web.resolve("outbox");
+        for (Path old : packets(outbox)) deleteAll(old);
+        int x = pos[0] + 3, z = pos[1] + 5;
+        world.getServer().runCommand("setblock " + x + " 190 " + z + " minecraft:gold_block");
+        int[] ticks = {0};
+        // Other things in the world may change too; what counts is the packet that names the placed column.
+        ctx.waitFor(mc -> {
+            ticks[0]++;
+            for (Path packet : packets(outbox)) if (namesColumn(packet, x, z)) return true;
+            return false;
+        }, 600);
+        System.out.println("[hrmp] one block reached the outbox after " + ticks[0] + " ticks");
+        if (ticks[0] > 200) throw new AssertionError("A placed block took " + ticks[0] + " ticks to reach the outbox");
+    }
+
+    private static boolean namesColumn(Path packet, int x, int z) {
+        Path columns = packet.resolve("overworld").resolve("spalten.bin");
+        if (!Files.isRegularFile(columns)) return false;
+        try (var in = new java.util.zip.GZIPInputStream(Files.newInputStream(columns))) {
+            java.nio.ByteBuffer data = java.nio.ByteBuffer.wrap(in.readAllBytes());
+            while (data.hasRemaining()) {
+                int cx = data.getInt(), cz = data.getInt();
+                byte[] mask = new byte[32];
+                data.get(mask);
+                int set = 0;
+                for (byte b : mask) set += Integer.bitCount(b & 255);
+                int bit = (z & 15) * 16 + (x & 15);
+                if (cx == (x >> 4) && cz == (z >> 4) && (mask[bit >> 3] >> (bit & 7) & 1) == 1) {
+                    if (set > 3) throw new AssertionError("One placed block marked " + set + " columns");
+                    return true;
+                }
+            }
+        } catch (IOException e) {
+            return false;
+        }
+        return false;
+    }
+
+    private static java.util.List<Path> packets(Path outbox) {
+        if (!Files.isDirectory(outbox)) return java.util.List.of();
+        try (var all = Files.list(outbox)) {
+            return all.filter(p -> Files.isRegularFile(p.resolve("ready.json"))).sorted().toList();
+        } catch (IOException e) {
+            return java.util.List.of();
+        }
+    }
+
+    private static void deleteAll(Path folder) {
+        try (var all = Files.walk(folder)) {
+            all.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Changed columns survive a restart, a failed update and are read by no older format. */
+    private static void checkChangedColumns(java.util.List<String> problems) {
+        try {
+            Path dir = Files.createTempDirectory("hrmp-columns");
+            Path file = dir.resolve("pending.txt");
+            var areas = java.util.List.of(new io.github.josuam.highresmap.core.WebExport.Area("t", "overworld", 0, 0, 15, 15));
+            long key = io.github.josuam.highresmap.core.ImageRenderer.chunkKey(0, 0);
+            var make = Class.forName("io.github.josuam.highresmap.WebQueue").getDeclaredConstructor(Path.class);
+            make.setAccessible(true);
+            Object queue = make.newInstance(file);
+            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {1, 0, 0, 0});
+            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {4, 0, 0, 0});
+            Object taken = call(queue, "take");
+            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {8, 0, 0, 0});
+            call(queue, "giveBack", taken);
+            call(queue, "save");
+            if (!Files.readAllLines(file).equals(java.util.List.of("minecraft_overworld " + key))) problems.add("The queue file changed its format: " + Files.readAllLines(file));
+            Object again = make.newInstance(file);
+            call(again, "take");
+            @SuppressWarnings("unchecked")
+            var masks = (java.util.Map<String, java.util.Map<Long, long[]>>) call(again, "takenColumns");
+            long[] mask = masks.getOrDefault("minecraft_overworld", java.util.Map.of()).get(key);
+            if (mask == null || mask[0] != 13) problems.add("Changed columns were lost: " + (mask == null ? "none" : mask[0]));
+            deleteAll(dir);
+        } catch (ReflectiveOperationException | IOException e) {
+            problems.add("Changed columns: " + e);
+        }
+    }
+
+    private static Object call(Object target, String name, Object... args) throws ReflectiveOperationException {
+        for (var m : target.getClass().getDeclaredMethods()) {
+            if (m.getName().equals(name) && m.getParameterCount() == args.length) {
+                m.setAccessible(true);
+                return m.invoke(target, args);
+            }
+        }
+        throw new NoSuchMethodException(name);
     }
 }

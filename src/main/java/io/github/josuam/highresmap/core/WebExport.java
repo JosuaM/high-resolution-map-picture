@@ -24,7 +24,8 @@ import java.util.stream.Stream;
 /**
  * Updates for the website, as block data instead of pictures: the website draws the map itself from the textures. Only chunks
  * inside the areas of the website maps count. Each update is a folder {@code outbox/<time>} with {@code <dimension>/blocks.bin}
- * (gzip; per chunk: x, z, then for three layers 256 palette ids, 256 heights and 256 colours), {@code palette.tsv} and
+ * (gzip; per chunk: x, z, then for three layers 256 palette ids, 256 heights and 256 colours), {@code <dimension>/spalten.bin}
+ * (gzip; per chunk whose changed columns are known: x, z and 32 bytes with one bit per column), {@code palette.tsv} and
  * {@code textures/}; {@code ready.json} is written last. Whoever uploads the data deletes the folder. {@code state2/} remembers
  * which blocks and heights every chunk had, so that the next update skips what is the same (a different shade
  * of grass or water alone is not a change). See WEBSITE.md.
@@ -78,6 +79,13 @@ public final class WebExport {
     /** Writes the data of these chunks that changed and returns their number. Nothing is kept if it fails or is cancelled. */
     public static int update(MapStore store, Path web, String world, List<Area> areas, Map<String, ? extends Collection<Long>> chunks,
             int shadow, int shadowLength, boolean manual, ImageRenderer.Progress progress) throws IOException {
+        return update(store, web, world, areas, chunks, Map.of(), shadow, shadowLength, manual, progress);
+    }
+
+    /** As above, with the columns (bit z * 16 + x) that changed in a chunk, as far as they are known. */
+    public static int update(MapStore store, Path web, String world, List<Area> areas, Map<String, ? extends Collection<Long>> chunks,
+            Map<String, ? extends Map<Long, long[]>> columns, int shadow, int shadowLength, boolean manual, ImageRenderer.Progress progress)
+            throws IOException {
         String time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH.mm.ss.SSS"));
         Path folder = web.resolve("outbox").resolve(time);
         Map<String, Map<Long, Long>> states = new HashMap<>();
@@ -103,6 +111,8 @@ public final class WebExport {
                 Path file = folder.resolve(dimension).resolve("blocks.bin");
                 Files.createDirectories(file.getParent());
                 Tiles tiles = new Tiles(store, layer.getKey());
+                Map<Long, long[]> known = columns.containsKey(layer.getKey()) ? columns.get(layer.getKey()) : Map.of();
+                List<Long> masked = new ArrayList<>();
                 try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(file)), 1 << 16))) {
                     for (long key : inside) {
                         if (progress != null) {
@@ -114,9 +124,13 @@ public final class WebExport {
                         if (result == null) continue;
                         converted |= !result.written() && (before == null || before != result.hash());
                         seen.put(key, result.hash());
-                        if (result.written()) written++;
+                        if (result.written()) {
+                            written++;
+                            if (known.containsKey(key)) masked.add(key);
+                        }
                     }
                 }
+                if (!masked.isEmpty()) columns(file.resolveSibling("spalten.bin"), masked, known);
             }
             if (written == 0) {
                 delete(folder);
@@ -133,6 +147,16 @@ public final class WebExport {
         }
         for (var state : states.entrySet()) write(stateFile(web, world, state.getKey()), state.getValue());
         return written;
+    }
+
+    private static void columns(Path file, List<Long> chunks, Map<Long, long[]> known) throws IOException {
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new GZIPOutputStream(Files.newOutputStream(file))))) {
+            for (long key : chunks) {
+                out.writeInt((int) (key >> 32));
+                out.writeInt((int) key);
+                for (long bits : known.get(key)) out.writeLong(Long.reverseBytes(bits));
+            }
+        }
     }
 
     /** The few map tiles around the chunk that is being written (blending colours looks into the neighbours). */

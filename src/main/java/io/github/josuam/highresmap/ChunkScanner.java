@@ -39,6 +39,8 @@ final class ChunkScanner {
     private static final int REFRESH_RADIUS = 32;         // chunks around the player that are checked for changes all the time
     private static final int REFRESH_INTERVAL = 100;      // rebuild the list every 5 seconds
     private static final int FULL_READ_AFTER_TICKS = 3600; // read a chunk completely again at least every 3 minutes
+    private static final int NEAR_RADIUS = 2;             // the chunks around the player, where you build
+    private static final int NEAR_INTERVAL = 20;          // they are checked every second, so that a new block is noticed at once
 
     private final MapStore store;
     private final PaletteBuilder palette;
@@ -131,6 +133,13 @@ final class ChunkScanner {
             ChunkPos p = queue.poll();
             queued.remove(p.pack());
             safeRead(mc, level, p, true);
+        }
+        if (ticks % NEAR_INTERVAL == 0) {
+            for (int dz = -NEAR_RADIUS; dz <= NEAR_RADIUS; dz++) {
+                for (int dx = -NEAR_RADIUS; dx <= NEAR_RADIUS; dx++) {
+                    if (System.nanoTime() < end + BUDGET_IDLE) safeRead(mc, level, new ChunkPos(here.x() + dx, here.z() + dz), false);
+                }
+            }
         }
         // Use the rest of the budget to re-check in turn (near before far).
         while (System.nanoTime() < end && refreshPos < refreshList.size()) {
@@ -230,6 +239,7 @@ final class ChunkScanner {
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
         boolean blocksChanged = false;
+        long[] columns = new long[4]; // which of the 256 columns changed: bit z * 16 + x
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
@@ -269,11 +279,14 @@ final class ChunkScanner {
                     seeThrough++;
                 }
                 // Only other blocks or heights are news for the website; a new shade of grass is not.
-                blocksChanged |= region.blocksDiffer(idx, ids, heights);
+                if (region.blocksDiffer(idx, ids, heights)) {
+                    blocksChanged = true;
+                    columns[lz >> 2] |= 1L << ((lz & 3) * 16 + lx);
+                }
                 region.set(idx, ids, heights, tints);
             }
         }
-        if (blocksChanged && web != null) web.add(Website.areas(), layerId, p.x(), p.z());
+        if (blocksChanged && web != null) web.add(Website.areas(), layerId, p.x(), p.z(), columns);
         return fingerprint;
     }
 }

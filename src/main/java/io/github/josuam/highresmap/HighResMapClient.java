@@ -76,6 +76,10 @@ public final class HighResMapClient implements ClientModInitializer {
     public static volatile boolean renderFailed;
     public static volatile Path lastExport;
     static volatile boolean renderCancelled;
+    /** The quiet update of the live mode. It is not a job of yours: it blocks no image and "Cancel" does not mean it. */
+    private static volatile boolean liveRunning;
+    /** Everything that writes data for the website takes this lock: they share the queue and the notes of what was sent. */
+    private static final Object WEB_LOCK = new Object();
 
     @Override
     public void onInitializeClient() {
@@ -322,10 +326,11 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static int renderCommand(CommandContext<?> ctx, int px) {
         if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return 0; }
+        // The command means the place you are in; what the map screen showed last does not matter.
         startRender(new ImageRenderer.Request(
                 IntegerArgumentType.getInteger(ctx, "x1"), IntegerArgumentType.getInteger(ctx, "z1"),
                 IntegerArgumentType.getInteger(ctx, "x2"), IntegerArgumentType.getInteger(ctx, "z2"),
-                px, Settings.shadowStrength, Settings.shadowLength));
+                px, Settings.shadowStrength, Settings.shadowLength), currentLayer());
         return 1;
     }
 
@@ -383,14 +388,17 @@ public final class HighResMapClient implements ClientModInitializer {
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-xaero").start(() -> {
             try {
                 s.saveAll();
-                XaeroImport.Result result = XaeroImport.run(game, profiles, s, t, new XaeroImport.Listener() {
-                    @Override public void report(int done, int total, String text) {
-                        renderProgress = total == 0 ? 0 : done / (double) total;
-                        renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
-                    }
-                    // Also ends when you leave the world: after joining again the game has its own copy of the map.
-                    @Override public boolean cancelled() { return renderCancelled || store != s; }
-                });
+                XaeroImport.Result result;
+                synchronized (WEB_LOCK) {
+                    result = XaeroImport.run(game, profiles, s, t, new XaeroImport.Listener() {
+                        @Override public void report(int done, int total, String text) {
+                            renderProgress = total == 0 ? 0 : done / (double) total;
+                            renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
+                        }
+                        // Also ends when you leave the world: after joining again the game has its own copy of the map.
+                        @Override public boolean cancelled() { return renderCancelled || store != s; }
+    });
+                }
                 renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webChunks());
                 MapTextures.discardAll();
             } catch (Exception | OutOfMemoryError ex) {
@@ -409,52 +417,73 @@ public final class HighResMapClient implements ClientModInitializer {
         MapStore s = store;
         WebQueue queue = webQueue;
         List<WebExport.Area> areas = Website.areas();
-        if (s == null || queue == null || rendering || areas.isEmpty()) return;
+        if (s == null || queue == null || areas.isEmpty() || (all ? rendering : liveRunning)) return;
         String world = worldKey;
         Path web = Website.folder();
-        renderStarted = System.currentTimeMillis();
-        rendering = true;
-        renderCancelled = false;
-        renderFailed = false;
-        renderProgress = 0;
-        if (all) renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
+        if (all) {
+            renderStarted = System.currentTimeMillis();
+            rendering = true;
+            renderCancelled = false;
+            renderFailed = false;
+            renderProgress = 0;
+            renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
+        } else {
+            liveRunning = true;
+        }
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-web").start(() -> {
-            Map<String, Set<Long>> taken = queue.take();
-            boolean done = false;
             try {
-                s.saveAll();
-                Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, areas) : taken;
-                int tiles = WebExport.update(s, web, world, areas, chunks,
-                        Settings.shadowStrength, Settings.shadowLength, all, new ImageRenderer.Progress() {
-                            @Override public void report(double fraction) { renderProgress = fraction; }
-                            @Override public boolean cancelled() { return renderCancelled; }
-                        });
-                done = true;
-                if (all || tiles > 0) {
-                    renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
-                            : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
+                synchronized (WEB_LOCK) {
+                    writeWebUpdate(s, queue, areas, world, web, all);
                 }
-                if (all) chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
-            } catch (ImageRenderer.CancelledException ex) {
-                renderFailed = true;
-                renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
-            } catch (Exception | OutOfMemoryError ex) {
-                renderFailed = true;
-                renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
-                LOG.warn("Website update failed", ex);
-                Website.remember(System.currentTimeMillis() / 1000, renderStatus.getString());
             } finally {
-                if (done) queue.finished(); else queue.giveBack(taken);
-                queue.save();
-                rendering = false;
+                if (all) rendering = false; else liveRunning = false;
             }
         });
     }
 
+    private static void writeWebUpdate(MapStore s, WebQueue queue, List<WebExport.Area> areas, String world, Path web, boolean all) {
+        Map<String, Set<Long>> taken = queue.take();
+        boolean done = false;
+        try {
+            s.saveAll();
+            Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, areas) : taken;
+            int tiles = WebExport.update(s, web, world, areas, chunks,
+                    Settings.shadowStrength, Settings.shadowLength, all, new ImageRenderer.Progress() {
+                        @Override public void report(double fraction) { if (all) renderProgress = fraction; }
+                        @Override public boolean cancelled() { return all && renderCancelled; }
+                    });
+            done = true;
+            // The line belongs to your own job while one is running.
+            if (all || (tiles > 0 && !rendering)) {
+                renderFailed = false;
+                renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
+                        : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
+            }
+            if (all) chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
+        } catch (ImageRenderer.CancelledException ex) {
+            renderFailed = true;
+            renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
+        } catch (Exception | OutOfMemoryError ex) {
+            Component failure = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
+            if (all || !rendering) {
+                renderFailed = true;
+                renderStatus = failure;
+            }
+            LOG.warn("Website update failed", ex);
+            Website.remember(System.currentTimeMillis() / 1000, failure.getString());
+        } finally {
+            if (done) queue.finished(); else queue.giveBack(taken);
+            queue.save();
+        }
+    }
+
     /** Starts the image job in the background. The game reports the result in chat. */
     public static void startRender(ImageRenderer.Request request) {
+        startRender(request, viewedLayer());
+    }
+
+    private static void startRender(ImageRenderer.Request request, String layer) {
         MapStore s = store;
-        String layer = viewedLayer();
         if (s == null) return;
         if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
         ImageRenderer.Problem problem = ImageRenderer.check(request);

@@ -133,12 +133,14 @@ public final class MapScreen extends Screen {
                 x += w + 2;
             }
         }
-        if (!Settings.presets.isEmpty()) {
+        String world = HighResMapClient.worldKey();
+        if (Settings.presets.stream().anyMatch(p -> p.in(world))) {
             x = 6;
             y += ROW_HEIGHT;
             for (int i = 0; i < Settings.presets.size(); i++) {
                 final int index = i;
                 Settings.Preset preset = Settings.presets.get(i);
+                if (!preset.in(world)) continue; // the areas of other servers
                 Component label = Component.literal(preset.name());
                 Component remove = Component.literal(confirmDelete == i ? "✖?" : "✖");
                 int w = font.width(label) + 12, rw = font.width(remove) + 8;

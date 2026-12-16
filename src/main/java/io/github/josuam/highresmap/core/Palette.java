@@ -33,6 +33,8 @@ public final class Palette {
     /** Read without a lock (several drawing threads); written rarely, under the lock of {@link #idFor}. */
     private final List<Entry> entries = new CopyOnWriteArrayList<>();
     private final Map<String, Integer> ids = new HashMap<>();
+    /** A line could not be written: the file no longer matches the ids and is written again as a whole, never appended to. */
+    private boolean unsaved;
 
     public Palette(Path file) throws IOException {
         this.file = file;
@@ -58,19 +60,47 @@ public final class Palette {
     /** Returns the id of the entry and creates it if needed. The id fits into 15 bits; 0 means the palette is full. */
     public synchronized int idFor(String texture, int flags, int average, String blockName) {
         Integer existing = ids.get(key(texture, flags));
-        if (existing != null) return existing;
+        if (existing != null) { flush(); return existing; }
         if (entries.size() >= Short.MAX_VALUE) return 0;
         entries.add(new Entry(texture, flags, average, blockName));
         int id = entries.size() - 1;
         ids.put(key(texture, flags), id);
+        if (unsaved) {
+            flush();
+            return id;
+        }
         try {
             Files.createDirectories(file.getParent());
             String line = texture + "\t" + flags + "\t" + average + "\t" + blockName.replace('\t', ' ') + "\n";
             Files.writeString(file, line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        } catch (IOException ignored) {
-            // Only persisting failed; the entry exists in memory. The next new entry tries again.
+        } catch (IOException e) {
+            unsaved = true;
         }
         return id;
+    }
+
+    /** Writes the palette if an earlier write failed; otherwise it does nothing. */
+    public synchronized void flush() {
+        if (!unsaved) return;
+        try {
+            writeAll();
+        } catch (IOException e) {
+            // Still not possible: the next call tries again.
+        }
+    }
+
+    private void writeAll() throws IOException {
+        StringBuilder lines = new StringBuilder();
+        for (int i = 1; i < entries.size(); i++) {
+            Entry e = entries.get(i);
+            if (e != null) lines.append(e.texture).append('\t').append(e.flags).append('\t').append(e.average).append('\t').append(e.blockName.replace('\t', ' '));
+            lines.append('\n');
+        }
+        Files.createDirectories(file.getParent());
+        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(temp, lines.toString(), StandardCharsets.UTF_8);
+        Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        unsaved = false;
     }
 
     /**
@@ -83,15 +113,8 @@ public final class Palette {
         ids.remove(key(old.texture, old.flags));
         entries.set(id, new Entry(texture, flags, average, old.blockName));
         ids.putIfAbsent(key(texture, flags), id);
-        StringBuilder lines = new StringBuilder();
-        for (int i = 1; i < entries.size(); i++) {
-            Entry e = entries.get(i);
-            if (e != null) lines.append(e.texture).append('\t').append(e.flags).append('\t').append(e.average).append('\t').append(e.blockName.replace('\t', ' '));
-            lines.append('\n');
-        }
-        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(temp, lines.toString(), StandardCharsets.UTF_8);
-        Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        unsaved = true; // if this write fails, a later one repeats it
+        writeAll();
     }
 
     public Entry get(int id) {

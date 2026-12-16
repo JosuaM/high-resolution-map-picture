@@ -184,10 +184,11 @@ public final class Settings {
         }
     }
 
-    /** Adds the preset, or replaces the one with the same name. */
+    /** Adds the preset, or replaces the one with the same name in the same world. */
     public static synchronized void putPreset(Preset preset) {
         for (int i = 0; i < presets.size(); i++) {
-            if (presets.get(i).name().equalsIgnoreCase(preset.name())) {
+            Preset old = presets.get(i);
+            if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || preset.world().isEmpty())) {
                 // Saving an area again keeps its website switch.
                 presets.set(i, preset.withWeb(preset.web() || presets.get(i).web()));
                 save();

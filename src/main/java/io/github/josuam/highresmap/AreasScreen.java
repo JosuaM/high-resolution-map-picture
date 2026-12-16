@@ -24,7 +24,9 @@ public final class AreasScreen extends Screen {
     private static final int ROW = 24;
     private final Screen parent;
     private int page, confirmDelete = -1;
-    private int listTop, perPage;
+    private int listTop, perPage, statusTop;
+    /** Positions in {@link Settings#presets} of the areas of this world. */
+    private List<Integer> shown = List.of();
     private EditBox nameBox, areaBox;
     private Button updateButton, openButton;
     /** Newest time any chunk of an area was seen, filled in the background. */
@@ -77,6 +79,7 @@ public final class AreasScreen extends Screen {
             openButton = button(Component.translatable("high_resolution_map_picture.areas.browser"), x + w - 70, y, 70, b -> openBrowser());
             y += ROW;
             updateButton = button(Component.translatable("high_resolution_map_picture.button.web"), x, y, w, b -> HighResMapClient.startWebUpdate());
+            statusTop = y + 23;
             y += ROW + 22; // two lines of status
         }
         List<XaeroImport.XaeroMap> maps = HighResMapClient.xaeroMaps();
@@ -111,9 +114,12 @@ public final class AreasScreen extends Screen {
         button(Component.translatable("high_resolution_map_picture.areas.add"), x + w - 70, bottom, 70, b -> add());
 
         perPage = Math.max(1, (bottom - 4 - listTop) / ROW);
-        int count = Settings.presets.size();
+        String world = HighResMapClient.worldKey();
+        shown = new ArrayList<>();
+        for (int i = 0; i < Settings.presets.size(); i++) if (Settings.presets.get(i).in(world)) shown.add(i);
+        int count = shown.size();
         page = Math.max(0, Math.min(page, (count - 1) / perPage));
-        for (int n = 0; n < perPage && page * perPage + n < count; n++) row(page * perPage + n, x, listTop + n * ROW, w);
+        for (int n = 0; n < perPage && page * perPage + n < count; n++) row(shown.get(page * perPage + n), x, listTop + n * ROW, w);
         if (count > perPage) {
             button(Component.literal("▼"), x + w + 2, listTop, 12, b -> {
                 page = (page + 1) % ((count + perPage - 1) / perPage);
@@ -187,7 +193,7 @@ public final class AreasScreen extends Screen {
     private void lookForTimes() {
         ChunkTimes times = HighResMapClient.times();
         if (times == null) return;
-        List<Settings.Preset> all = new ArrayList<>(Settings.presets);
+        List<Settings.Preset> all = shown.stream().map(Settings.presets::get).toList();
         Guide.WORKER.submit(() -> {
             for (Settings.Preset p : all) {
                 int cx1 = Math.min(p.x1(), p.x2()) >> 4, cx2 = Math.max(p.x1(), p.x2()) >> 4;
@@ -216,12 +222,14 @@ public final class AreasScreen extends Screen {
                 upload = Component.translatable(Website.areas().isEmpty() ? "high_resolution_map_picture.msg.no_web_area"
                         : "high_resolution_map_picture.upload.none").getString();
             }
-            g.text(font, font.plainSubstrByWidth(run, w), x, listTop - 21, 0xFFFFD060);
-            g.text(font, font.plainSubstrByWidth(upload, w), x, listTop - 11, Website.failed() ? 0xFFE0A0A0 : 0xFFB0D0F0);
+            g.text(font, font.plainSubstrByWidth(run, w), x, statusTop, 0xFFFFD060);
+            g.text(font, font.plainSubstrByWidth(upload, w), x, statusTop + 10, Website.failed() ? 0xFFE0A0A0 : 0xFFB0D0F0);
         }
         super.extractRenderState(g);
-        for (int n = 0; n < perPage && page * perPage + n < Settings.presets.size(); n++) {
-            Settings.Preset p = Settings.presets.get(page * perPage + n);
+        for (int n = 0; n < perPage && page * perPage + n < shown.size(); n++) {
+            int index = shown.get(page * perPage + n);
+            if (index >= Settings.presets.size()) break;
+            Settings.Preset p = Settings.presets.get(index);
             int y = listTop + n * ROW, room = w - (Settings.webEnabled ? 188 : 130);
             g.text(font, font.plainSubstrByWidth(p.name() + "  (" + Website.dimension(p.layer()) + ")", room), x, y + 2, 0xFFFFFFFF);
             Long last = newest.get(p.name());

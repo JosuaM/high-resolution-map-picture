@@ -248,6 +248,25 @@ public final class SelfTest {
         var chosen = XaeroImport.sources(null, "server_example.org", folder.resolve("profiles"), "Main");
         if (chosen.size() != 1 || !chosen.get(0).endsWith("mw$2")) throw new IllegalStateException("Xaero choice wrong: " + chosen);
 
+        // A palette line that could not be written must not shift the ids of all blocks that come after it.
+        Path paletteFolder = folder.resolve("palette-" + System.nanoTime());
+        Files.createDirectories(paletteFolder);
+        Path paletteFile = paletteFolder.resolve("palette.txt"), aside = paletteFolder.resolve("aside.txt");
+        Palette written = new Palette(paletteFile);
+        int idA = written.idFor("a", 0, 1, "a");
+        Files.move(paletteFile, aside);
+        Files.createDirectories(paletteFile.resolve("blocked")); // now neither appending nor replacing works
+        int idB = written.idFor("b", 0, 2, "b");
+        Files.delete(paletteFile.resolve("blocked"));
+        Files.delete(paletteFile);
+        Files.move(aside, paletteFile);
+        int idC = written.idFor("c", 0, 3, "c");
+        Palette again = new Palette(paletteFile);
+        if (again.get(idA) == null || again.get(idB) == null || again.get(idC) == null
+                || !again.get(idB).texture().equals("b") || !again.get(idC).texture().equals("c")) {
+            throw new IllegalStateException("One failed write shifted the palette: " + Files.readAllLines(paletteFile));
+        }
+
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 

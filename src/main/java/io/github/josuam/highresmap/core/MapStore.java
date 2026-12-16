@@ -152,6 +152,7 @@ public final class MapStore {
 
     /** Writes all modified tiles. Returns how many were written. */
     public int saveAll() {
+        palette.flush();
         List<Map.Entry<String, Region>> snapshot;
         synchronized (this) {
             snapshot = new ArrayList<>(cache.entrySet());

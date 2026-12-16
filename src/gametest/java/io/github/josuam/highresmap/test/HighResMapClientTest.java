@@ -114,6 +114,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 throw new AssertionError("A huge area was not rejected");
             // Dimension change: scan the Nether and come back; the mod must not stumble.
             String before = ctx.computeOnClient(mc -> HighResMapClient.currentLayer());
+            world.getServer().runCommand("gamemode creative @a"); // no death by the fall or in the Nether
             world.getServer().runCommand("execute as @p in minecraft:the_nether run tp @s 0 100 0");
             ctx.waitFor(mc -> HighResMapClient.currentLayer().contains("nether"), 600);
             long scannedBefore = HighResMapClient.scannedChunks();
@@ -126,7 +127,11 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 if (!layers.contains(layer)) throw new AssertionError("Layer missing: " + layer + " in " + layers);
             }
             ctx.setScreen(() -> null);
-            world.getServer().runCommand("gamemode creative @a"); // no death by the fall
+            java.util.List<String> problems = new java.util.ArrayList<>();
+            checkHeightSlider(ctx, problems);
+            checkPresetsOfTwoWorlds(problems);
+            checkQueueWhileWriting(problems);
+            if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
             ctx.setScreen(() -> new SettingsScreen(null));
@@ -217,6 +222,71 @@ public class HighResMapClientTest implements FabricClientGameTest {
             } catch (IOException e) {
                 throw new AssertionError(e);
             }
+        }
+    }
+
+    /** Dragging the height slider in the Nether must not leave a map layer behind for every height it passes. */
+    private static void checkHeightSlider(ClientGameTestContext ctx, java.util.List<String> problems) {
+        ctx.setScreen(() -> new SettingsScreen(null));
+        for (int y : new int[] {65, 60, 55, 50}) {
+            ctx.runOnClient(mc -> {
+                var slider = mc.gui.screen().children().stream().filter(c -> c instanceof net.minecraft.client.gui.components.AbstractSliderButton)
+                        .skip(3).findFirst().orElseThrow();
+                try {
+                    var set = net.minecraft.client.gui.components.AbstractSliderButton.class.getDeclaredMethod("setValue", double.class);
+                    set.setAccessible(true);
+                    set.invoke(slider, (y - 5) / 122.0);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            ctx.waitTicks(25);
+        }
+        ctx.setScreen(() -> null);
+        ctx.waitTicks(40);
+        var layers = ctx.computeOnClient(mc -> HighResMapClient.store().layers());
+        for (int y : new int[] {65, 60, 55}) {
+            if (layers.contains("minecraft_the_nether_y" + y)) problems.add("Height slider left a layer behind: y" + y + " in " + layers);
+        }
+        if (Settings.netherY != 50) problems.add("Height slider did not keep the chosen height: " + Settings.netherY);
+        Settings.netherY = 70;
+        Settings.save();
+        ctx.waitTicks(10);
+    }
+
+    /** An area with the same name on another server is another area, and never inherits the website switch. */
+    private static void checkPresetsOfTwoWorlds(java.util.List<String> problems) {
+        var before = java.util.List.copyOf(Settings.presets);
+        Settings.presets.clear();
+        Settings.putPreset(new Settings.Preset("Spawn", 0, 0, 100, 100, 16, "minecraft_overworld", true, "server_island"));
+        Settings.putPreset(new Settings.Preset("Spawn", 5000, 5000, 5100, 5100, 16, "minecraft_overworld", false, "server_other"));
+        var island = Settings.presets.stream().filter(p -> p.world().equals("server_island")).findFirst().orElse(null);
+        var other = Settings.presets.stream().filter(p -> p.world().equals("server_other")).findFirst().orElse(null);
+        if (island == null || island.x2() != 100 || !island.web()) problems.add("The area of the first server was overwritten: " + Settings.presets);
+        if (other != null && other.web()) problems.add("The area of the other server feeds the website without being asked: " + other);
+        Settings.presets.clear();
+        Settings.presets.addAll(before);
+        Settings.save();
+    }
+
+    /** Chunks that are being written right now are still waiting if the game is closed before they are done. */
+    private static void checkQueueWhileWriting(java.util.List<String> problems) {
+        try {
+            Path file = Files.createTempDirectory("hrmp-queue").resolve("pending.txt");
+            Files.writeString(file, "minecraft_overworld 42\n");
+            Class<?> type = Class.forName("io.github.josuam.highresmap.WebQueue");
+            var create = type.getDeclaredConstructor(Path.class);
+            create.setAccessible(true);
+            Object queue = create.newInstance(file);
+            var take = type.getDeclaredMethod("take");
+            var save = type.getDeclaredMethod("save");
+            take.setAccessible(true);
+            save.setAccessible(true);
+            take.invoke(queue);
+            save.invoke(queue);
+            if (!Files.readString(file).contains("42")) problems.add("Chunks of a running website update are lost when the game closes");
+        } catch (IOException | ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 

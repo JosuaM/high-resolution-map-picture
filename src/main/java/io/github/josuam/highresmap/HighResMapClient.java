@@ -388,7 +388,8 @@ public final class HighResMapClient implements ClientModInitializer {
                         renderProgress = total == 0 ? 0 : done / (double) total;
                         renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
                     }
-                    @Override public boolean cancelled() { return renderCancelled; }
+                    // Also ends when you leave the world: after joining again the game has its own copy of the map.
+                    @Override public boolean cancelled() { return renderCancelled || store != s; }
                 });
                 renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webChunks());
                 MapTextures.discardAll();
@@ -443,7 +444,7 @@ public final class HighResMapClient implements ClientModInitializer {
                 LOG.warn("Website update failed", ex);
                 Website.remember(System.currentTimeMillis() / 1000, renderStatus.getString());
             } finally {
-                if (!done) queue.giveBack(taken);
+                if (done) queue.finished(); else queue.giveBack(taken);
                 queue.save();
                 rendering = false;
             }

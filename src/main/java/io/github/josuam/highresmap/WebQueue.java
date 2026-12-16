@@ -18,6 +18,8 @@ import java.util.Set;
 final class WebQueue {
     private final Path file;
     private Map<String, Set<Long>> waiting = new HashMap<>();
+    /** Taken by the running update: still in the file, so that closing the game in the middle of it loses nothing. */
+    private Map<String, Set<Long>> running = new HashMap<>();
     private boolean changed;
 
     WebQueue(Path file) {
@@ -49,12 +51,20 @@ final class WebQueue {
     synchronized Map<String, Set<Long>> take() {
         Map<String, Set<Long>> taken = waiting;
         waiting = new HashMap<>();
+        running = taken;
         changed = true;
         return taken;
     }
 
+    /** The update that took chunks is through; they do not wait any more. */
+    synchronized void finished() {
+        running = new HashMap<>();
+        changed = true;
+    }
+
     synchronized void giveBack(Map<String, Set<Long>> chunks) {
         chunks.forEach((layer, keys) -> waiting.computeIfAbsent(layer, l -> new HashSet<>()).addAll(keys));
+        running = new HashMap<>();
         changed = true;
     }
 
@@ -62,6 +72,7 @@ final class WebQueue {
         if (!changed) return;
         List<String> lines = new ArrayList<>();
         waiting.forEach((layer, keys) -> keys.forEach(key -> lines.add(layer + " " + key)));
+        running.forEach((layer, keys) -> keys.forEach(key -> lines.add(layer + " " + key)));
         try {
             Files.createDirectories(file.getParent());
             Path temp = file.resolveSibling(file.getFileName() + ".tmp");

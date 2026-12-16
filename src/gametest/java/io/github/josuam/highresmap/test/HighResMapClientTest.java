@@ -134,6 +134,9 @@ public class HighResMapClientTest implements FabricClientGameTest {
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
+            checkRenderWhileLive(ctx, pos, problems);
+            checkRenderCommandLayer(ctx, pos, problems);
+            if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             ctx.setScreen(() -> new SettingsScreen(null));
             ctx.waitTicks(20);
             ctx.takeScreenshot("settings");
@@ -288,6 +291,67 @@ public class HighResMapClientTest implements FabricClientGameTest {
         } catch (IOException | ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** The quiet live update in the background does not stand in the way of an image, and is not what "Cancel" stops. */
+    private static void checkRenderWhileLive(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
+        var presets = java.util.List.copyOf(Settings.presets);
+        ctx.runOnClient(mc -> {
+            try {
+            Settings.webEnabled = true;
+            Settings.presets.clear();
+            Settings.presets.add(new Settings.Preset("Live", pos[0] - 8, pos[1] - 8, pos[0] + 8, pos[1] + 8, 1, "minecraft_overworld", true, ""));
+            HighResMapClient.lastExport = null;
+            HighResMapClient.renderFailed = false;
+            var store = HighResMapClient.store();
+            // While this thread holds the map, the background update stands still in its first step (saving the map).
+            synchronized (store) {
+                var live = HighResMapClient.class.getDeclaredMethod("runWebUpdate", boolean.class);
+                live.setAccessible(true);
+                live.invoke(null, false);
+                if (HighResMapClient.rendering) problems.add("The live update counts as a running image: Cancel would stop it");
+                HighResMapClient.startRender(new ImageRenderer.Request(pos[0] - 3, pos[1] - 3, pos[0] + 3, pos[1] + 3, 3, 40));
+            }
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+        ctx.waitTicks(200);
+        if (HighResMapClient.lastExport == null) problems.add("No image could be rendered while the live update was running");
+        ctx.waitFor(mc -> !HighResMapClient.rendering, 1200);
+        Settings.webEnabled = false;
+        Settings.presets.clear();
+        Settings.presets.addAll(presets);
+        Settings.save();
+    }
+
+    /** {@code /map render} draws where you stand, whatever you looked at in the map screen before. */
+    private static void checkRenderCommandLayer(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
+        ctx.runOnClient(mc -> {
+            try {
+            var picked = HighResMapClient.class.getDeclaredField("pickedLayer");
+            picked.setAccessible(true);
+            picked.set(null, "minecraft_the_nether_roof");
+            HighResMapClient.lastExport = null;
+            HighResMapClient.renderFailed = false;
+            mc.player.connection.sendCommand("map render " + (pos[0] - 2) + " " + (pos[1] - 2) + " " + (pos[0] + 2) + " " + (pos[1] + 2) + " 1");
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+        ctx.waitTicks(160);
+        Path image = HighResMapClient.lastExport;
+        if (image == null || !image.getFileName().toString().contains("__overworld__")) problems.add("/map render drew the wrong layer: " + image);
+        ctx.runOnClient(mc -> {
+            try {
+            var picked = HighResMapClient.class.getDeclaredField("pickedLayer");
+            picked.setAccessible(true);
+            picked.set(null, null);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+        ctx.waitFor(mc -> !HighResMapClient.rendering, 1200);
     }
 
     private static void checkRender(ClientGameTestContext ctx, ImageRenderer.Request request, int expectedWidth, int expectedHeight) {

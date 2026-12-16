@@ -3,8 +3,16 @@ plugins {
     id 'maven-publish'
 }
 
-version = project.mod_version
+// One source for several Minecraft versions: the default is minecraft_version, another one with -Pmc=26.3.
+// What differs between them lives in src/mc<version>/java.
+def mc = (findProperty('mc') ?: project.minecraft_version).toString()
+def isMain = mc == project.minecraft_version
+def apiVersion = isMain ? project.fabric_api_version : project.property("fabric_api_version_${mc}")
+
+version = isMain ? project.mod_version : "${project.mod_version}+mc${mc}"
 group = project.maven_group
+if (!isMain) layout.buildDirectory = file("build/mc${mc}")
+sourceSets.main.java.srcDir "src/mc${mc}/java"
 
 base { archivesName = project.archives_base_name }
 
@@ -14,14 +22,15 @@ repositories {
 }
 
 dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    minecraft "com.mojang:minecraft:${mc}"
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}"
 }
 
 processResources {
-    inputs.property 'version', project.version
-    filesMatching('fabric.mod.json') { expand 'version': project.version }
+    def props = [version: project.version, minecraft: mc, loader: project.property("loader_min_${mc}")]
+    inputs.properties props
+    filesMatching('fabric.mod.json') { expand props }
 }
 
 java {

@@ -20,7 +20,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Your areas and the coupling with your website: what feeds it, what you want to uncover, and how the upload went. */
-public final class AreasScreen extends Screen {
+public final class AreasScreen extends CompatScreen {
     private static final int ROW = 24;
     private final Screen parent;
     private int page, confirmDelete = -1;
@@ -209,7 +209,7 @@ public final class AreasScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
+    protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
         int w = wide(), x = (width - w) / 2;
         g.fill(0, 0, width, height, 0xF00E1216);
         g.centeredText(font, title.getString(), width / 2, 6, 0xFFFFFFFF);
@@ -225,7 +225,7 @@ public final class AreasScreen extends Screen {
             g.text(font, font.plainSubstrByWidth(run, w), x, statusTop, 0xFFFFD060);
             g.text(font, font.plainSubstrByWidth(upload, w), x, statusTop + 10, Website.failed() ? 0xFFE0A0A0 : 0xFFB0D0F0);
         }
-        super.extractRenderState(g);
+        drawWidgets(g);
         for (int n = 0; n < perPage && page * perPage + n < shown.size(); n++) {
             int index = shown.get(page * perPage + n);
             if (index >= Settings.presets.size()) break;

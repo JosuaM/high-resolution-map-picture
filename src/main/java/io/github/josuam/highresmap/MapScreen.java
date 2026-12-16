@@ -12,7 +12,6 @@ import java.util.Locale;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -25,7 +24,7 @@ import net.minecraft.resources.Identifier;
  * The overview map in the game: shows where you have been. Drag with the left mouse button to move, scroll to zoom, drag with
  * the right mouse button to select a rectangle and render it as a high-resolution image.
  */
-public final class MapScreen extends Screen {
+public final class MapScreen extends CompatScreen {
     private static final int BUTTON_HEIGHT = 20;
     private static final int ROW_HEIGHT = 24;
 
@@ -254,8 +253,8 @@ public final class MapScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
-        int mx = g.mouseX(), my = g.mouseY();
+    protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
+        int mx = mouseXNow, my = mouseYNow;
         MapStore store = HighResMapClient.store();
         int mapHeight = height - barHeight;
         g.fill(0, 0, width, height, 0xFF0E1216);
@@ -282,7 +281,7 @@ public final class MapScreen extends Screen {
                 g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
                 continue;
             }
-            g.blit(GuiPipeline.TEXTURED, id, sx0, sz0, 0f, 0f, sx1 - sx0, sz1 - sz0, n, n, n, n);
+            Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, n, n);
         }
 
         if (Settings.ageView) drawAges(g, dimension, mapHeight);
@@ -356,7 +355,7 @@ public final class MapScreen extends Screen {
         ageButton.setMessage(Component.translatable(Settings.ageView ? "high_resolution_map_picture.button.age_on" : "high_resolution_map_picture.button.age"));
         cancelButton.active = HighResMapClient.rendering;
         clearButton.active = sel != null;
-        super.extractRenderState(g);
+        drawWidgets(g);
     }
 
     private void outline(GuiGraphicsExtractor g, int x1, int z1, int x2, int z2, int color) {

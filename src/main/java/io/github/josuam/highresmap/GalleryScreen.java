@@ -32,7 +32,7 @@ import net.minecraft.network.chat.Component;
  * Everything you have rendered: the list on the left, the picture in the middle (drag to move, scroll to zoom), details on the
  * right. The details can be hidden, and the picture can fill the whole screen.
  */
-public final class GalleryScreen extends Screen {
+public final class GalleryScreen extends CompatScreen {
     private static final int LIST_WIDTH = 130, INFO_WIDTH = 140, ROW = 34, TOP = 26;
     private static final ExecutorService LOADER = daemon("hrmp-gallery"), THUMBS = daemon("hrmp-thumbs");
 
@@ -258,7 +258,7 @@ public final class GalleryScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
+    protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
         g.fill(0, 0, width, height, 0xFF0E1216);
         int left = viewLeft(), top = viewTop(), right = viewRight();
         g.enableScissor(left, top, right, height);
@@ -290,7 +290,7 @@ public final class GalleryScreen extends Screen {
                     : title.getString() + " (" + images.size() + ")";
             g.text(font, font.plainSubstrByWidth(headline, Math.max(0, width - 262)), 6, 9, 0xFFFFFFFF);
         }
-        super.extractRenderState(g);
+        drawWidgets(g);
     }
 
     private void drawList(GuiGraphicsExtractor g) {

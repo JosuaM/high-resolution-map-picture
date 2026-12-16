@@ -8,7 +8,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** The history of failed uploads and website updates, newest first. */
-public final class ErrorsScreen extends Screen {
+public final class ErrorsScreen extends CompatScreen {
     private final Screen parent;
     private List<Website.Failure> failures = List.of();
     private int first;
@@ -33,10 +33,10 @@ public final class ErrorsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
+    protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
         g.fill(0, 0, width, height, 0xE00E1216);
         g.centeredText(font, title.getString(), width / 2, 12, 0xFFFFFFFF);
-        super.extractRenderState(g);
+        drawWidgets(g);
         if (failures.isEmpty()) g.centeredText(font, Component.translatable("high_resolution_map_picture.errors.none").getString(), width / 2, 40, 0xFF9FB0C0);
         int w = Math.min(420, width - 20), x = (width - w) / 2, y = 30;
         for (int i = first; i < failures.size() && y < height - 56; i++) {

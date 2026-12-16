@@ -11,7 +11,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Settings of the map: resolution and shadows of the images. Changes apply immediately and are saved. */
-public final class SettingsScreen extends Screen {
+public final class SettingsScreen extends CompatScreen {
     private final Screen parent;
     /** The height on the slider. It applies when the screen closes: every height the map sees gets a layer of its own. */
     private int netherY = Settings.netherY;
@@ -83,11 +83,11 @@ public final class SettingsScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor g) {
-        int mx = g.mouseX(), my = g.mouseY();
+    protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
+        int mx = mouseXNow, my = mouseYNow;
         g.fill(0, 0, width, height, 0xE00E1216);
         g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.heading").getString(), width / 2, height / 2 - 108, 0xFFFFFFFF);
-        super.extractRenderState(g);
+        drawWidgets(g);
         g.centeredText(font, Component.translatable("high_resolution_map_picture.settings.hint").getString(), width / 2, height / 2 + 68, 0xFF9FB0C0);
     }
 

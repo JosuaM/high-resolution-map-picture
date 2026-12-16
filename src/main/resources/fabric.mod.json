@@ -9,8 +9,8 @@
   "environment": "client",
   "entrypoints": { "client": ["io.github.josuam.highresmap.HighResMapClient"] },
   "depends": {
-    "fabricloader": ">=0.20.0",
-    "minecraft": "26.4",
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
     "java": ">=25",
     "fabric-api": "*"
   }

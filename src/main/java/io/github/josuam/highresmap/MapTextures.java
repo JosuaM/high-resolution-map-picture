@@ -1,8 +1,5 @@
 package io.github.josuam.highresmap;
 
-import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.FilterMode;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Overview;
 import io.github.josuam.highresmap.core.Region;
@@ -14,8 +11,6 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.ExternalTextureProvider;
-import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -29,7 +24,7 @@ final class MapTextures {
 
     private static final class Entry {
         Identifier id;
-        TextureResources texture;
+        GpuImage texture;
         int version = -1;
         boolean loading;
         boolean empty;
@@ -69,8 +64,7 @@ final class MapTextures {
     }
 
     private static void release(Minecraft mc, Entry e) {
-        if (e.id != null) mc.getTextureManager().release(e.id);
-        if (e.texture != null) e.texture.close(); // the texture manager does not close external textures
+        if (e.texture != null) e.texture.close();
         e.id = null;
         e.texture = null;
     }
@@ -124,25 +118,16 @@ final class MapTextures {
 
     private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen) {
         if (gen != generation) return;
-        // NativeImage is only the transfer buffer; the pixels stay on the graphics card.
-        try (NativeImage image = new NativeImage(size, size, false)) {
-            for (int y = 0; y < size; y++) {
-                for (int x = 0; x < size; x++) image.setPixel(x, y, argb[y * size + x]);
-            }
-            if (e.texture != null) {
-                image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), e.texture.texture());
-                e.version = version;
-                e.failedReads = 0;
-                return;
-            }
+        if (e.texture != null) {
+            e.texture.update(argb);
+        } else {
             String name = "region/" + MapStore.folderName(key.dimension()).toLowerCase(Locale.ROOT) + "_" + key.rx() + "_" + key.rz() + "_" + key.lod();
-            e.id = Identifier.fromNamespaceAndPath(HighResMapClient.MOD_ID, name);
-            e.texture = TextureResources.from2dImage(() -> HighResMapClient.MOD_ID + " " + name, image,
-                    RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST));
-            mc.getTextureManager().registerProvider(e.id, new ExternalTextureProvider(e.texture));
-            e.version = version;
-            e.failedReads = 0;
+            Identifier id = Identifier.fromNamespaceAndPath(HighResMapClient.MOD_ID, name);
+            e.texture = new GpuImage(id, HighResMapClient.MOD_ID + " " + name, size, size, argb);
+            e.id = id;
         }
+        e.version = version;
+        e.failedReads = 0;
     }
 
     private static void trim(Minecraft mc) {

@@ -41,11 +41,11 @@ The first line is a real render; the others are estimated from it and depend on 
 
 ## Download
 
-The jar of the newest version is in [`download/`](download/), together with `fassung.json` (version, Minecraft version, SHA-256).
+The jar of the newest version is in [`download/`](download/), together with `fassung.json` (version, Minecraft version, SHA-256). The same version for Minecraft 26.3 is next to it: `download/high-resolution-map-picture-mc26.3.jar`.
 
 ## Requirements
 
-Minecraft Java 26.4, Fabric Loader 0.20.0 or newer, Fabric API and Java 25.
+Minecraft Java 26.4 (Fabric Loader 0.20.0 or newer) or 26.3 (Fabric Loader 0.19.5 or newer), Fabric API and Java 25.
 
 ## Building
 

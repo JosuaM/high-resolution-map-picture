@@ -1,0 +1,92 @@
+[
+ {
+  "version": "0.6.0",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "f1563d969e921e5050314b5cba37a7ad1028c196d86276d1f96dc43f83a05e57"
+ },
+ {
+  "version": "0.7.0",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "78a000d021358ec9011d494c7ddbe579e68f82387eab8cbb884aafa590a7d6b7"
+ },
+ {
+  "version": "0.7.1",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "3de4db7f03b2be472231fa4d05a2ebbd67235ac0fb2dda4bb54782a2a0a39be1"
+ },
+ {
+  "version": "0.7.2",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "963a282223156dd8fd5803040610d6f10bd3eb2e70326bdaae2c569bbad35ce6"
+ },
+ {
+  "version": "0.8.0",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "d16fa706e010afab93ab6c44b614ce3a18aca79c48b7ca4961536646446d5be8"
+ },
+ {
+  "version": "0.8.1",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "5bc416579fba37a4890780800ffaf4820dfb9e2024f6182dcc2a23150107adcd"
+ },
+ {
+  "version": "0.8.2",
+  "minecraft": "26.4",
+  "datum": "2026-12-13",
+  "sha256": "e2dc83a00766612812d9e3b44800c947ab66aeb3c50e8de725ce42f1abaa7c0e"
+ },
+ {
+  "version": "0.8.3",
+  "minecraft": "26.4",
+  "datum": "2026-12-14",
+  "sha256": "1de88f54d5322fffc249b1b4eb99be1907afe2a447269d60ffa2e0a1369eeff2"
+ },
+ {
+  "version": "0.8.4",
+  "minecraft": "26.4",
+  "datum": "2026-12-14",
+  "sha256": "25000036c76ce268056821550a956720e2ad0f6c5009dd3ec1ea1f964f00e29d"
+ },
+ {
+  "version": "0.8.5",
+  "minecraft": "26.4",
+  "datum": "2026-12-16",
+  "sha256": "1ee56dddf7713fac3b3595e99801a13d2f7394d027684f81ba449d2f3d529582"
+ },
+ {
+  "version": "0.8.6",
+  "minecraft": "26.4",
+  "datum": "2026-12-16",
+  "sha256": "cbd5f42d47e0f388f3214ffae720190dc742a7d8d38452311ef3b16f093ccdba"
+ },
+ {
+  "version": "0.8.7",
+  "minecraft": "26.3",
+  "datum": "2026-12-16",
+  "sha256": "d30585e3025bf1983bdd75ddcb4c2d65c769cd5ade0f1e1de1ddb6aa5ac66b33"
+ },
+ {
+  "version": "0.8.7",
+  "minecraft": "26.4",
+  "datum": "2026-12-16",
+  "sha256": "fa331a21b6162e482a7e773fe5d37e8bdae2262a1c6bfce5b8a313f9e963cc9b"
+ },
+ {
+  "version": "0.8.8",
+  "minecraft": "26.4",
+  "datum": "2026-12-16",
+  "sha256": "7decdff669c41ce966157bb3ec37dea6ab2ad90491fd7bbf61257acbb65fe01a"
+ },
+ {
+  "version": "0.8.8",
+  "minecraft": "26.3",
+  "datum": "2026-12-16",
+  "sha256": "40d54da7ed4cd2106a38ee44b74335eda2d258fe659eb0db633254e58c281d2e"
+ }
+]

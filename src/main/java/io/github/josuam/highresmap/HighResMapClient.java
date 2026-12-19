@@ -190,9 +190,20 @@ public final class HighResMapClient implements ClientModInitializer {
         String dim = s.dimension();
         ClientLevel level = Minecraft.getInstance().level;
         if (level != null && level.dimensionType().hasCeiling()) {
-            return Settings.netherRoof ? Names.roofLayer(dim) : Names.belowLayer(dim, Settings.netherY);
+            return Settings.netherRoof ? Names.roofLayer(dim) : netherLayer(dim);
         }
-        return MapStore.folderName(dim);
+        return Settings.slice ? sliceLayer(dim) : MapStore.folderName(dim);
+    }
+
+    /** The layer below a ceiling with the chosen heights. */
+    static String netherLayer(String dim) {
+        int to = Settings.netherY, from = Math.min(Settings.netherFrom, to - 1);
+        return Names.rangeLayer(dim, from <= 0 ? null : from, to);
+    }
+
+    /** The layer of the height view where there is no ceiling. */
+    static String sliceLayer(String dim) {
+        return Names.rangeLayer(dim, Settings.sliceFrom, Settings.sliceTo);
     }
 
     /** The layer you picked in the map screen; {@code null} follows you. */
@@ -210,7 +221,7 @@ public final class HighResMapClient implements ClientModInitializer {
         ClientLevel level = Minecraft.getInstance().level;
         if (scanner != null && level != null && level.dimensionType().hasCeiling()) {
             all.add(Names.roofLayer(scanner.dimension()));
-            all.add(Names.belowLayer(scanner.dimension(), Settings.netherY));
+            all.add(netherLayer(scanner.dimension()));
         }
         return List.copyOf(all);
     }

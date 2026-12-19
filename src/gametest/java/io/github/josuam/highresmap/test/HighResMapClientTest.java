@@ -145,7 +145,9 @@ public class HighResMapClientTest implements FabricClientGameTest {
             checkRenderCommandLayer(ctx, pos, problems);
             checkCrossSection(ctx, world, pos, problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
+            checkClicks(ctx);
             checkPanel(ctx, "settings", "settings");
+            checkSlice(ctx);
             checkCommands(ctx);
 
             // Stone keeps the colour of its texture (gray pictures must not be brightened).
@@ -293,6 +295,43 @@ public class HighResMapClientTest implements FabricClientGameTest {
     }
 
     /** One section of the panel on the left of the map, as a picture. */
+    /** Real mouse clicks on the menu, as a player does them (GUI coordinates times the GUI scale). */
+    private static void checkClicks(ClientGameTestContext ctx) {
+        ctx.setScreen(() -> new MapScreen("menu"));
+        ctx.waitTicks(10);
+        double scale = ctx.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
+        int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
+        ctx.takeScreenshot("click-0-menu");
+        // The first entry of the menu, then the back arrow, then the gear at the bottom right of the panel.
+        double[][] spots = {{60, 32}, {13, 11}, {128, height - 12}};
+        for (int i = 0; i < spots.length; i++) {
+            double[] at = spots[i];
+            ctx.getInput().setCursorPos(at[0] * scale, at[1] * scale);
+            ctx.waitTicks(2);
+            ctx.getInput().pressMouse(0);
+            ctx.waitTicks(5);
+            ctx.takeScreenshot("click-" + (i + 1));
+        }
+        ctx.setScreen(() -> null);
+    }
+
+    /** The height view of the overworld records its own layer; the surface keeps being recorded and shown after switching back. */
+    private static void checkSlice(ClientGameTestContext ctx) {
+        ctx.setScreen(() -> new MapScreen("view"));
+        ctx.waitTicks(5);
+        ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("lower", 0.5));
+        ctx.waitFor(mc -> HighResMapClient.store().layers().contains("minecraft_overworld_y-64to62"), 600);
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("panel-slice");
+        String shown = ctx.computeOnClient(mc -> HighResMapClient.viewedLayer());
+        if (!"minecraft_overworld_y-64to62".equals(shown)) throw new AssertionError("The slice is not shown: " + shown);
+        ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("upper", 0.5));
+        ctx.waitTicks(5);
+        String back = ctx.computeOnClient(mc -> HighResMapClient.viewedLayer());
+        if (!"minecraft_overworld".equals(back)) throw new AssertionError("The surface is not back: " + back);
+        ctx.setScreen(() -> null);
+    }
+
     private static void checkPanel(ClientGameTestContext ctx, String section, String shot) {
         ctx.setScreen(() -> new MapScreen(section));
         ctx.waitTicks(20);
@@ -334,8 +373,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.waitTicks(5);
         for (int y : new int[] {65, 60, 55, 50}) {
             ctx.runOnClient(mc -> {
-                // The position on the slider as it is hit: its track starts 6 points inside the 148 points of the element.
-                if (!((MapScreen) mc.gui.screen()).press("nether_y", ((y - 5) / 122.0 * 136 + 6) / 148)) throw new AssertionError("No height slider");
+                // The position on the slider as it is hit: its track starts 6 points inside the 132 points of the element.
+                if (!((MapScreen) mc.gui.screen()).press("nether_y", ((y - 5) / 122.0 * 120 + 6) / 132)) throw new AssertionError("No height slider");
             });
             ctx.waitTicks(25);
         }

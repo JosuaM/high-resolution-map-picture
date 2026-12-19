@@ -1,7 +1,6 @@
 package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.MapStore;
-import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Worlds;
 import java.io.IOException;
@@ -152,7 +151,7 @@ final class WorldGuard {
                 return server;
             }
             String dim = level.dimension().identifier().toString();
-            String layer = level.dimensionType().hasCeiling() ? Names.belowLayer(dim, Settings.netherY) : MapStore.folderName(dim);
+            String layer = level.dimensionType().hasCeiling() ? HighResMapClient.netherLayer(dim) : MapStore.folderName(dim);
             ChunkPos here = mc.player.chunkPosition();
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
             for (int cz = here.z() - 4; cz <= here.z() + 4; cz++) {

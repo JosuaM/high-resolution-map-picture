@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.DoubleConsumer;
+import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
@@ -32,8 +33,8 @@ import net.minecraft.network.chat.Component;
 final class SidePanel {
     enum Section { MENU, PICTURE, AREAS, VIEW, SHARE, SETTINGS }
 
-    static final int WIDTH = 160;
-    private static final int HEADER = 24, FOOTER = 24, ROW = 18, GAP = 3, PAD = 6, INNER = WIDTH - 2 * PAD;
+    static final int WIDTH = 144;
+    private static final int HEADER = 22, FOOTER = 22, ROW = 16, GAP = 2, PAD = 6, INNER = WIDTH - 2 * PAD, ENTRY = 20;
     private static final int WHITE = 0xFFFFFFFF, MUTED = 0xFF9FB0C0, ACCENT = 0xFF40A0FF, GOOD = 0xFF80E090, BAD = 0xFFE0A0A0;
     private static final int HOVER = 0x26FFFFFF, FIELD = 0x18FFFFFF, CHOSEN = 0x3340A0FF;
 
@@ -60,8 +61,11 @@ final class SidePanel {
     private String chosenArea, confirm = "";
     private String newName = "", coords = "", coordsOfSelection = "", heightFrom = "", heightTo = "", line = "";
     private Component problem;
-    /** The height on the slider. It applies when the section is left: every height the map sees gets a layer of its own. */
-    private int netherY = Settings.netherY;
+    /**
+     * Heights on the sliders that do not apply yet: they do when the slider is let go (or the section is left), because every
+     * pair of heights the map sees gets a layer of its own.
+     */
+    private Integer pendingFrom, pendingTo;
 
     SidePanel(MapScreen screen) {
         this.screen = screen;
@@ -80,10 +84,27 @@ final class SidePanel {
 
     /** What applies only now that the section is left or the map is closed. */
     void leave() {
-        if (netherY != Settings.netherY) {
-            Settings.netherY = netherY;
-            Settings.save();
+        applyHeights();
+    }
+
+    private void applyHeights() {
+        if (pendingFrom == null && pendingTo == null) return;
+        if (ceiling()) {
+            if (pendingTo != null) Settings.netherY = pendingTo;
+            if (pendingFrom != null) Settings.netherFrom = Math.min(pendingFrom, Settings.netherY - 1);
+        } else {
+            if (pendingTo != null) Settings.sliceTo = pendingTo;
+            if (pendingFrom != null) Settings.sliceFrom = Math.min(pendingFrom, Settings.sliceTo - 1);
+            if (Settings.sliceTo <= Settings.sliceFrom) Settings.sliceTo = Settings.sliceFrom + 1;
         }
+        pendingFrom = pendingTo = null;
+        HighResMapClient.pickedLayer = null;
+        Settings.save();
+    }
+
+    private static boolean ceiling() {
+        var level = Minecraft.getInstance().level;
+        return level != null && level.dimensionType().hasCeiling();
     }
 
     /** Builds what belongs to the current section; called whenever the screen is (re)built. */
@@ -122,14 +143,14 @@ final class SidePanel {
     }
 
     private void entry(String symbol, String key, Section target, IntSupplier dot) {
-        content.add(new Element(symbol, PAD, y, INNER, 24, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + 24, hovered ? HOVER : FIELD);
-            Icons.draw(g, symbol, x + 6, top + 6);
-            g.text(font, text(key), x + 26, top + 8, WHITE);
-            if (dot != null) g.fill(x + w - 22, top + 10, x + w - 18, top + 14, dot.getAsInt());
-            Icons.draw(g, "more", x + w - 14, top + 6);
+        content.add(new Element(symbol, PAD, y, INNER, ENTRY, (g, x, top, w, hovered) -> {
+            g.fill(x, top, x + w, top + ENTRY, hovered ? HOVER : FIELD);
+            Icons.draw(g, symbol, x + 5, top + 4);
+            g.text(font, text(key), x + 23, top + 6, WHITE);
+            if (dot != null) g.fill(x + w - 21, top + 8, x + w - 17, top + 12, dot.getAsInt());
+            Icons.draw(g, "more", x + w - 14, top + 4);
         }, at -> show(target), false, null));
-        y += 24 + GAP;
+        y += ENTRY + GAP;
     }
 
     private void picture() {
@@ -169,7 +190,7 @@ final class SidePanel {
         int top = y;
         content.add(new Element("resolution", PAD, top, INNER, ROW, (g, x, at, w, hovered) -> {
             g.fill(x, at, x + w, at + ROW, FIELD);
-            center(g, text("high_resolution_map_picture.panel.pixels", Settings.pixelsPerBlock), x, at + 5, w, WHITE);
+            center(g, text("high_resolution_map_picture.panel.pixels", Settings.pixelsPerBlock), x, at + 4, w, WHITE);
         }, null, false, null));
         content.add(icon("less", PAD, top, "less", "high_resolution_map_picture.panel.less", () -> resolution(-1)));
         content.add(icon("more", WIDTH - PAD - 20, top, "more", "high_resolution_map_picture.panel.more", () -> resolution(1)));
@@ -218,7 +239,7 @@ final class SidePanel {
         content.add(new Element("area:" + p.name(), PAD, top, INNER - 42, ROW, (g, x, at, w, hovered) -> {
             g.fill(x, at, x + w, at + ROW, open ? CHOSEN : hovered ? HOVER : FIELD);
             if (open) g.fill(x, at, x + 2, at + ROW, ACCENT);
-            g.text(font, font.plainSubstrByWidth(p.name(), w - 10), x + 6, at + 5, WHITE);
+            g.text(font, font.plainSubstrByWidth(p.name(), w - 10), x + 6, at + 4, WHITE);
         }, at -> {
             chosenArea = p.name();
             heightFrom = p.sliced() ? p.yMin().toString() : "";
@@ -229,7 +250,7 @@ final class SidePanel {
         content.add(new Element("target:" + p.name(), WIDTH - PAD - 40, top, 19, ROW, (g, x, at, w, hovered) -> {
             boolean on = Settings.target.equals(p.name());
             g.fill(x, at, x + w, at + ROW, on ? 0xFFB02020 : hovered ? HOVER : FIELD);
-            Icons.draw(g, "target", x + 3, at + 3);
+            Icons.draw(g, "target", x + 3, at + 2);
         }, at -> {
             Settings.target = Settings.target.equals(p.name()) ? "" : p.name();
             Settings.save();
@@ -238,7 +259,7 @@ final class SidePanel {
         String key = "delete:" + p.name();
         content.add(new Element(key, WIDTH - PAD - 19, top, 19, ROW, (g, x, at, w, hovered) -> {
             g.fill(x, at, x + w, at + ROW, confirm.equals(key) ? 0xFFB02020 : hovered ? HOVER : FIELD);
-            Icons.draw(g, confirm.equals(key) ? "check" : "delete", x + 3, at + 3);
+            Icons.draw(g, confirm.equals(key) ? "check" : "delete", x + 3, at + 2);
         }, at -> {
             // The second click deletes, so one slip does not lose an area.
             if (!confirm.equals(key)) { confirm = key; return; }
@@ -324,19 +345,58 @@ final class SidePanel {
     }
 
     private void view() {
+        boolean ceiling = ceiling();
+        // Where you are: the roof or what is below it; without a ceiling the surface or a slice between two heights.
+        boolean lower = ceiling ? !Settings.netherRoof : Settings.slice;
+        half("upper", PAD, ceiling ? "high_resolution_map_picture.panel.roof" : "high_resolution_map_picture.panel.surface_view",
+                ceiling ? Settings.netherRoof : !Settings.slice, () -> choose(ceiling, false));
+        half("lower", PAD + INNER / 2 + 1, ceiling ? "high_resolution_map_picture.panel.below" : "high_resolution_map_picture.panel.slice",
+                lower, () -> choose(ceiling, true));
+        y += ROW + GAP;
+        if (lower) {
+            var level = Minecraft.getInstance().level;
+            int bottom = ceiling || level == null ? 0 : level.getMinY();
+            int top = ceiling || level == null ? 127 : level.getMinY() + level.getHeight() - 1;
+            heightSlider("nether_y", "high_resolution_map_picture.panel.height_to", () -> pendingTo != null ? pendingTo : ceiling ? Settings.netherY : Settings.sliceTo,
+                    bottom + 5, top, v -> pendingTo = v);
+            heightSlider("height_from", "high_resolution_map_picture.panel.height_from", () -> pendingFrom != null ? pendingFrom : ceiling ? Settings.netherFrom : Settings.sliceFrom,
+                    bottom, top - 1, v -> pendingFrom = v);
+        }
+        y += 4;
         heading("high_resolution_map_picture.panel.layers");
         for (String layer : HighResMapClient.layers()) {
             content.add(new Element("layer:" + layer, PAD, y, INNER, ROW, (g, x, at, w, hovered) -> {
                 boolean on = layer.equals(HighResMapClient.viewedLayer());
                 g.fill(x, at, x + w, at + ROW, on ? CHOSEN : hovered ? HOVER : FIELD);
                 if (on) g.fill(x, at, x + 2, at + ROW, ACCENT);
-                g.text(font, font.plainSubstrByWidth(Names.label(layer), w - 10), x + 6, at + 5, WHITE);
+                g.text(font, font.plainSubstrByWidth(Names.label(layer), w - 10), x + 6, at + 4, WHITE);
             }, at -> screen.showLayer(layer), false, null));
             y += ROW + 2;
         }
         y += 4;
         toggle("age", "high_resolution_map_picture.panel.age", () -> Settings.ageView, () -> { Settings.ageView = !Settings.ageView; Settings.save(); });
-        slider("nether_y", () -> text("high_resolution_map_picture.settings.nether_y", "Y " + netherY), (netherY - 5) / 122.0, f -> netherY = 5 + (int) Math.round(f * 122));
+    }
+
+    private void choose(boolean ceiling, boolean lower) {
+        if (ceiling) Settings.netherRoof = !lower;
+        else Settings.slice = lower;
+        Settings.save();
+        HighResMapClient.pickedLayer = null;
+        screen.rebuild();
+    }
+
+    /** One of two buttons next to each other, the chosen one marked. */
+    private void half(String id, int x, String key, boolean chosen, Runnable action) {
+        content.add(new Element(id, x, y, INNER / 2 - 1, ROW, (g, at, top, w, hovered) -> {
+            g.fill(at, top, at + w, top + ROW, chosen ? CHOSEN : hovered ? HOVER : FIELD);
+            if (chosen) g.fill(at, top + ROW - 2, at + w, top + ROW, ACCENT);
+            center(g, font.plainSubstrByWidth(text(key), w - 4), at, top + 4, w, chosen ? WHITE : MUTED);
+        }, f -> action.run(), false, null));
+    }
+
+    private void heightSlider(String id, String key, IntSupplier shown, int least, int most, IntConsumer change) {
+        int span = Math.max(1, most - least);
+        slider(id, () -> text(key, shown.getAsInt()), (shown.getAsInt() - least) / (double) span, f -> change.accept(least + (int) Math.round(f * span)));
     }
 
     private void share() {
@@ -381,7 +441,7 @@ final class SidePanel {
         y += 6;
         button("defaults", "reset", "high_resolution_map_picture.panel.defaults", () -> {
             Settings.resetToDefaults();
-            netherY = Settings.netherY;
+            pendingFrom = pendingTo = null;
             screen.rebuild();
         }, null);
         confirmed("off", "power", "high_resolution_map_picture.panel.off", () -> {
@@ -442,11 +502,11 @@ final class SidePanel {
     private void toggle(String id, String key, BooleanSupplier on, Runnable action) {
         content.add(new Element(id, PAD, y, INNER, ROW, (g, x, top, w, hovered) -> {
             g.fill(x, top, x + w, top + ROW, hovered ? HOVER : FIELD);
-            g.text(font, font.plainSubstrByWidth(text(key), w - 34), x + 6, top + 5, WHITE);
+            g.text(font, font.plainSubstrByWidth(text(key), w - 34), x + 6, top + 4, WHITE);
             boolean is = on.getAsBoolean();
             int sx = x + w - 24;
-            g.fill(sx, top + 5, sx + 18, top + 13, is ? 0xFF2672BC : 0xFF3A454F);
-            g.fill(is ? sx + 11 : sx + 1, top + 6, is ? sx + 17 : sx + 7, top + 12, WHITE);
+            g.fill(sx, top + 4, sx + 18, top + 12, is ? 0xFF2672BC : 0xFF3A454F);
+            g.fill(is ? sx + 11 : sx + 1, top + 5, is ? sx + 17 : sx + 7, top + 11, WHITE);
         }, at -> action.run(), false, null));
         y += ROW + GAP;
     }
@@ -455,11 +515,11 @@ final class SidePanel {
         double[] value = {Math.max(0, Math.min(1, start))};
         content.add(new Element(id, PAD, y, INNER, ROW + 4, (g, x, top, w, hovered) -> {
             g.fill(x, top, x + w, top + ROW + 4, hovered ? HOVER : FIELD);
-            g.text(font, font.plainSubstrByWidth(words.get(), w - 10), x + 6, top + 4, WHITE);
-            g.fill(x + 6, top + 16, x + w - 6, top + 18, 0xFF3A454F);
+            g.text(font, font.plainSubstrByWidth(words.get(), w - 10), x + 6, top + 3, WHITE);
+            g.fill(x + 6, top + 14, x + w - 6, top + 16, 0xFF3A454F);
             int knob = x + 6 + (int) Math.round(value[0] * (w - 12));
-            g.fill(x + 6, top + 16, knob, top + 18, ACCENT);
-            g.fill(knob - 2, top + 13, knob + 2, top + 21, WHITE);
+            g.fill(x + 6, top + 14, knob, top + 16, ACCENT);
+            g.fill(knob - 2, top + 11, knob + 2, top + 19, WHITE);
         }, at -> {
             // The pointer counts on the track, which starts a little inside.
             value[0] = Math.max(0, Math.min(1, (at * INNER - 6) / (INNER - 12)));
@@ -486,17 +546,17 @@ final class SidePanel {
     private Element icon(String id, int x, int top, String symbol, String tip, Runnable action) {
         return new Element(id, x, top, 20, ROW, (g, at, ay, w, hovered) -> {
             g.fill(at, ay, at + w, ay + ROW, hovered ? HOVER : 0);
-            Icons.draw(g, symbol, at + 4, ay + 3);
+            Icons.draw(g, symbol, at + 4, ay + 2);
         }, f -> action.run(), false, tip);
     }
 
     private void label(GuiGraphicsExtractor g, String symbol, String words, int x, int top, int w, int color) {
         if (symbol == null) {
-            center(g, font.plainSubstrByWidth(words, w - 8), x, top + 5, w, color);
+            center(g, font.plainSubstrByWidth(words, w - 8), x, top + 4, w, color);
             return;
         }
-        Icons.draw(g, symbol, x + 6, top + 3);
-        g.text(font, font.plainSubstrByWidth(words, w - 28), x + 24, top + 5, color);
+        Icons.draw(g, symbol, x + 5, top + 2);
+        g.text(font, font.plainSubstrByWidth(words, w - 26), x + 22, top + 4, color);
     }
 
     private void center(GuiGraphicsExtractor g, String words, int x, int top, int w, int color) {
@@ -551,7 +611,7 @@ final class SidePanel {
             case SHARE -> "high_resolution_map_picture.panel.share";
             case SETTINGS -> "high_resolution_map_picture.panel.settings";
         });
-        g.text(font, title, section == Section.MENU ? PAD + 2 : PAD + 22, 8, WHITE);
+        g.text(font, title, section == Section.MENU ? PAD + 2 : PAD + 22, 7, WHITE);
         g.fill(PAD, HEADER - 3, WIDTH - PAD, HEADER - 2, 0xFF30404F);
         String tip = null;
         int bottom = HEADER + viewHeight();
@@ -592,6 +652,8 @@ final class SidePanel {
                 int top = scrolls ? HEADER + e.y() - scroll : e.y();
                 if (e.press() == null || !inside(e, mouseX, mouseY, top) || scrolls && (mouseY < HEADER || mouseY >= HEADER + viewHeight())) continue;
                 if (e.drag()) dragged = e;
+                // In the game log, so that "nothing happens when I click" can be looked up.
+                HighResMapClient.LOG.info("Map menu: {}", e.id());
                 AbstractWidget.playButtonClickSound(Minecraft.getInstance().getSoundManager());
                 e.press().accept((mouseX - e.x()) / e.w());
                 return true;
@@ -609,6 +671,7 @@ final class SidePanel {
     boolean release() {
         boolean was = dragged != null;
         dragged = null;
+        if (was) applyHeights();
         return was;
     }
 

@@ -77,8 +77,8 @@ final class ChunkScanner {
     void dimensionChanged(ClientLevel level) {
         String dim = level.dimension().identifier().toString();
         List<String> wanted = level.dimensionType().hasCeiling()
-                ? List.of(Names.roofLayer(dim), Names.belowLayer(dim, Settings.netherY))
-                : List.of(MapStore.folderName(dim));
+                ? List.of(Names.roofLayer(dim), HighResMapClient.netherLayer(dim))
+                : Settings.slice ? List.of(MapStore.folderName(dim), HighResMapClient.sliceLayer(dim)) : List.of(MapStore.folderName(dim));
         if (dim.equals(dimension) && wanted.equals(layers)) return;
         dimension = dim;
         layers = wanted;
@@ -189,7 +189,8 @@ final class ChunkScanner {
         for (int n = 0; n < layers.size(); n++) {
             Integer below = Names.belowY(layers.get(n));
             int upperLimit = below == null ? maxY : Math.min(maxY, below);
-            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, minY, maxY, full, previous == null ? null : previous[n + 1], recompute, surrounded);
+            Integer from = Names.fromY(layers.get(n));
+            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, from == null ? minY : Math.max(minY, from), maxY, full, previous == null ? null : previous[n + 1], recompute, surrounded);
             if (full || previous == null || previous[n + 1] != now[n + 1]) read = true;
         }
         state.put(p.pack(), now);

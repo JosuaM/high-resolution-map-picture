@@ -2,6 +2,8 @@ package io.github.josuam.highresmap.core;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Layers of a world and the file names of exported images.
@@ -30,12 +32,23 @@ public final class Names {
 
     public static boolean isRoof(String layer) { return plain(layer).endsWith(ROOF); }
 
-    /** The height of a layer below a ceiling, or {@code null} for every other layer. */
+    /** A layer that only looks between two heights; {@code from == null}: everything below {@code to}. */
+    public static String rangeLayer(String dimension, Integer from, int to) {
+        return from == null ? belowLayer(dimension, to) : MapStore.folderName(dimension) + "_y" + from + "to" + to;
+    }
+
+    private static final Pattern HEIGHTS = Pattern.compile("_y(?:(-?\\d{1,5})to)?(-?\\d{1,5})$");
+
+    /** The upper height of a layer with a height limit, or {@code null} for every other layer. */
     public static Integer belowY(String withMark) {
-        String layer = plain(withMark);
-        int at = layer.lastIndexOf("_y");
-        if (at < 0 || !layer.substring(at + 2).matches("-?\\d{1,5}")) return null;
-        return Integer.parseInt(layer.substring(at + 2));
+        Matcher m = HEIGHTS.matcher(plain(withMark));
+        return m.find() ? Integer.valueOf(m.group(2)) : null;
+    }
+
+    /** The lower height of such a layer, or {@code null} if it goes down to the bottom. */
+    public static Integer fromY(String withMark) {
+        Matcher m = HEIGHTS.matcher(plain(withMark));
+        return m.find() && m.group(1) != null ? Integer.valueOf(m.group(1)) : null;
     }
 
     /** The folder name of the dimension of a layer, without roof or height. */
@@ -61,7 +74,9 @@ public final class Names {
         String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return dimensionLabel(id) + "-roof";
         Integer y = belowY(id);
-        return dimensionLabel(id) + (y == null ? "" : "-y" + y);
+        if (y == null) return dimensionLabel(id);
+        Integer from = fromY(id);
+        return dimensionLabel(id) + "-y" + (from == null ? "" : from + "to") + y;
     }
 
     /** A name as typed by the player, made safe for a file name. May be empty. */

@@ -19,6 +19,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - In the map: drag with the left mouse button to move, scroll to zoom (close up you see the block textures), drag with the right mouse button to select a rectangle.
 - The icons on the left open a panel: **picture** (resolution, shadows, render, gallery), **areas** (saved rectangles, gaps, heights), **view** (which layer and dimension is shown), **sharing** (connect, share, position). The gear at the bottom holds the settings. Everything can be done there; the commands are optional.
 - Other players and you are shown with their heads.
+- **view** switches between the Nether roof and what is below it, and in other dimensions between the surface and a slice between two heights. Top and bottom are set with sliders. Slices are only recorded in your own map while chunks are loaded; nothing about them is shared.
 - "Render image" saves the rectangle as a PNG (default 128 pixels per block) with a `.json` file of the same name. With the shared map it includes what others have built.
 - **Gallery**: all rendered images in one list, with information, zoom and full screen.
 

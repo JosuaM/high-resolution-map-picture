@@ -56,6 +56,14 @@ public final class Settings {
     public static volatile int netherY = DEFAULT_NETHER_Y;
     /** Below a ceiling: show the roof instead of the ground below the height. */
     public static volatile boolean netherRoof;
+    /** Lower height of the layer below a ceiling; 0 = down to the bottom. */
+    public static volatile int netherFrom;
+    /**
+     * Height view where there is no ceiling: only the blocks from {@code sliceFrom} to {@code sliceTo}. Only for your own map in the
+     * game; what is shared with the website does not change.
+     */
+    public static volatile boolean slice;
+    public static volatile int sliceFrom = -64, sliceTo = 62;
     /** Name put in front of the image file name; may be empty. */
     public static volatile String name = "";
     /** The selected rectangle {x1, z1, x2, z2}, or {@code null}. */
@@ -112,6 +120,10 @@ public final class Settings {
         shadowLength = Math.max(10, Math.min(400, number(p, "shadowLength", DEFAULT_SHADOW_LENGTH)));
         netherY = Math.max(5, Math.min(127, number(p, "netherY", DEFAULT_NETHER_Y)));
         netherRoof = Boolean.parseBoolean(p.getProperty("netherRoof"));
+        netherFrom = Math.max(0, Math.min(126, number(p, "netherFrom", 0)));
+        slice = Boolean.parseBoolean(p.getProperty("slice"));
+        sliceFrom = Math.max(-2048, Math.min(2047, number(p, "sliceFrom", -64)));
+        sliceTo = Math.max(sliceFrom + 1, Math.min(2048, number(p, "sliceTo", 62)));
         name = p.getProperty("name", "");
         selection = area(p.getProperty("selection"));
         xaeroMap = p.getProperty(XaeroImport.MAP_SETTING, "");
@@ -172,6 +184,10 @@ public final class Settings {
         p.setProperty("shadowLength", Integer.toString(shadowLength));
         p.setProperty("netherY", Integer.toString(netherY));
         p.setProperty("netherRoof", Boolean.toString(netherRoof));
+        p.setProperty("netherFrom", Integer.toString(netherFrom));
+        p.setProperty("slice", Boolean.toString(slice));
+        p.setProperty("sliceFrom", Integer.toString(sliceFrom));
+        p.setProperty("sliceTo", Integer.toString(sliceTo));
         p.setProperty("name", name);
         p.setProperty("target", target);
         p.setProperty("hud", Boolean.toString(hud));
@@ -256,6 +272,8 @@ public final class Settings {
         shadowStrength = DEFAULT_SHADOW_STRENGTH;
         shadowLength = DEFAULT_SHADOW_LENGTH;
         netherY = DEFAULT_NETHER_Y;
+        netherFrom = 0;
+        slice = false;
         save();
     }
 

@@ -99,7 +99,7 @@ public final class MapScreen extends CompatScreen {
     }
 
     void showLayer(String layer) {
-        boolean netherView = Names.belowY(layer) != null || Names.isRoof(layer);
+        boolean netherView = Names.dimensionOf(layer).equals("minecraft_the_nether") && (Names.belowY(layer) != null || Names.isRoof(layer));
         if (netherView) { Settings.netherRoof = Names.isRoof(layer); Settings.save(); }
         String dimension = Names.dimensionOf(layer);
         if (!dimension.equals(centerDimension)) {
@@ -183,7 +183,7 @@ public final class MapScreen extends CompatScreen {
 
         MapTextures.newFrame();
         g.enableScissor(PANEL, 0, width, mapHeight);
-        int lod = zoom < 0.35 ? 4 : 1;
+        int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
         int n = Region.SIZE / lod;
         double left = screenToBlockX(PANEL), right = screenToBlockX(width);
         double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(mapHeight);
@@ -383,9 +383,14 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+        // The menu comes first: whatever else is laid over the screen (another mod, for example) must not swallow its clicks.
+        if (e.x() < PANEL && e.button() == 0 && panel.click(e.x(), e.y())) {
+            if (!(getFocused() instanceof EditBox box && box.isMouseOver(e.x(), e.y()))) setFocused(null);
+            return true;
+        }
         if (super.mouseClicked(e, doubleClick)) return true;
         setFocused(null); // a click elsewhere leaves a text field
-        if (e.x() < PANEL) return e.button() == 0 && panel.click(e.x(), e.y());
+        if (e.x() < PANEL) return false;
         if (e.y() >= height - BAR) return false;
         if (e.button() == 0 || e.button() == 2) { draggingMap = true; return true; } // left or middle button: move
         if (e.button() == 1) {
@@ -428,7 +433,9 @@ public final class MapScreen extends CompatScreen {
         if (x < PANEL) { panel.scroll(scrollY); return true; }
         if (y >= height - BAR) return false;
         double before = zoom;
-        zoom = Math.max(0.05, Math.min(48.0, zoom * Math.pow(1.25, scrollY)));
+        // As on the website: from the whole island (64 blocks per screen pixel) to 128 screen pixels per block, in the same steps.
+        double scale = Minecraft.getInstance().getWindow().getGuiScale();
+        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, zoom * Math.pow(1.32, scrollY)));
         // The block under the mouse stays under the mouse.
         double blockX = centerX + (x - middleX()) / before, blockZ = centerZ + (y - middleZ()) / before;
         centerX = blockX - (x - middleX()) / zoom;

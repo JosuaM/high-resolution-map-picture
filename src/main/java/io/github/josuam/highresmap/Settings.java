@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
 import java.io.IOException;
@@ -33,9 +34,16 @@ public final class Settings {
      * One of your areas: name, rectangle, resolution and layer of the map. {@code web}: it feeds your website. {@code world}:
      * the server or single-player world it belongs to; empty for all.
      */
-    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world) {
+    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world, Integer yMin, Integer yMax) {
+        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world) {
+            this(name, x1, z1, x2, z2, px, layer, web, world, null, null);
+        }
         public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) { this(name, x1, z1, x2, z2, px, layer, false, ""); }
-        Preset withWeb(boolean on) { return new Preset(name, x1, z1, x2, z2, px, layer, on, world); }
+        Preset withWeb(boolean on) { return new Preset(name, x1, z1, x2, z2, px, layer, on, world, yMin, yMax); }
+        /** A cross-section: only the blocks from {@code yMin} to {@code yMax} count in this area (both {@code null}: the surface). */
+        Preset withRange(Integer low, Integer high) { return new Preset(name, x1, z1, x2, z2, px, layer, web, world, low, high); }
+        /** Whether this area shows a cross-section instead of the surface. */
+        public boolean sliced() { return yMin != null && yMax != null; }
         /** An area without a world is for all of them, except the lobbies and side worlds of a server. */
         boolean in(String current) { return world.isEmpty() ? !current.startsWith(Worlds.OTHER) : world.equals(current); }
     }
@@ -136,9 +144,11 @@ public final class Settings {
             String key = "preset." + i + ".";
             int[] a = area(p.getProperty(key + "area"));
             if (a == null) continue;
+            int[] y = range(p.getProperty(key + "y"));
             result.add(new Preset(p.getProperty(key + "name", ""), a[0], a[1], a[2], a[3],
                     nearestResolution(number(p, key + "px", DEFAULT_PIXELS_PER_BLOCK)), p.getProperty(key + "layer", "minecraft_overworld"),
-                    Boolean.parseBoolean(p.getProperty(key + "web")), p.getProperty(key + "world", "")));
+                    Boolean.parseBoolean(p.getProperty(key + "web")), p.getProperty(key + "world", ""),
+                    y == null ? null : y[0], y == null ? null : y[1]));
         }
         return result;
     }
@@ -171,6 +181,7 @@ public final class Settings {
             p.setProperty(key + "layer", preset.layer());
             p.setProperty(key + "web", Boolean.toString(preset.web()));
             p.setProperty(key + "world", preset.world());
+            if (preset.sliced()) p.setProperty(key + "y", preset.yMin() + "," + preset.yMax());
         }
         try {
             Path file = file();
@@ -191,8 +202,9 @@ public final class Settings {
         for (int i = 0; i < presets.size(); i++) {
             Preset old = presets.get(i);
             if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || (preset.world().isEmpty() && !old.world().startsWith(Worlds.OTHER)))) {
-                // Saving an area again keeps its website switch.
-                presets.set(i, preset.withWeb(preset.web() || presets.get(i).web()));
+                // Saving an area again keeps its website switch and its height range.
+                Preset merged = preset.withWeb(preset.web() || old.web());
+                presets.set(i, merged.sliced() ? merged : merged.withRange(old.yMin(), old.yMax()));
                 save();
                 return;
             }
@@ -204,6 +216,33 @@ public final class Settings {
     public static synchronized void setPresetWeb(int index, boolean on) {
         if (index >= 0 && index < presets.size()) presets.set(index, presets.get(index).withWeb(on));
         save();
+    }
+
+    /**
+     * Gives the area a height range (a cross-section instead of the surface), or takes it away with {@code null}. Only the owner of
+     * the map should do this, and only where the server's rules allow it. Returns whether the area exists.
+     */
+    public static synchronized boolean setPresetRange(String name, String world, Integer low, Integer high) {
+        for (int i = 0; i < presets.size(); i++) {
+            Preset p = presets.get(i);
+            if (!p.name().equalsIgnoreCase(name) || !p.in(world)) continue;
+            presets.set(i, p.withRange(low, high));
+            save();
+            return true;
+        }
+        return false;
+    }
+
+    /** The heights {low, high} of the cross-section that applies to this chunk in this layer, or {@code null}: the surface counts. */
+    public static synchronized int[] slice(String world, String layer, int cx, int cz) {
+        for (Preset p : presets) {
+            if (!p.sliced() || layer.contains("nether") || !p.in(world) || !MapStore.folderName(p.layer()).equals(layer)) continue;
+            if (cx >= Math.floorDiv(Math.min(p.x1(), p.x2()), 16) && cx <= Math.floorDiv(Math.max(p.x1(), p.x2()), 16)
+                    && cz >= Math.floorDiv(Math.min(p.z1(), p.z2()), 16) && cz <= Math.floorDiv(Math.max(p.z1(), p.z2()), 16)) {
+                return new int[] {p.yMin(), p.yMax()};
+            }
+        }
+        return null;
     }
 
     public static synchronized void removePreset(int index) {
@@ -218,6 +257,19 @@ public final class Settings {
         shadowLength = DEFAULT_SHADOW_LENGTH;
         netherY = DEFAULT_NETHER_Y;
         save();
+    }
+
+    /** "62,176": the two heights of a cross-section, lower first; {@code null} if it is not that. */
+    private static int[] range(String value) {
+        if (value == null) return null;
+        String[] parts = value.split(",");
+        if (parts.length != 2) return null;
+        try {
+            int low = Integer.parseInt(parts[0].trim()), high = Integer.parseInt(parts[1].trim());
+            return low <= high ? new int[] {low, high} : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static int[] area(String value) {

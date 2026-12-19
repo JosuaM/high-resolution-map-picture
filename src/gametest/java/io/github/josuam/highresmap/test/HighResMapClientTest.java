@@ -10,6 +10,7 @@ import io.github.josuam.highresmap.KeyMemory;
 import io.github.josuam.highresmap.AreasScreen;
 import io.github.josuam.highresmap.GalleryScreen;
 import io.github.josuam.highresmap.core.ImageRenderer;
+import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Textures;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -137,6 +138,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
             checkRenderWhileLive(ctx, pos, problems);
             checkRenderCommandLayer(ctx, pos, problems);
+            checkCrossSection(ctx, world, pos, problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             ctx.setScreen(() -> new SettingsScreen(null));
             ctx.waitTicks(20);
@@ -430,6 +432,38 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
         });
         ctx.waitFor(mc -> !HighResMapClient.rendering, 1200);
+    }
+
+    /** An area with a height range records what lies between the two heights, not the roof above; "off" brings the surface back. */
+    private static void checkCrossSection(ClientGameTestContext ctx, TestSingleplayerContext world, int[] pos, java.util.List<String> problems) {
+        var presets = java.util.List.copyOf(Settings.presets);
+        int x = pos[0] + 4, z = pos[1] + 4;
+        world.getServer().runCommand("setblock " + x + " -55 " + z + " minecraft:gold_block");
+        world.getServer().runCommand("setblock " + x + " -40 " + z + " minecraft:diamond_block");
+        ctx.waitFor(mc -> heightAt(x, z) == -40, 1200);
+        ctx.runOnClient(mc -> {
+            Settings.presets.clear();
+            Settings.presets.add(new Settings.Preset("Cave", x - 2, z - 2, x + 2, z + 2, 4, "minecraft_overworld"));
+            mc.player.connection.sendCommand("map height \"Cave\" -61 -50");
+        });
+        ctx.waitTicks(600);
+        int cut = ctx.computeOnClient(mc -> heightAt(x, z));
+        if (cut != -55) problems.add("The cross-section did not look below the roof: height " + cut);
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map height \"Cave\" off"));
+        ctx.waitTicks(600);
+        int surface = ctx.computeOnClient(mc -> heightAt(x, z));
+        if (surface != -40) problems.add("Without a range the surface did not come back: height " + surface);
+        world.getServer().runCommand("setblock " + x + " -55 " + z + " minecraft:air");
+        world.getServer().runCommand("setblock " + x + " -40 " + z + " minecraft:air");
+        Settings.presets.clear();
+        Settings.presets.addAll(presets);
+        Settings.save();
+    }
+
+    /** Height of the covering block recorded in this column of the Overworld. */
+    private static int heightAt(int x, int z) {
+        var region = HighResMapClient.store().region("minecraft_overworld", Math.floorDiv(x, 512), Math.floorDiv(z, 512), false);
+        return region == null ? Integer.MIN_VALUE : region.height[Region.LAYERS - 1][Region.index(x, z)];
     }
 
     private static void checkRender(ClientGameTestContext ctx, ImageRenderer.Request request, int expectedWidth, int expectedHeight) {

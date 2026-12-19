@@ -1,3 +1,5 @@
+0.8.10: An area can show a cross-section between two heights instead of the surface (/map height), for example a base inside a cave. Never in the Nether, which is always seen from above.
+
 0.8.9: Live update is faster (a placed block is written after a few seconds instead of up to 20) and remembers exactly which blocks changed, so an uploader only has to send those.
 
 - Joining a world no longer prepares the Xaero import. That happens only when you press the import button, and the import then starts by itself.

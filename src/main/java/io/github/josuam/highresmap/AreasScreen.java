@@ -231,7 +231,7 @@ public final class AreasScreen extends CompatScreen {
             if (index >= Settings.presets.size()) break;
             Settings.Preset p = Settings.presets.get(index);
             int y = listTop + n * ROW, room = w - (Settings.webEnabled ? 188 : 130);
-            g.text(font, font.plainSubstrByWidth(p.name() + "  (" + Website.dimension(p.layer()) + ")", room), x, y + 2, 0xFFFFFFFF);
+            g.text(font, font.plainSubstrByWidth(p.name() + "  (" + Website.dimension(p.layer()) + (p.sliced() ? ", Y " + p.yMin() + "…" + p.yMax() : "") + ")", room), x, y + 2, 0xFFFFFFFF);
             Long last = newest.get(p.name());
             String detail = last == null ? "X " + p.x1() + "…" + p.x2() + " Z " + p.z1() + "…" + p.z2()
                     : last == 0 ? Component.translatable("high_resolution_map_picture.areas.never").getString()

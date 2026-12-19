@@ -218,14 +218,34 @@ final class ChunkScanner {
         // Colours come from the biome itself, unblended; the renderer blends them (see core/Tints).
         BlockAndTintGetter biomeColors = BiomeColors.of(level, p, surrounded);
 
+        // An area with a height range (set by the owner of the map, not the usual rule) is a cross-section: only the blocks from its
+        // lower to its upper height count, as if the roof above were taken off.
+        int[] cut = Settings.slice(HighResMapClient.worldKey(), layerId, p.x(), p.z());
+        if (cut != null) {
+            upperLimit = Math.min(upperLimit, cut[1]);
+            minY = Math.max(minY, cut[0]);
+        }
+
         // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
+        // In a cross-section the first block below the upper height counts instead (what is above is cut away).
         long fingerprint = 1125899906842597L;
+        if (cut != null) fingerprint = fingerprint * 31 + cut[0] * 1000L + cut[1];
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int start = Math.min(upperLimit, Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz)));
-                pos.set(p.x() * 16 + lx, Math.max(minY, start - 1), p.z() * 16 + lz);
-                fingerprint = fingerprint * 31 + start;
-                fingerprint = fingerprint * 31 + chunk.getBlockState(pos).hashCode();
+                int top = Math.max(minY, start - 1);
+                pos.set(p.x() * 16 + lx, top, p.z() * 16 + lz);
+                BlockState first = chunk.getBlockState(pos);
+                if (cut != null) {
+                    while (top > minY && first.isAir()) {
+                        pos.setY(--top);
+                        first = chunk.getBlockState(pos);
+                    }
+                    fingerprint = fingerprint * 31 + top;
+                } else {
+                    fingerprint = fingerprint * 31 + start;
+                }
+                fingerprint = fingerprint * 31 + first.hashCode();
             }
         }
         Region region = store.region(layerId, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);

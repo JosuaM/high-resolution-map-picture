@@ -2,6 +2,7 @@ package io.github.josuam.highresmap;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
@@ -107,6 +108,13 @@ public final class HighResMapClient implements ClientModInitializer {
                         .then(ClientCommands.literal("world")
                                 .then(ClientCommands.literal("main").executes(ctx -> chooseWorld(false)))
                                 .then(ClientCommands.literal("own").executes(ctx -> chooseWorld(true))))
+                        .then(ClientCommands.literal("height")
+                                .then(ClientCommands.argument("area", StringArgumentType.string())
+                                        .then(ClientCommands.literal("off").executes(ctx -> heightCommand(ctx, null, null)))
+                                        .then(ClientCommands.argument("from", IntegerArgumentType.integer(-2048, 2048))
+                                                .then(ClientCommands.argument("to", IntegerArgumentType.integer(-2048, 2048))
+                                                        .executes(ctx -> heightCommand(ctx, IntegerArgumentType.getInteger(ctx, "from"),
+                                                                IntegerArgumentType.getInteger(ctx, "to")))))))
                         .then(ClientCommands.literal("render")
                                 .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
                                         .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
@@ -124,6 +132,28 @@ public final class HighResMapClient implements ClientModInitializer {
     static String worldKey() { return worldKey; }
 
     /** {@code /map world main|own}: for when the mod took the lobby for your world, or your world for a lobby. */
+    /**
+     * {@code /map height "<area>" <from> <to>} makes one of your areas a cross-section (only the blocks from Y from to Y to count,
+     * for example a base in a cave); {@code off} brings the surface back. This differs from the usual rule of "what you see from above":
+     * only for your own map, and only where the server allows it. The area is read again from the next scan.
+     */
+    private static int heightCommand(CommandContext<?> ctx, Integer from, Integer to) {
+        String name = StringArgumentType.getString(ctx, "area");
+        if (from != null && from > to) {
+            Integer swap = from;
+            from = to;
+            to = swap;
+        }
+        if (!Settings.setPresetRange(name, worldKey, from, to)) {
+            chat(Component.translatable("high_resolution_map_picture.msg.height_unknown", name));
+            return 0;
+        }
+        chat(Component.translatable("high_resolution_map_picture.msg.prefixed", from == null
+                ? Component.translatable("high_resolution_map_picture.msg.height_off", name)
+                : Component.translatable("high_resolution_map_picture.msg.height_on", name, from, to)));
+        return 1;
+    }
+
     private static int chooseWorld(boolean own) {
         if (!WorldGuard.choose(own)) {
             chat(Component.translatable("high_resolution_map_picture.msg.only_on_servers"));

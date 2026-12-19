@@ -153,7 +153,6 @@ final class SidePanel {
             else if (Settings.selection != null) HighResMapClient.startRender(screen.request());
         }, false, null));
         y += ROW + 2 + GAP;
-        paragraph(() -> HighResMapClient.renderLine().getString(), () -> HighResMapClient.rendering ? 0xFFFFD060 : HighResMapClient.renderFailed ? BAD : GOOD, 3);
         button("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(screen)), null);
         button("folder", "folder", "high_resolution_map_picture.button.folder", HighResMapClient::openExportFolder, null);
     }
@@ -211,7 +210,6 @@ final class SidePanel {
                 screen.rebuild();
             });
         }
-        paragraph(() -> HighResMapClient.renderLine().getString(), () -> HighResMapClient.renderFailed ? BAD : GOOD, 3);
     }
 
     private void area(Settings.Preset p) {

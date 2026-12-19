@@ -163,6 +163,7 @@ public final class Settings {
     public static synchronized void save() {
         Properties p = new Properties();
         p.setProperty("version", Integer.toString(VERSION));
+        p.setProperty("enabled", Boolean.toString(enabled));
         p.setProperty("view", Boolean.toString(view));
         p.setProperty("network", Boolean.toString(network));
         p.setProperty(XaeroImport.MAP_SETTING, xaeroMap);

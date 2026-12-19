@@ -17,23 +17,29 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 
 - Press **K** (rebindable) or type `/map`. The first time it asks whether to switch the map on. Without it the mod only shares.
 - In the map: drag with the left mouse button to move, scroll to zoom (close up you see the block textures), drag with the right mouse button to select a rectangle.
-- The buttons along the top switch between all recorded layers (Overworld, Nether below your height, Nether roof, End, modded dimensions).
+- The icons on the left open a panel: **picture** (resolution, shadows, render, gallery), **areas** (saved rectangles, gaps, heights), **view** (which layer and dimension is shown), **sharing** (connect, share, position). The gear at the bottom holds the settings. Everything can be done there; the commands are optional.
+- Other players and you are shown with their heads.
 - "Render image" saves the rectangle as a PNG (default 128 pixels per block) with a `.json` file of the same name. With the shared map it includes what others have built.
 - **Gallery**: all rendered images in one list, with information, zoom and full screen.
 
 | Command | What it does |
 |---|---|
+| `/map` | open the map |
+| `/map help` | all commands |
+| `/map on`/`off` | the whole mod: off records, shows and sends nothing |
 | `/map connect <line>` | enter the line of a map and start sharing |
 | `/map share on`/`off` | sharing |
 | `/map position on`/`off` | whether others see where you are |
 | `/map status` | whether sharing is running, and if not, why |
+| `/map reset` | forget the line and start the mod afresh |
+| `/map picture` | the image settings; `settings`, `gallery`, `folder`, `render x1 z1 x2 z2 [px]` |
+| `/map area` | your areas; `gaps on [area]`/`off`, `height <area> <from> <to>`/`off`, `age on`/`off` |
 | `/map view on`/`off` | the map in the game |
-| `/map gaps on [area]`/`off` | red walls and a beacon at chunks you have never seen |
-| `/map age on`/`off` | how long ago each part was seen |
-| `/map network` | a small diagram of what the mod sends and loads |
 | `/map world` | what this world is called for the map (`main`/`own` if two worlds share an address) |
-| `/map height <area> <from> <to>` | show a cross-section instead of the surface in one of your areas |
-| `/map render x1 z1 x2 z2 [px]`, `/map folder`, `/map settings`, `/map reset` | images, settings, forget the line |
+| `/map network` | a small diagram of what the mod sends and loads |
+| `/map settings` | the settings |
+
+An incomplete or unknown command is answered by the mod with the matching help.
 
 ## What it records
 

@@ -1,11 +1,11 @@
 package io.github.josuam.highresmap.test;
 
 import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.EnableScreen;
 import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SettingsScreen;
-import io.github.josuam.highresmap.ErrorsScreen;
 import io.github.josuam.highresmap.KeyMemory;
 import io.github.josuam.highresmap.AreasScreen;
 import io.github.josuam.highresmap.GalleryScreen;
@@ -24,6 +24,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContex
 public class HighResMapClientTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext ctx) {
+        if (System.getProperty("hrmp.mapOnly") != null) return;
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
             var server = world.getServer();
             // A small scene: sand patch, pond, brick house, tree made of wood and leaves.
@@ -48,7 +49,16 @@ public class HighResMapClientTest implements FabricClientGameTest {
             server.runCommand("execute as @p at @s run fill ~-12 ~ ~0 ~-5 ~ ~0 minecraft:torch");
             server.runCommand("execute as @p at @s run fill ~-12 ~-1 ~1 ~-5 ~-1 ~1 minecraft:farmland[moisture=7]");
             server.runCommand("execute as @p at @s run fill ~-12 ~ ~1 ~-5 ~ ~1 minecraft:wheat[age=7]");
+            // The map is off until you say yes: nothing is recorded, and opening it asks.
+            ctx.runOnClient(mc -> mc.player.connection.sendCommand("map view off"));
             ctx.waitTicks(40);
+            if (HighResMapClient.store() != null) throw new AssertionError("The map records although it is off");
+            ctx.runOnClient(mc -> mc.player.connection.sendCommand("map"));
+            ctx.waitForScreen(EnableScreen.class);
+            ctx.waitTicks(5);
+            ctx.takeScreenshot("map-enable");
+            ctx.setScreen(() -> null);
+            ctx.runOnClient(mc -> mc.player.connection.sendCommand("map view on"));
             ctx.waitFor(mc -> HighResMapClient.scannedChunks() >= 20, 1200);
             ctx.waitTicks(80);
 
@@ -129,14 +139,11 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
             ctx.setScreen(() -> null);
             java.util.List<String> problems = new java.util.ArrayList<>();
-            checkChangedColumns(problems);
             checkHeightSlider(ctx, problems);
             checkPresetsOfTwoWorlds(problems);
-            checkQueueWhileWriting(problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
-            checkRenderWhileLive(ctx, pos, problems);
             checkRenderCommandLayer(ctx, pos, problems);
             checkCrossSection(ctx, world, pos, problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
@@ -150,20 +157,17 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 int[] stone = Textures.readSquare(HighResMapClient.store().textureFile("minecraft/block/stone"), new int[1]);
                 int average = Textures.averageColor(stone) & 255;
                 if (average < 110 || average > 140) throw new AssertionError("Stone is too bright or dark: " + average);
-                // Website coupling: an area of your own, tiles in the folder, the answer of an uploader.
+                // A goal area with unseen parts.
                 Settings.presets.clear();
-                Settings.webEnabled = true;
-                Settings.presets.add(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld", true, ""));
-                Settings.presets.add(new Settings.Preset("Big goal", pos[0] - 100, pos[1] - 100, pos[0] + 900, pos[1] + 100, 16, "minecraft_overworld", false, ""));
-                Settings.target = "Big goal";
-                Settings.webLive = true;
+                Settings.presets.add(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld"));
+                Settings.presets.add(new Settings.Preset("Big goal", pos[0] - 100, pos[1] - 100, pos[0] + 900, pos[1] + 100, 16, "minecraft_overworld"));
                 Settings.save();
-                Path web = HighResMapClient.exportFolder().getParent().resolve("web");
-                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map web"));
-                ctx.waitFor(mc -> !HighResMapClient.rendering && Files.isDirectory(web.resolve("outbox")), 1200);
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map gaps on big goal"));
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map network on"));
                 ctx.waitTicks(100);
-                ctx.takeScreenshot("hud-live-target");
-                checkOneBlockLive(ctx, world, web, pos);
+                if (!Settings.target.equals("Big goal")) throw new AssertionError("/map gaps did not choose the area: " + Settings.target);
+                ctx.takeScreenshot("hud-target");
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map network off"));
                 // The red walls in the world: look east into the unseen part of the target area.
                 world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
                 ctx.waitTicks(100);
@@ -176,23 +180,6 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 } catch (IOException e) {
                     throw new AssertionError(e);
                 }
-                Files.writeString(web.resolve("status.json"),
-                        "{\"state\":\"uploading\",\"percent\":63,\"time\":" + (System.currentTimeMillis() / 1000 + 5) + "}");
-                ctx.waitTicks(100);
-                ctx.takeScreenshot("hud-upload-percent");
-                // A failure is shown for a few seconds only; the history in the settings keeps it.
-                Files.writeString(web.resolve("status.json"), "{\"state\":\"failed\",\"message\":\"Cloudflare is not reachable: network error, only part of the files arrived\",\"time\":" + (System.currentTimeMillis() / 1000) + "}");
-                ctx.waitTicks(60);
-                ctx.takeScreenshot("hud-failed");
-                ctx.waitTicks(200);
-                ctx.takeScreenshot("hud-failed-gone");
-                ctx.setScreen(() -> new SettingsScreen(null));
-                ctx.waitTicks(20);
-                ctx.takeScreenshot("settings-with-errors");
-                ctx.setScreen(() -> new ErrorsScreen(null));
-                ctx.waitTicks(20);
-                ctx.takeScreenshot("errors");
-                ctx.setScreen(() -> null);
                 // A chosen key is noted and comes back when a profile falls back to K.
                 var key = ctx.computeOnClient(mc -> java.util.Arrays.stream(mc.options.keyMappings)
                         .filter(k -> k.getName().equals("key.high_resolution_map_picture.open")).findFirst().orElseThrow());
@@ -207,9 +194,6 @@ public class HighResMapClientTest implements FabricClientGameTest {
                     return restored;
                 });
                 if (!back.equals("key.keyboard.j")) throw new AssertionError("The chosen key did not come back: " + back);
-                Files.writeString(web.resolve("status.json"),
-                        "{\"state\":\"done\",\"time\":" + (System.currentTimeMillis() / 1000 + 5) + ",\"tiles\":9}");
-                ctx.waitTicks(100);
                 ctx.setScreen(() -> new AreasScreen(null));
                 ctx.waitTicks(40);
                 ctx.takeScreenshot("areas");
@@ -221,8 +205,6 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 ctx.waitTicks(60);
                 ctx.takeScreenshot("map-target-age");
                 Settings.ageView = false;
-                Settings.webEnabled = false;
-                Settings.webLive = false;
                 Settings.target = "";
                 Settings.save();
                 ctx.setScreen(() -> null);
@@ -235,6 +217,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
 
     /** Two different worlds behind the same server address (an island and its lobby) get a map each. */
     private static void checkLobby(ClientGameTestContext ctx) {
+        Settings.view = true;
         java.util.Properties island = new java.util.Properties();
         island.setProperty("level-seed", "1234");
         island.setProperty("gamemode", "creative");
@@ -337,71 +320,17 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.waitTicks(10);
     }
 
-    /** An area with the same name on another server is another area, and never inherits the website switch. */
+    /** An area with the same name on another server is another area. */
     private static void checkPresetsOfTwoWorlds(java.util.List<String> problems) {
         var before = java.util.List.copyOf(Settings.presets);
         Settings.presets.clear();
-        Settings.putPreset(new Settings.Preset("Spawn", 0, 0, 100, 100, 16, "minecraft_overworld", true, "server_island"));
-        Settings.putPreset(new Settings.Preset("Spawn", 5000, 5000, 5100, 5100, 16, "minecraft_overworld", false, "server_other"));
+        Settings.putPreset(new Settings.Preset("Spawn", 0, 0, 100, 100, 16, "minecraft_overworld", "server_island"));
+        Settings.putPreset(new Settings.Preset("Spawn", 5000, 5000, 5100, 5100, 16, "minecraft_overworld", "server_other"));
         var island = Settings.presets.stream().filter(p -> p.world().equals("server_island")).findFirst().orElse(null);
         var other = Settings.presets.stream().filter(p -> p.world().equals("server_other")).findFirst().orElse(null);
-        if (island == null || island.x2() != 100 || !island.web()) problems.add("The area of the first server was overwritten: " + Settings.presets);
-        if (other != null && other.web()) problems.add("The area of the other server feeds the website without being asked: " + other);
+        if (island == null || island.x2() != 100 || other == null) problems.add("The area of the first server was overwritten: " + Settings.presets);
         Settings.presets.clear();
         Settings.presets.addAll(before);
-        Settings.save();
-    }
-
-    /** Chunks that are being written right now are still waiting if the game is closed before they are done. */
-    private static void checkQueueWhileWriting(java.util.List<String> problems) {
-        try {
-            Path file = Files.createTempDirectory("hrmp-queue").resolve("pending.txt");
-            Files.writeString(file, "minecraft_overworld 42\n");
-            Class<?> type = Class.forName("io.github.josuam.highresmap.WebQueue");
-            var create = type.getDeclaredConstructor(Path.class);
-            create.setAccessible(true);
-            Object queue = create.newInstance(file);
-            var take = type.getDeclaredMethod("take");
-            var save = type.getDeclaredMethod("save");
-            take.setAccessible(true);
-            save.setAccessible(true);
-            take.invoke(queue);
-            save.invoke(queue);
-            if (!Files.readString(file).contains("42")) problems.add("Chunks of a running website update are lost when the game closes");
-        } catch (IOException | ReflectiveOperationException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    /** The quiet live update in the background does not stand in the way of an image, and is not what "Cancel" stops. */
-    private static void checkRenderWhileLive(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
-        var presets = java.util.List.copyOf(Settings.presets);
-        ctx.runOnClient(mc -> {
-            try {
-            Settings.webEnabled = true;
-            Settings.presets.clear();
-            Settings.presets.add(new Settings.Preset("Live", pos[0] - 8, pos[1] - 8, pos[0] + 8, pos[1] + 8, 1, "minecraft_overworld", true, ""));
-            HighResMapClient.lastExport = null;
-            HighResMapClient.renderFailed = false;
-            var store = HighResMapClient.store();
-            // While this thread holds the map, the background update stands still in its first step (saving the map).
-            synchronized (store) {
-                var live = HighResMapClient.class.getDeclaredMethod("runWebUpdate", boolean.class);
-                live.setAccessible(true);
-                live.invoke(null, false);
-                if (HighResMapClient.rendering) problems.add("The live update counts as a running image: Cancel would stop it");
-                HighResMapClient.startRender(new ImageRenderer.Request(pos[0] - 3, pos[1] - 3, pos[0] + 3, pos[1] + 3, 3, 40));
-            }
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
-            }
-        });
-        ctx.waitTicks(200);
-        if (HighResMapClient.lastExport == null) problems.add("No image could be rendered while the live update was running");
-        ctx.waitFor(mc -> !HighResMapClient.rendering, 1200);
-        Settings.webEnabled = false;
-        Settings.presets.clear();
-        Settings.presets.addAll(presets);
         Settings.save();
     }
 
@@ -485,102 +414,5 @@ public class HighResMapClientTest implements FabricClientGameTest {
         } catch (IOException e) {
             throw new AssertionError(e);
         }
-    }
-
-    /** One placed block reaches the outbox within a few seconds, marked as exactly one changed column. */
-    private static void checkOneBlockLive(ClientGameTestContext ctx, TestSingleplayerContext world, Path web, int[] pos) {
-        ctx.waitTicks(400);
-        Path outbox = web.resolve("outbox");
-        for (Path old : packets(outbox)) deleteAll(old);
-        int x = pos[0] + 3, z = pos[1] + 5;
-        world.getServer().runCommand("setblock " + x + " 190 " + z + " minecraft:gold_block");
-        int[] ticks = {0};
-        // Other things in the world may change too; what counts is the packet that names the placed column.
-        ctx.waitFor(mc -> {
-            ticks[0]++;
-            for (Path packet : packets(outbox)) if (namesColumn(packet, x, z)) return true;
-            return false;
-        }, 600);
-        System.out.println("[hrmp] one block reached the outbox after " + ticks[0] + " ticks");
-        if (ticks[0] > 200) throw new AssertionError("A placed block took " + ticks[0] + " ticks to reach the outbox");
-    }
-
-    private static boolean namesColumn(Path packet, int x, int z) {
-        Path columns = packet.resolve("overworld").resolve("spalten.bin");
-        if (!Files.isRegularFile(columns)) return false;
-        try (var in = new java.util.zip.GZIPInputStream(Files.newInputStream(columns))) {
-            java.nio.ByteBuffer data = java.nio.ByteBuffer.wrap(in.readAllBytes());
-            while (data.hasRemaining()) {
-                int cx = data.getInt(), cz = data.getInt();
-                byte[] mask = new byte[32];
-                data.get(mask);
-                int set = 0;
-                for (byte b : mask) set += Integer.bitCount(b & 255);
-                int bit = (z & 15) * 16 + (x & 15);
-                if (cx == (x >> 4) && cz == (z >> 4) && (mask[bit >> 3] >> (bit & 7) & 1) == 1) {
-                    if (set > 3) throw new AssertionError("One placed block marked " + set + " columns");
-                    return true;
-                }
-            }
-        } catch (IOException e) {
-            return false;
-        }
-        return false;
-    }
-
-    private static java.util.List<Path> packets(Path outbox) {
-        if (!Files.isDirectory(outbox)) return java.util.List.of();
-        try (var all = Files.list(outbox)) {
-            return all.filter(p -> Files.isRegularFile(p.resolve("ready.json"))).sorted().toList();
-        } catch (IOException e) {
-            return java.util.List.of();
-        }
-    }
-
-    private static void deleteAll(Path folder) {
-        try (var all = Files.walk(folder)) {
-            all.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
-        } catch (IOException e) {
-            throw new AssertionError(e);
-        }
-    }
-
-    /** Changed columns survive a restart, a failed update and are read by no older format. */
-    private static void checkChangedColumns(java.util.List<String> problems) {
-        try {
-            Path dir = Files.createTempDirectory("hrmp-columns");
-            Path file = dir.resolve("pending.txt");
-            var areas = java.util.List.of(new io.github.josuam.highresmap.core.WebExport.Area("t", "overworld", 0, 0, 15, 15));
-            long key = io.github.josuam.highresmap.core.ImageRenderer.chunkKey(0, 0);
-            var make = Class.forName("io.github.josuam.highresmap.WebQueue").getDeclaredConstructor(Path.class);
-            make.setAccessible(true);
-            Object queue = make.newInstance(file);
-            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {1, 0, 0, 0});
-            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {4, 0, 0, 0});
-            Object taken = call(queue, "take");
-            call(queue, "add", areas, "minecraft_overworld", 0, 0, new long[] {8, 0, 0, 0});
-            call(queue, "giveBack", taken);
-            call(queue, "save");
-            if (!Files.readAllLines(file).equals(java.util.List.of("minecraft_overworld " + key))) problems.add("The queue file changed its format: " + Files.readAllLines(file));
-            Object again = make.newInstance(file);
-            call(again, "take");
-            @SuppressWarnings("unchecked")
-            var masks = (java.util.Map<String, java.util.Map<Long, long[]>>) call(again, "takenColumns");
-            long[] mask = masks.getOrDefault("minecraft_overworld", java.util.Map.of()).get(key);
-            if (mask == null || mask[0] != 13) problems.add("Changed columns were lost: " + (mask == null ? "none" : mask[0]));
-            deleteAll(dir);
-        } catch (ReflectiveOperationException | IOException e) {
-            problems.add("Changed columns: " + e);
-        }
-    }
-
-    private static Object call(Object target, String name, Object... args) throws ReflectiveOperationException {
-        for (var m : target.getClass().getDeclaredMethods()) {
-            if (m.getName().equals(name) && m.getParameterCount() == args.length) {
-                m.setAccessible(true);
-                return m.invoke(target, args);
-            }
-        }
-        throw new NoSuchMethodException(name);
     }
 }

@@ -13,6 +13,8 @@ import javax.imageio.ImageIO;
  */
 public final class SelfTest {
     public static void main(String[] args) throws Exception {
+        // Sharing first: it ends the program by itself if something fails.
+        io.github.josuam.highresmap.share.core.SelfTest.main(args);
         Path folder = Path.of(args.length > 0 ? args[0] : "selftest");
         Files.createDirectories(folder);
         MapStore store = new MapStore(folder.resolve("world"), 8);
@@ -119,38 +121,10 @@ public final class SelfTest {
         if (!reloaded.tileFileExists("minecraft:overworld", 0, 0) || reloaded.tileFileExists("minecraft:overworld", 77, 77)) {
             throw new IllegalStateException("tileFileExists is wrong");
         }
-        // The history of failures: a broken line costs only itself, a new entry never throws the old ones away.
-        Path history = folder.resolve("test-errors.txt");
-        Files.deleteIfExists(history);
-        Files.write(history, java.util.List.of("100\tfirst", "no number\there", "garbage", "200\tsecond"), java.nio.charset.StandardCharsets.UTF_8);
-        if (FailureLog.read(history).size() != 2) throw new IllegalStateException("A broken line must be skipped, not the file");
-        if (!FailureLog.add(history, 300, "third\nline", 50) || !FailureLog.add(history, 300, "again", 50)) throw new IllegalStateException("Failure not written");
-        var failures = FailureLog.read(history);
-        if (failures.size() != 3 || failures.get(0).time() != 300 || failures.get(2).time() != 200 || failures.get(0).message().contains("\n")) {
-            throw new IllegalStateException("The failure history is wrong: " + failures);
-        }
-        Files.write(history, new byte[] {'1', '\t', (byte) 0xFF, (byte) 0xFE, '\n'});
-        if (FailureLog.read(history).size() != 1) throw new IllegalStateException("Wrong bytes must not hide the history");
-        Files.deleteIfExists(history);
         int[] overview = Overview.colors(loaded, reloaded.palette);
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);
         ImageIO.write(overviewImage, "png", folder.resolve("test-overview.png").toFile());
-        // Website tiles: the first update writes all chunks, the second nothing, a change only what it touches.
-        java.util.List<WebExport.Area> areas = java.util.List.of(new WebExport.Area("test", "overworld", 0, 0, 159, 159));
-        java.util.Map<String, java.util.Set<Long>> chunks = WebExport.recorded(reloaded, areas);
-        Path web = folder.resolve("web-" + System.nanoTime());
-        int first = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null);
-        if (first != 100) throw new IllegalStateException("Expected 100 tiles, got " + first);
-        if (WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null) != 0) throw new IllegalStateException("Unchanged tiles were written again");
-        loaded.set(Region.index(30, 30), new short[] {0, 0, (short) bricks}, new short[] {0, 0, 70}, new int[] {0xFFFFFF, 0xFFFFFF, 0xFFFFFF});
-        reloaded.saveAll(); // the mod saves before every update
-        int changed = WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null);
-        if (changed < 1 || changed > 16) throw new IllegalStateException("A single block changed " + changed + " tiles");
-        // Another colour alone is not a change for the website.
-        loaded.set(Region.index(30, 30), new short[] {0, 0, (short) bricks}, new short[] {0, 0, 70}, new int[] {0xFFFFFF, 0xFFFFFF, 0x123456});
-        reloaded.saveAll();
-        if (WebExport.update(reloaded, web, "server_test", areas, chunks, 40, 100, false, null) != 0) throw new IllegalStateException("A colour change alone was written");
         // Biome colours are blended when drawing: a hard edge becomes a smooth one, plain blocks stay untouched.
         Region biome = new Region(5, 5);
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
@@ -176,10 +150,6 @@ public final class SelfTest {
         expect(Names.fileName("Base_Overworld", "w", Names.belowLayer("minecraft:the_nether", 70), new ImageRenderer.Request(1, 2, 3, 4, 8, 0),
                 java.time.LocalDateTime.of(2026, 1, 2, 3, 4, 5)), "Base_Overworld__nether-y70__x1_z2_x3_z4__8px__2026-01-02_03.04.05.png");
         expect(Names.label(Names.roofLayer("minecraft:the_nether")), "nether-roof");
-        // The website shows the Nether from above its roof, also for an area saved while a lower height was shown.
-        expect(WebExport.dimensionOf(Names.roofLayer("minecraft:the_nether")), "nether");
-        expect(WebExport.dimensionOf(Names.belowLayer("minecraft:the_nether", 70)), "nether-below");
-        expect(WebExport.areaDimension(Names.belowLayer("minecraft:the_nether", 70)), "nether");
         expect(Names.dimensionOf("minecraft_the_nether_y-10"), "minecraft_the_nether");
         // A flat face is drawn where it is; upright faces are drawn leaning to the north.
         int[] red = new int[256];
@@ -290,7 +260,74 @@ public final class SelfTest {
         expect(String.valueOf(remembered.decide(nether, main.apply(0, 0), true)), "server_x");
         expect(String.valueOf(remembered.decide("minecraft:overworld|63|-64|384|9000,9000", main.apply(0, 0), true)), "other_server_x_3");
 
+        sharedMap(folder);
+
         System.out.println("Self test passed: " + folder.toAbsolutePath());
+    }
+
+    /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
+    private static void sharedMap(Path folder) throws Exception {
+        int n = 3 * SharedFormat.CELLS;
+        java.nio.ByteBuffer base = little(8 * n);
+        base.putChar(2 * (2 * SharedFormat.CELLS + 5), (char) 7);                       // ground block 7 in column 5
+        base.putShort(2 * n + 2 * (2 * SharedFormat.CELLS + 5), (short) 64);
+        SharedFormat.Tile tile = SharedFormat.base(packed(base.array()));
+        expect((int) tile.id()[2 * SharedFormat.CELLS + 5] + " " + tile.height()[2 * SharedFormat.CELLS + 5], "7 64");
+
+        // Two columns built in: one over what the base map still shows, one over something that has changed since.
+        byte[] head = "{\"tex\":[[50000,1,\"#112233\",\"mod:block\"]],\"k\":2}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.ByteBuffer kachel = little(8 + head.length + 2 * 30);
+        kachel.putInt(4, head.length);
+        kachel.put(8, head);
+        int q = 8 + head.length;
+        kachel.putChar(q, (char) 5);
+        kachel.putChar(q + 2, (char) 6);
+        kachel.putInt(q + 4, SharedFormat.groundNumber(tile, 5));
+        kachel.putInt(q + 8, 12345);
+        kachel.putChar(q + 12 + 2 * 4, (char) 50000);
+        kachel.putChar(q + 12 + 2 * 5, (char) 50000);
+        byte[] member = packed(kachel.array());
+        java.nio.ByteBuffer file = little(4 + member.length);
+        file.putInt(0, member.length);
+        file.put(4, member);
+        SharedFormat.Tile out = tile.copy();
+        java.util.List<SharedFormat.Named> named = SharedFormat.built(tile, out, file.array());
+        expect(named.get(0).number() + " " + named.get(0).name(), "50000 mod:block");
+        expect((int) out.id()[2 * SharedFormat.CELLS + 5] + " " + (int) out.id()[2 * SharedFormat.CELLS + 6], "50000 0");
+
+        byte[] partHead = "{\"tex\":[],\"n\":{\"overworld\":1}}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.ByteBuffer part = little(8 + partHead.length + 8 + 24);
+        part.putInt(4, partHead.length);
+        part.put(8, partHead);
+        int o = 8 + partHead.length;
+        part.putInt(o, -3);
+        part.putInt(o + 4, 700);
+        part.putChar(o + 8 + 2 * 2, (char) 20001);
+        SharedFormat.Changes change = SharedFormat.part(packed(part.array()), 0, packed(part.array()).length).changes().get(0);
+        expect(change.dimension() + " " + change.x()[0] + " " + change.z()[0] + " " + (int) change.id()[2], "overworld -3 700 20001");
+
+        // The shared map lies on top of the own one, column by column.
+        MapStore store = new MapStore(folder.resolve("shared"), 8);
+        String layer = "minecraft_overworld";
+        store.region(layer, 0, 0, true).set(1, new short[] {0, 0, 4}, new short[3], new int[3]);
+        store.region(layer, 0, 0, true).set(2, new short[] {0, 0, 4}, new short[3], new int[3]);
+        store.region(MapStore.sharedLayer(layer), 0, 0, true).set(2, new short[] {0, 0, 9}, new short[3], new int[3]);
+        Region both = store.readRegion(layer + MapStore.SHARED, 0, 0);
+        expect(both.paletteId[2][1] + " " + both.paletteId[2][2], "4 9");
+        expect(String.valueOf(store.cachedVersion(layer + MapStore.SHARED, 0, 0)), String.valueOf(both.version));
+        expect(Names.label("minecraft_the_nether_roof" + MapStore.SHARED), "nether-roof");
+    }
+
+    private static java.nio.ByteBuffer little(int size) {
+        return java.nio.ByteBuffer.allocate(size).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    }
+
+    private static byte[] packed(byte[] raw) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.GZIPOutputStream out = new java.util.zip.GZIPOutputStream(bytes)) {
+            out.write(raw);
+        }
+        return bytes.toByteArray();
     }
 
     private static void expect(String actual, String expected) {

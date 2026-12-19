@@ -36,8 +36,6 @@ public final class XaeroImport {
     public static final String MAP_SETTING = "xaero.map";
     private static final String DONE = "xaero-done.txt";
     private static final String LAYER = "minecraft_overworld";
-    /** Chunks of the website maps per update packet, so the upload starts early and nothing huge is held. */
-    private static final int PACKET = 20000;
 
     /** What happens: {@code done} of {@code total} steps and a sentence. */
     public interface Listener {
@@ -45,7 +43,7 @@ public final class XaeroImport {
         default boolean cancelled() { return false; }
     }
 
-    public record Result(int chunks, int unknownBlocks, int webChunks) {}
+    public record Result(int chunks, int unknownBlocks) {}
 
     /** Held while a world is open in the game, so that a run from outside never writes the same map at the same time. */
     public static final String LOCK = "in-use.lock";
@@ -60,28 +58,6 @@ public final class XaeroImport {
     private record Look(int id, boolean opaque, boolean water, String tint) {}
 
     private XaeroImport() {}
-
-    // ---- command line -------------------------------------------------------------------------------------------------
-
-    /**
-     * {@code XaeroImport <profile folder> <folder with all profiles>}: imports into the map of that profile from the
-     * Xaero maps of all profiles and writes the data for the website.
-     */
-    public static void main(String[] args) throws Exception {
-        if (args.length < 2) {
-            System.err.println("Usage: XaeroImport <profile> <profiles>");
-            System.exit(2);
-        }
-        Path profile = Path.of(args[0]), profiles = Path.of(args[1]);
-        Listener out = (done, total, text) -> System.out.println("PROGRESS\t" + done + "\t" + total + "\t" + text);
-        try {
-            Result r = run(profile, profiles, null, null, out);
-            System.out.println("DONE\t" + r.chunks() + "\t" + r.webChunks() + "\t" + r.unknownBlocks());
-        } catch (IOException | RuntimeException e) {
-            System.out.println("FAILED\t" + e.getMessage());
-            System.exit(1);
-        }
-    }
 
     /**
      * {@code open} and {@code openTimes}: the map that is in use right now (in the game), or {@code null} to open the maps of
@@ -105,7 +81,7 @@ public final class XaeroImport {
                 settings.load(in);
             }
         }
-        int chunks = 0, web = 0;
+        int chunks = 0;
         Set<String> unknown = new HashSet<>();
         for (Path world : worlds) {
             String key = world.getFileName().toString();
@@ -115,10 +91,9 @@ public final class XaeroImport {
                 ChunkTimes times = openTimes != null ? openTimes : new ChunkTimes(store);
                 Set<Long> added = importWorld(store, times, key, profiles, settings.getProperty(MAP_SETTING, ""), listener, unknown);
                 chunks += added.size();
-                web += writeWeb(store, data, key, settings, listener);
             }
         }
-        return new Result(chunks, unknown.size(), web);
+        return new Result(chunks, unknown.size());
     }
 
     // ---- import ------------------------------------------------------------------------------------------------------
@@ -390,54 +365,6 @@ public final class XaeroImport {
         for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
             String[] p = line.split("\t");
             if (p.length >= 3) result.put(p[0] + " " + p[1], Integer.parseInt(p[2]));
-        }
-        return result;
-    }
-
-    // ---- website -----------------------------------------------------------------------------------------------------
-
-    /** Writes everything of the website areas that the website does not have yet; returns the number of chunks. */
-    private static int writeWeb(MapStore store, Path data, String world, Properties settings, Listener listener) throws IOException {
-        List<WebExport.Area> areas = areas(settings, world);
-        if (areas.isEmpty()) return 0;
-        Path web = data.resolve("web");
-        String own = settings.getProperty("web.folder", "").strip();
-        if (!own.isEmpty() && Path.of(own).isAbsolute()) web = Path.of(own);
-        int shadow = number(settings, "shadowStrength", 40), length = number(settings, "shadowLength", 100);
-        List<Map.Entry<String, Long>> all = new ArrayList<>();
-        WebExport.recorded(store, areas).forEach((layer, keys) -> keys.forEach(key -> all.add(Map.entry(layer, key))));
-        int written = 0;
-        for (int from = 0; from < all.size() && !listener.cancelled(); from += PACKET) {
-            Map<String, List<Long>> part = new HashMap<>();
-            for (var e : all.subList(from, Math.min(all.size(), from + PACKET))) part.computeIfAbsent(e.getKey(), l -> new ArrayList<>()).add(e.getValue());
-            written += WebExport.update(store, web, world, areas, part, shadow, length, true, null);
-            listener.report(Math.min(all.size(), from + PACKET), all.size(), written + " chunks for the website");
-        }
-        return written;
-    }
-
-    private static int number(Properties p, String key, int fallback) {
-        try {
-            return Integer.parseInt(p.getProperty(key, "").trim());
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
-    private static List<WebExport.Area> areas(Properties p, String world) {
-        List<WebExport.Area> result = new ArrayList<>();
-        if (!Boolean.parseBoolean(p.getProperty("web.enabled"))) return result;
-        for (int i = 0; i < 64; i++) {
-            String key = "preset." + i + ".";
-            String area = p.getProperty(key + "area");
-            if (area == null || !Boolean.parseBoolean(p.getProperty(key + "web"))) continue;
-            String own = p.getProperty(key + "world", "");
-            if (!own.isEmpty() && !own.equals(world)) continue;
-            String[] c = area.split(",");
-            if (c.length != 4) continue;
-            int x1 = Integer.parseInt(c[0].trim()), z1 = Integer.parseInt(c[1].trim()), x2 = Integer.parseInt(c[2].trim()), z2 = Integer.parseInt(c[3].trim());
-            result.add(new WebExport.Area(p.getProperty(key + "name", ""), WebExport.areaDimension(p.getProperty(key + "layer", LAYER)),
-                    Math.min(x1, x2), Math.min(z1, z2), Math.max(x1, x2), Math.max(z1, z2)));
         }
         return result;
     }

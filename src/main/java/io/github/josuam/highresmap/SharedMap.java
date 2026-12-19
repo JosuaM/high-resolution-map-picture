@@ -1,0 +1,729 @@
+package io.github.josuam.highresmap;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.github.josuam.highresmap.core.MapStore;
+import io.github.josuam.highresmap.core.Region;
+import io.github.josuam.highresmap.core.SharedFormat;
+import io.github.josuam.highresmap.core.Textures;
+import io.github.josuam.highresmap.share.core.Line;
+import io.github.josuam.highresmap.share.core.NetStats;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+
+/**
+ * The shared map of the server in the game: the same data the website of the map shows. It is fetched only while the map is
+ * open (the base tiles and the built-in tiles like pages of a website, and one open line for what changes meanwhile), kept on
+ * disk, and written into the map folder as layers of their own, which lie on top of what you recorded yourself.
+ */
+public final class SharedMap {
+    /**
+     * Requests one player sends for the map per day, at most. The map server runs on a free plan with a daily limit for everyone
+     * together, so it is better to show what is already there than to use it up.
+     */
+    static final int DAILY_REQUESTS = 1500;
+    /** With more map tiles than this in view, nothing new is fetched: only what is there is shown. */
+    private static final int MOST_TILES_IN_VIEW = 48;
+    private static final long INDEX_MS = 10 * 60_000, IDLE_MS = 10_000, PING_MS = 50_000, FAILED_MS = 30_000;
+    private static final int LAUB = 0x59AE30;
+
+    /** A player of the map and where they are. */
+    public record Player(String name, String dimension, int x, int z) {}
+
+    private record View(String layer, int fromX, int toX, int fromZ, int toZ, long at) {}
+
+    private static volatile Session session;
+    private static ScheduledExecutorService worker;
+    /** What could not be fetched or is missing, for the map screen; {@code null} if all is well. */
+    private static volatile String problem;
+
+    private SharedMap() {}
+
+    // ----- What the game asks ----------------------------------------------------------------------------------------------
+
+    /** The server dimension that belongs on top of a layer, or {@code null} (a height under the nether ceiling has none). */
+    private static String dimensionFor(String layer) {
+        if (layer.equals("minecraft_overworld")) return "overworld";
+        if (layer.equals("minecraft_the_nether_roof")) return "nether";
+        if (layer.equals("minecraft_the_end")) return "end";
+        return null;
+    }
+
+    /** The layer the map screen draws and exports: with the shared map on top, if there is one for this world. */
+    static String shown(String layer) {
+        return session != null && dimensionFor(layer) != null ? layer + MapStore.SHARED : layer;
+    }
+
+    static boolean active() {
+        return session != null;
+    }
+
+    static List<Player> players() {
+        Session s = session;
+        return s == null ? List.of() : s.players;
+    }
+
+    /** A translation key, or {@code null}. */
+    static String problem() {
+        return session == null ? null : problem;
+    }
+
+    public static boolean live() {
+        Session s = session;
+        return s != null && s.greeted;
+    }
+
+    /**
+     * Called by the map screen while it is open: what it shows, in tiles of 512 blocks. Only this is fetched.
+     */
+    static void look(String layer, int fromX, int toX, int fromZ, int toZ) {
+        Session s = session;
+        if (s != null) s.view = new View(layer, fromX, toX, fromZ, toZ, System.currentTimeMillis());
+    }
+
+    /**
+     * Once per tick on the game thread. {@code line}: the line of the map, {@code null} if the shared map does not belong
+     * here (no line, another server, the map switched off); {@code about}: what the server said about itself.
+     */
+    static void tick(MapStore store, Line line, String about) {
+        String[] sources = line == null || store == null ? null : sources(about);
+        Session s = session;
+        if (sources == null) {
+            if (s != null) { session = null; submit(s::end); }
+            return;
+        }
+        if (s == null || s.store != store || !s.map.equals(line) || !s.basis.equals(sources[0]) || !s.blockList.equals(sources[1])) {
+            if (s != null) submit(s::end);
+            problem = null;
+            session = new Session(store, line, sources[0], sources[1]);
+            worker();
+        }
+    }
+
+    /** Where the website of the map keeps its data, from the answer of the map server; only encrypted addresses. */
+    private static String[] sources(String about) {
+        if (about == null || about.isEmpty()) return null;
+        try {
+            JsonObject o = JsonParser.parseString(about).getAsJsonObject().getAsJsonObject("ansehen");
+            String basis = o.get("basis").getAsString(), blocks = o.get("bloecke").getAsString();
+            return safe(basis) && safe(blocks) && blocks.endsWith(".json") ? new String[] {basis.replaceAll("/+$", ""), blocks} : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static boolean safe(String address) {
+        URI uri = URI.create(address);
+        return "https".equals(uri.getScheme()) || "http".equals(uri.getScheme()) && ("127.0.0.1".equals(uri.getHost()) || "localhost".equals(uri.getHost()));
+    }
+
+    // ----- The worker ------------------------------------------------------------------------------------------------------
+
+    private static synchronized ScheduledExecutorService worker() {
+        if (worker == null) {
+            worker = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "hrmp-shared");
+                t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY + 1);
+                return t;
+            });
+            worker.scheduleWithFixedDelay(() -> {
+                Session s = session;
+                if (s != null) s.safely(s::step);
+            }, 100, 50, TimeUnit.MILLISECONDS);
+        }
+        return worker;
+    }
+
+    private static void submit(Runnable task) {
+        worker().execute(task);
+    }
+
+    /** Everything about one map in one world. Fields that are not volatile belong to the worker thread. */
+    private static final class Session {
+        private final MapStore store;
+        private final Line map;
+        private final String basis, blockList;
+        private final Path cache;
+        volatile View view;
+        volatile List<Player> players = List.of();
+        volatile boolean greeted;
+
+        private HttpClient http;
+        private JsonObject index;
+        private long indexAt, triedAt;
+        private BufferedImage baseAtlas, blockAtlas;
+        private JsonObject blocks;
+        private final Map<String, Integer> blockPlaces = new HashMap<>();
+        private final Map<Integer, SharedFormat.Named> named = new HashMap<>();
+        /** Number of the atlas of the website → id of the palette of this map folder. */
+        private final Map<Integer, Short> ids = new HashMap<>();
+        private final Map<Integer, Boolean> gray = new HashMap<>();
+        private final Map<String, Long> failed = new HashMap<>();
+        private final Properties done = new Properties();
+        private boolean doneChanged;
+
+        // The open line and what it said
+        private WebSocket socket;
+        private int epoch, removed, number, greetedEpoch = -1;
+        private long connectAt, pingedAt, pause = 2000;
+        private boolean connecting;
+        /** dimension → "x_z" → version of the built-in tile. */
+        private final Map<String, Map<String, Integer>> built = new HashMap<>();
+        private final LinkedHashMap<Integer, SharedFormat.Part> parts = new LinkedHashMap<>();
+
+        Session(MapStore store, Line map, String basis, String blockList) {
+            this.store = store;
+            this.map = map;
+            this.basis = basis;
+            this.blockList = blockList;
+            this.cache = HighResMapClient.dataRoot().resolve("shared-cache").resolve(MapStore.folderName(map.label()));
+            try (InputStream in = Files.newInputStream(store.root().resolve("shared.txt"))) {
+                done.load(in);
+            } catch (IOException | IllegalArgumentException e) {
+                // Nothing fetched for this world yet.
+            }
+        }
+
+        void safely(Task task) {
+            try {
+                task.run();
+            } catch (IOException e) {
+                problem = "high_resolution_map_picture.shared.unreachable";
+                HighResMapClient.LOG.warn("Shared map: {}", e.toString());
+                triedAt = System.currentTimeMillis();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException e) {
+                HighResMapClient.LOG.error("Shared map stopped", e);
+                problem = "high_resolution_map_picture.shared.unreachable";
+                triedAt = System.currentTimeMillis();
+            }
+        }
+
+        /** One small step: connect, or fetch and build one tile. */
+        void step() throws IOException, InterruptedException {
+            if (session != this) return;
+            long now = System.currentTimeMillis();
+            View v = view;
+            if (v == null || now - v.at > IDLE_MS) {
+                if (socket != null) disconnect();
+                save();
+                return;
+            }
+            if (now - triedAt < FAILED_MS) return;
+            if (!ready(now)) return;
+            if (socket == null && !connecting && now >= connectAt) connect();
+            if (socket != null && now - pingedAt > PING_MS) {
+                pingedAt = now;
+                socket.sendText("ping", true);
+            }
+            String dimension = dimensionFor(v.layer);
+            if (dimension == null) return;
+            int wide = v.toX - v.fromX + 1, high = v.toZ - v.fromZ + 1;
+            if ((long) wide * high > MOST_TILES_IN_VIEW) return;
+            List<int[]> wanted = new ArrayList<>();
+            for (int rz = v.fromZ; rz <= v.toZ; rz++) for (int rx = v.fromX; rx <= v.toX; rx++) wanted.add(new int[] {rx, rz});
+            double cx = (v.fromX + v.toX) / 2.0, cz = (v.fromZ + v.toZ) / 2.0;
+            wanted.sort(Comparator.comparingDouble(r -> Math.hypot(r[0] - cx, r[1] - cz)));
+            for (int[] r : wanted) {
+                if (build(v.layer, dimension, r[0], r[1])) return; // one per step, so what arrives meanwhile is not held up
+            }
+            save();
+        }
+
+        /** Fetches what every tile needs: the list of base tiles and the two atlases. */
+        private boolean ready(long now) throws IOException, InterruptedException {
+            if (index == null || now - indexAt > INDEX_MS) {
+                byte[] text = get(basis + "/index.js", 8 << 20);
+                if (text == null) return index != null;
+                String s = new String(text, StandardCharsets.UTF_8);
+                JsonObject fresh = JsonParser.parseString(s.substring(s.indexOf('{'), s.lastIndexOf('}') + 1)).getAsJsonObject();
+                index = fresh;
+                indexAt = now;
+                baseAtlas = null;
+            }
+            if (baseAtlas == null) {
+                baseAtlas = image(basis + "/atlas.png?v=" + index.get("atlas").getAsString(), "atlas-" + index.get("atlas").getAsString() + ".png");
+            }
+            if (blocks == null) {
+                byte[] text = get(blockList, 4 << 20);
+                if (text == null) return false;
+                JsonObject list = JsonParser.parseString(new String(text, StandardCharsets.UTF_8)).getAsJsonObject();
+                String folder = blockList.substring(0, blockList.lastIndexOf('/') + 1);
+                blockAtlas = image(folder + "atlas.png?v=" + list.get("v").getAsString(), "blocks-" + list.get("v").getAsString() + ".png");
+                if (blockAtlas == null) return false;
+                JsonArray names = list.getAsJsonArray("bloecke");
+                for (int i = 0; i < names.size(); i++) blockPlaces.put(names.get(i).getAsJsonArray().get(0).getAsString(), i);
+                blocks = list;
+            }
+            return baseAtlas != null;
+        }
+
+        private BufferedImage image(String address, String name) throws IOException, InterruptedException {
+            Path file = cache.resolve(name);
+            byte[] data = Files.isRegularFile(file) ? Files.readAllBytes(file) : get(address, 16 << 20);
+            if (data == null) return null;
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
+            if (image != null && !Files.isRegularFile(file)) write(file, data);
+            return image;
+        }
+
+        // ----- One map tile of 512 × 512 blocks ----------------------------------------------------------------------------
+
+        private String baseVersion(String dimension, int tx, int tz) {
+            JsonObject dims = index.getAsJsonObject("dims");
+            if (!dims.has(dimension)) return "";
+            JsonElement v = dims.getAsJsonObject(dimension).getAsJsonObject("t").get(tx + "_" + tz);
+            return v == null ? "" : v.getAsString().replaceAll("[^A-Za-z0-9]", "");
+        }
+
+        private int builtVersion(String dimension, int tx, int tz) {
+            return built.getOrDefault(dimension, Map.of()).getOrDefault(tx + "_" + tz, 0);
+        }
+
+        /** Builds one tile if something about it changed. Returns whether it did any work. */
+        private boolean build(String layer, String dimension, int rx, int rz) throws IOException, InterruptedException {
+            boolean heard = greetedEpoch == epoch && greeted;
+            String shared = MapStore.sharedLayer(layer), key = shared + "." + rx + "." + rz;
+            StringBuilder now = new StringBuilder().append(heard ? epoch + "." + removed : "?");
+            boolean anything = false;
+            for (int i = 0; i < 4; i++) {
+                int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
+                String base = baseVersion(dimension, tx, tz);
+                int version = heard ? builtVersion(dimension, tx, tz) : 0;
+                anything |= !base.isEmpty() || version > 0;
+                now.append(',').append(base).append('+').append(version);
+            }
+            if (now.toString().equals(done.getProperty(key))) return false;
+            boolean exists = store.tileFileExists(shared, rx, rz) || store.cachedVersion(shared, rx, rz) >= 0;
+            // Without the line it is not known what was built in: what is there stays as it is.
+            if (!heard && (exists || !socketGivesUp())) return false;
+            if (!anything && !exists && changesIn(dimension, rx, rz) == 0) {
+                // Nothing there at all: not looked at again until the server says otherwise.
+                done.setProperty(key, now.toString());
+                return false;
+            }
+            Long wait = failed.get(key);
+            if (wait != null && System.currentTimeMillis() < wait) return false;
+
+            SharedFormat.Tile[] tiles = new SharedFormat.Tile[4];
+            for (int i = 0; i < 4; i++) {
+                int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
+                String base = baseVersion(dimension, tx, tz);
+                int version = heard ? builtVersion(dimension, tx, tz) : 0;
+                SharedFormat.Tile under = null, out;
+                if (!base.isEmpty()) {
+                    byte[] file = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base);
+                    under = file == null ? null : SharedFormat.base(file);
+                    if (under == null) return retryLater(key);
+                }
+                out = under == null ? SharedFormat.Tile.empty() : under.copy();
+                if (version > 0) {
+                    byte[] file = cached("built/" + dimension + "/" + tx + "_" + tz, epoch + "-" + version,
+                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + epoch + "-" + version).toString());
+                    if (file == null) return retryLater(key);
+                    for (SharedFormat.Named n : SharedFormat.built(under, out, file)) named.putIfAbsent(n.number(), n);
+                }
+                tiles[i] = out;
+            }
+            Region region = store.region(shared, rx, rz, true);
+            short[] id = new short[3], height = new short[3];
+            int[] colour = new int[3];
+            boolean roof = dimension.equals("nether");
+            for (int i = 0; i < 4; i++) {
+                SharedFormat.Tile t = tiles[i];
+                for (int z = 0; z < SharedFormat.SIDE; z++) {
+                    for (int x = 0; x < SharedFormat.SIDE; x++) {
+                        int from = z * SharedFormat.SIDE + x;
+                        column(t.id(), t.height(), t.colour(), from, SharedFormat.CELLS, roof, id, height, colour);
+                        region.set(Region.index((i & 1) * SharedFormat.SIDE + x, (i >> 1) * SharedFormat.SIDE + z), id, height, colour);
+                    }
+                }
+            }
+            for (SharedFormat.Part part : parts.values()) lay(part, dimension, rx, rz, region);
+            store.keep(shared, region);
+            done.setProperty(key, now.toString());
+            doneChanged = true;
+            problem = null;
+            return true;
+        }
+
+        /** Whether the line could not be opened for so long that the base map is shown without it. */
+        private boolean socketGivesUp() {
+            return pause > 10_000;
+        }
+
+        private boolean retryLater(String key) {
+            failed.put(key, System.currentTimeMillis() + FAILED_MS);
+            return true;
+        }
+
+        private int changesIn(String dimension, int rx, int rz) {
+            int n = 0;
+            for (SharedFormat.Part part : parts.values()) {
+                for (SharedFormat.Changes c : part.changes()) {
+                    if (!c.dimension().equals(dimension)) continue;
+                    for (int j = 0; j < c.x().length; j++) if (c.x()[j] >> 9 == rx && c.z()[j] >> 9 == rz) n++;
+                }
+            }
+            return n;
+        }
+
+        /** Writes the changed columns of a part into a tile. */
+        private void lay(SharedFormat.Part part, String dimension, int rx, int rz, Region region) throws IOException {
+            short[] id = new short[3], height = new short[3];
+            int[] colour = new int[3];
+            for (SharedFormat.Changes c : part.changes()) {
+                if (!c.dimension().equals(dimension)) continue;
+                int k = c.x().length;
+                for (int j = 0; j < k; j++) {
+                    if (c.x()[j] >> 9 != rx || c.z()[j] >> 9 != rz) continue;
+                    column(c.id(), c.height(), c.colour(), j, k, dimension.equals("nether"), id, height, colour);
+                    region.set(Region.index(c.x()[j], c.z()[j]), id, height, colour);
+                }
+            }
+        }
+
+        /** One column from the website's numbers into the ids of the map folder. */
+        private void column(char[] numbers, short[] heights, int[] colours, int at, int layerSize, boolean roof,
+                            short[] id, short[] height, int[] colour) throws IOException {
+            if (roof) {
+                // The nether of the map is its ceiling; anything far below it is from another height and is left out.
+                int surface = Short.MIN_VALUE;
+                for (int l = 2; l >= 0; l--) if (numbers[l * layerSize + at] != 0) { surface = heights[l * layerSize + at]; break; }
+                if (surface != Short.MIN_VALUE && surface < 120) {
+                    for (int l = 0; l < 3; l++) { id[l] = 0; height[l] = 0; colour[l] = 0; }
+                    return;
+                }
+            }
+            for (int l = 0; l < 3; l++) {
+                int number = numbers[l * layerSize + at];
+                if (number == 0) { id[l] = 0; height[l] = 0; colour[l] = 0; continue; }
+                id[l] = paletteId(number);
+                height[l] = heights[l * layerSize + at];
+                int tint = colours[l * layerSize + at] & 0xFFFFFF;
+                // Leaves without a colour of their own have a gray picture and would look white.
+                if (tint == 0xFFFFFF && gray.getOrDefault(number, false)) tint = LAUB;
+                colour[l] = tint;
+            }
+        }
+
+        /** The palette entry for a number of the website: its picture is cut out of the atlas once. */
+        private short paletteId(int number) throws IOException {
+            Short known = ids.get(number);
+            if (known != null) return known;
+            SharedFormat.Named own = named.get(number);
+            int cell, cols, place = -1, flags = 1;
+            BufferedImage atlas = blockAtlas;
+            cell = blocks.get("cell").getAsInt();
+            cols = blocks.get("cols").getAsInt();
+            if (number < SharedFormat.BLOCKS_FROM) {
+                atlas = baseAtlas;
+                cell = index.get("cell").getAsInt();
+                cols = index.get("cols").getAsInt();
+                place = number;
+                JsonArray f = index.getAsJsonArray("flags");
+                if (number < f.size()) flags = f.get(number).getAsInt();
+            } else {
+                Integer byName = own == null || own.name().isEmpty() ? null : blockPlaces.get(own.name());
+                JsonArray list = blocks.getAsJsonArray("bloecke");
+                if (byName != null) place = byName;
+                else if (own == null && number < SharedFormat.BLOCKS_TO) place = number - blocks.get("ab").getAsInt();
+                if (place >= list.size()) place = -1;
+                if (place >= 0) flags = list.get(place).getAsJsonArray().get(1).getAsInt();
+                else if (own != null) flags = own.flags();
+            }
+            int[] pixels;
+            String texture;
+            if (place >= 0 && (place / cols + 1) * cell <= atlas.getHeight()) {
+                pixels = atlas.getRGB(place % cols * cell, place / cols * cell, cell, cell, null, 0, cell);
+                texture = "web/" + number;
+            } else {
+                // Not in any picture list: a plain surface in the colour the server named.
+                int rgb = 0x808080;
+                if (own != null && own.colour().matches("#[0-9a-fA-F]{6}")) rgb = Integer.parseInt(own.colour().substring(1), 16);
+                cell = 16;
+                pixels = new int[cell * cell];
+                java.util.Arrays.fill(pixels, 0xFF000000 | rgb);
+                texture = "web/c" + Integer.toHexString(rgb);
+            }
+            Path file = store.textureFile(texture);
+            BufferedImage tile = new BufferedImage(cell, cell, BufferedImage.TYPE_INT_ARGB);
+            tile.setRGB(0, 0, cell, cell, pixels, 0, cell);
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            ImageIO.write(tile, "png", png);
+            write(file, png.toByteArray());
+            int average = Textures.averageColor(pixels);
+            if ((flags & 4) != 0) {
+                int r = average >> 16 & 255, g = average >> 8 & 255, b = average & 255;
+                gray.put(number, Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) < 20);
+            }
+            short id = (short) store.palette.idFor(texture, flags, average, own != null && !own.name().isEmpty() ? own.name() : texture);
+            ids.put(number, id);
+            return id;
+        }
+
+        // ----- The open line ------------------------------------------------------------------------------------------------
+
+        private void connect() throws IOException {
+            connectAt = System.currentTimeMillis() + pause;
+            pause = Math.min(120_000, pause * 2);
+            if (!count()) return;
+            String from = greetedEpoch < 0 ? "" : "?ab=" + epoch + "." + number + "." + removed;
+            URI address = URI.create(map.socket().toString().replaceAll("/senden$", "/zusehen") + from);
+            pingedAt = System.currentTimeMillis();
+            connecting = true;
+            client().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(15)).buildAsync(address, new Listener()).whenComplete((ws, failure) -> submit(() -> {
+                connecting = false;
+                if (failure != null) { problem = "high_resolution_map_picture.shared.unreachable"; return; }
+                if (session != this) { ws.abort(); return; }
+                socket = ws;
+                ws.request(1);
+            }));
+        }
+
+        private final class Listener implements WebSocket.Listener {
+            private final StringBuilder text = new StringBuilder();
+            private final ByteArrayOutputStream binary = new ByteArrayOutputStream();
+
+            @Override
+            public void onOpen(WebSocket ws) {
+                // Messages are asked for once the line is taken over (see connect).
+            }
+
+            @Override
+            public CompletionStage<?> onText(WebSocket ws, CharSequence data, boolean last) {
+                text.append(data);
+                NetStats.down(data.length());
+                if (last) {
+                    String message = text.toString();
+                    text.setLength(0);
+                    submit(() -> safely(() -> heard(message)));
+                }
+                if (text.length() < 1 << 20) ws.request(1);
+                return null;
+            }
+
+            @Override
+            public CompletionStage<?> onBinary(WebSocket ws, ByteBuffer data, boolean last) {
+                NetStats.down(data.remaining());
+                byte[] bytes = new byte[data.remaining()];
+                data.get(bytes);
+                binary.writeBytes(bytes);
+                if (last) {
+                    byte[] message = binary.toByteArray();
+                    binary.reset();
+                    submit(() -> safely(() -> changed(message)));
+                }
+                if (binary.size() < 8 << 20) ws.request(1);
+                return null;
+            }
+
+            @Override
+            public CompletionStage<?> onClose(WebSocket ws, int status, String reason) {
+                submit(() -> lost(ws));
+                return null;
+            }
+
+            @Override
+            public void onError(WebSocket ws, Throwable error) {
+                submit(() -> lost(ws));
+            }
+        }
+
+        private void lost(WebSocket ws) {
+            if (socket != ws) return;
+            socket = null;
+            players = List.of();
+            greeted = false;
+        }
+
+        private void disconnect() {
+            socket.abort();
+            socket = null;
+            players = List.of();
+            greeted = false;
+            connectAt = 0;
+            pause = 2000;
+        }
+
+        private void heard(String message) {
+            if (message.equals("pong")) return;
+            JsonObject m = JsonParser.parseString(message).getAsJsonObject();
+            if (m.has("orte")) {
+                List<Player> list = new ArrayList<>();
+                for (JsonElement element : m.getAsJsonArray("orte")) {
+                    JsonArray p = element.getAsJsonArray();
+                    list.add(new Player(p.get(0).getAsString(), p.get(1).getAsString(), p.get(2).getAsInt(), p.get(3).getAsInt()));
+                }
+                players = List.copyOf(list);
+            }
+            if (!m.has("e")) return;
+            int e = m.get("e").getAsInt(), r = m.has("r") ? m.get("r").getAsInt() : 0;
+            if (e != epoch || r != removed) {
+                // Something was taken back by the owner of the map: what was passed on before is gone.
+                epoch = e;
+                removed = r;
+                number = 0;
+                parts.clear();
+                built.clear();
+            }
+            if (m.has("k")) {
+                for (Map.Entry<String, JsonElement> dim : m.getAsJsonObject("k").entrySet()) {
+                    Map<String, Integer> tiles = built.computeIfAbsent(dim.getKey(), x -> new HashMap<>());
+                    for (Map.Entry<String, JsonElement> t : dim.getValue().getAsJsonObject().entrySet()) tiles.put(t.getKey(), t.getValue().getAsInt());
+                }
+            }
+            int inside = m.has("b") ? m.get("b").getAsInt() : 0;
+            parts.keySet().removeIf(nr -> nr <= inside);
+            number = Math.max(number, inside);
+            greetedEpoch = epoch;
+            greeted = true;
+            pause = 2000;
+            problem = null;
+        }
+
+        private void changed(byte[] message) throws IOException {
+            if (message.length < 8 || index == null || blocks == null) return;
+            int nr = ByteBuffer.wrap(message).getInt();
+            SharedFormat.Part part = SharedFormat.part(message, 4, message.length - 4);
+            for (SharedFormat.Named n : part.named()) named.putIfAbsent(n.number(), n);
+            parts.put(nr, part);
+            number = Math.max(number, nr);
+            // Into the tiles that are built already; the others take it with them when they are built.
+            Map<String, Object[]> touched = new HashMap<>();
+            for (SharedFormat.Changes c : part.changes()) {
+                for (String layer : new String[] {"minecraft_overworld", "minecraft_the_nether_roof", "minecraft_the_end"}) {
+                    if (!c.dimension().equals(dimensionFor(layer))) continue;
+                    String shared = MapStore.sharedLayer(layer);
+                    for (int j = 0; j < c.x().length; j++) {
+                        int rx = c.x()[j] >> 9, rz = c.z()[j] >> 9;
+                        if (done.containsKey(shared + "." + rx + "." + rz)) touched.put(shared + "." + rx + "." + rz, new Object[] {shared, c.dimension(), rx, rz});
+                    }
+                }
+            }
+            for (Object[] t : touched.values()) {
+                Region region = store.region((String) t[0], (Integer) t[2], (Integer) t[3], false);
+                if (region != null) lay(part, (String) t[1], (Integer) t[2], (Integer) t[3], region);
+                else done.remove(t[0] + "." + t[2] + "." + t[3]); // there was nothing there yet: build it now
+            }
+        }
+
+        // ----- Fetching ----------------------------------------------------------------------------------------------------
+
+        private HttpClient client() {
+            if (http == null) http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+            return http;
+        }
+
+        /** Counts a request of today; {@code false} once the limit of the day is reached. */
+        private boolean count() throws IOException {
+            Path file = HighResMapClient.dataRoot().resolve("shared-cache").resolve("today.txt");
+            String today = LocalDate.now().toString();
+            int used = 0;
+            try {
+                String[] line = Files.readString(file).trim().split(" ");
+                if (line[0].equals(today)) used = Integer.parseInt(line[1]);
+            } catch (IOException | RuntimeException e) {
+                // First request today.
+            }
+            if (used >= DAILY_REQUESTS) {
+                problem = "high_resolution_map_picture.shared.limit";
+                return false;
+            }
+            write(file, (today + " " + (used + 1)).getBytes(StandardCharsets.UTF_8));
+            return true;
+        }
+
+        /** One request like a browser makes it; {@code null} if there is nothing to be had. */
+        private byte[] get(String address, int most) throws IOException, InterruptedException {
+            if (!count()) return null;
+            HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
+            HttpResponse<InputStream> response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream in = response.body()) {
+                if (response.statusCode() != 200) {
+                    problem = "high_resolution_map_picture.shared.unreachable";
+                    return null;
+                }
+                byte[] data = in.readNBytes(most);
+                NetStats.down(data.length);
+                return data;
+            }
+        }
+
+        /** A file with a version: from disk if this version is there, otherwise fetched and kept instead of the older ones. */
+        private byte[] cached(String name, String version, String address) throws IOException, InterruptedException {
+            Path file = cache.resolve(name + "." + version + ".bin");
+            if (Files.isRegularFile(file)) return Files.readAllBytes(file);
+            byte[] data = get(address, 8 << 20);
+            if (data == null) return null;
+            Path folder = file.getParent();
+            if (Files.isDirectory(folder)) {
+                String start = file.getFileName().toString().substring(0, file.getFileName().toString().indexOf('.') + 1);
+                try (var older = Files.newDirectoryStream(folder, start + "*")) {
+                    for (Path old : older) Files.deleteIfExists(old);
+                }
+            }
+            write(file, data);
+            return data;
+        }
+
+        private static void write(Path file, byte[] data) throws IOException {
+            Files.createDirectories(file.getParent());
+            Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.write(temp, data);
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        private void save() {
+            if (!doneChanged) return;
+            doneChanged = false;
+            store.saveAll();
+            try (var out = Files.newOutputStream(store.root().resolve("shared.txt"))) {
+                done.store(out, "Which state of the shared map each tile was built from");
+            } catch (IOException e) {
+                doneChanged = true;
+            }
+        }
+
+        void end() {
+            if (socket != null) disconnect();
+            save();
+            if (http != null) http.shutdown();
+        }
+    }
+
+    private interface Task {
+        void run() throws IOException, InterruptedException;
+    }
+}

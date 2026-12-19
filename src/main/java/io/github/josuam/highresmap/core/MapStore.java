@@ -35,6 +35,32 @@ public final class MapStore {
 
     public Path root() { return root; }
 
+    /** A layer with this ending is drawn from the own map with the shared map of the server laid on top. Never written. */
+    public static final String SHARED = "+shared";
+
+    /** The layer in which the shared map of the server is kept, next to your own. */
+    public static String sharedLayer(String layer) { return "shared_" + folderName(layer); }
+
+    private static String own(String layer) { return layer.substring(0, layer.length() - SHARED.length()); }
+
+    /** A new tile: the own one with every column the shared map knows on top. */
+    private Region combined(String layer, int rx, int rz) {
+        Region mine = readRegion(layer, rx, rz);
+        Region shared = readRegion(sharedLayer(layer), rx, rz);
+        if (shared == null) return mine;
+        Region out = new Region(rx, rz);
+        for (int i = 0; i < Region.CELLS; i++) {
+            Region from = shared.isKnown(i) || mine == null ? shared : mine;
+            for (int l = 0; l < Region.LAYERS; l++) {
+                out.paletteId[l][i] = from.paletteId[l][i];
+                out.height[l][i] = from.height[l][i];
+                out.tint[l][i] = from.tint[l][i];
+            }
+        }
+        out.version = (mine == null ? 0 : mine.version) + shared.version;
+        return out;
+    }
+
     /** Turns a dimension name like {@code minecraft:overworld} into a folder name. */
     public static String folderName(String dimension) { return dimension.replaceAll("[^A-Za-z0-9_.-]", "_"); }
 
@@ -98,6 +124,7 @@ public final class MapStore {
      * tick. {@code null} if the tile does not exist.
      */
     public Region readRegion(String dim, int rx, int rz) {
+        if (dim.endsWith(SHARED)) return combined(own(dim), rx, rz);
         Region r;
         synchronized (this) { r = cache.get(key(dim, rx, rz)); }
         if (r != null) return r;
@@ -112,11 +139,16 @@ public final class MapStore {
 
     /** Whether there is a file for the tile (it may still be unreadable). Tells a missing tile from a read that failed. */
     public boolean tileFileExists(String dim, int rx, int rz) {
+        if (dim.endsWith(SHARED)) return tileFileExists(own(dim), rx, rz) || tileFileExists(sharedLayer(own(dim)), rx, rz);
         return Files.isRegularFile(tileFile(dim, rx, rz));
     }
 
     /** The change counter of a tile that is already in memory (without loading it); otherwise -1. */
     public synchronized int cachedVersion(String dim, int rx, int rz) {
+        if (dim.endsWith(SHARED)) {
+            int a = cachedVersion(own(dim), rx, rz), b = cachedVersion(sharedLayer(own(dim)), rx, rz);
+            return a < 0 && b < 0 ? -1 : Math.max(a, 0) + Math.max(b, 0);
+        }
         Region r = cache.get(key(dim, rx, rz));
         return r == null ? -1 : r.version;
     }
@@ -173,6 +205,13 @@ public final class MapStore {
 
     /** All tiles of a dimension that are on disk or in memory: {rx, rz}. */
     public List<int[]> regions(String dim) {
+        if (dim.endsWith(SHARED)) {
+            List<int[]> both = regions(own(dim));
+            Set<String> have = new HashSet<>();
+            for (int[] r : both) have.add(r[0] + "/" + r[1]);
+            for (int[] r : regions(sharedLayer(own(dim)))) if (have.add(r[0] + "/" + r[1])) both.add(r);
+            return both;
+        }
         List<int[]> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Path folder = root.resolve(folderName(dim));

@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.share.ShareClient;
 import java.util.Locale;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
@@ -65,12 +66,12 @@ public final class SettingsScreen extends CompatScreen {
                 v -> "Y " + v, v -> netherY = v));
         addRenderableWidget(Button.builder(hudLabel(), b -> { Settings.hud = !Settings.hud; Settings.save(); b.setMessage(hudLabel()); })
                 .bounds(x, y + 104, w, 20).build());
+        addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.share"), b -> ShareClient.openScreen())
+                .bounds(x + w / 2 + 2, y + 130, w / 2 - 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.reset"), b -> { Settings.resetToDefaults(); netherY = Settings.netherY; rebuildWidgets(); })
-                .bounds(x, y + 130, w / 3 - 2, 20).build());
-        addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.errors.button"), b -> Minecraft.getInstance().setScreenAndShow(new ErrorsScreen(this)))
-                .bounds(x + w / 3 + 1, y + 130, w - 2 * (w / 3) - 2, 20).build());
+                .bounds(x, y + 130, w / 2 - 2, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.settings.done"), b -> onClose())
-                .bounds(x + w - w / 3 + 2, y + 130, w / 3 - 2, 20).build());
+                .bounds(x + w / 4, y + 172, w / 2, 20).build());
     }
 
     private static Component hudLabel() {

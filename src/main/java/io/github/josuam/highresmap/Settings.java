@@ -31,17 +31,16 @@ public final class Settings {
     private static final int VERSION = 2;
 
     /**
-     * One of your areas: name, rectangle, resolution and layer of the map. {@code web}: it feeds your website. {@code world}:
+     * One of your areas: name, rectangle, resolution and layer of the map. {@code world}:
      * the server or single-player world it belongs to; empty for all.
      */
-    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world, Integer yMin, Integer yMax) {
-        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, boolean web, String world) {
-            this(name, x1, z1, x2, z2, px, layer, web, world, null, null);
+    public record Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, String world, Integer yMin, Integer yMax) {
+        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer, String world) {
+            this(name, x1, z1, x2, z2, px, layer, world, null, null);
         }
-        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) { this(name, x1, z1, x2, z2, px, layer, false, ""); }
-        Preset withWeb(boolean on) { return new Preset(name, x1, z1, x2, z2, px, layer, on, world, yMin, yMax); }
+        public Preset(String name, int x1, int z1, int x2, int z2, int px, String layer) { this(name, x1, z1, x2, z2, px, layer, ""); }
         /** A cross-section: only the blocks from {@code yMin} to {@code yMax} count in this area (both {@code null}: the surface). */
-        Preset withRange(Integer low, Integer high) { return new Preset(name, x1, z1, x2, z2, px, layer, web, world, low, high); }
+        Preset withRange(Integer low, Integer high) { return new Preset(name, x1, z1, x2, z2, px, layer, world, low, high); }
         /** Whether this area shows a cross-section instead of the surface. */
         public boolean sliced() { return yMin != null && yMax != null; }
         /** An area without a world is for all of them, except the lobbies and side worlds of a server. */
@@ -61,20 +60,16 @@ public final class Settings {
     public static volatile String name = "";
     /** The selected rectangle {x1, z1, x2, z2}, or {@code null}. */
     public static volatile int[] selection;
-    /** Coupling with a website of your own: off = images only. */
-    public static volatile boolean webEnabled;
-    /** While on, changed places of the website areas are written right away, without the button. */
-    public static volatile boolean webLive;
-    /** Where the tiles for the website go; empty = {@code high-resolution-map-picture/web}. */
-    public static volatile String webFolder = "";
-    /** Address of your map website, only used to open it in the browser. */
-    public static volatile String webUrl = "";
     /** Name of the Xaero map to import ("Main", …); empty = the one that fits best. Read by {@code XaeroImport}. */
     public static volatile String xaeroMap = "";
     /** Name of the area you want to uncover completely; empty = none. */
     public static volatile String target = "";
     /** The small status lines in the game. */
     public static volatile boolean hud = true;
+    /** The map in the game: records what you see and shows it. Off until you say yes; sharing works without it. */
+    public static volatile boolean view;
+    /** The network display of {@code /map network}. */
+    public static volatile boolean network;
     /** The map screen colours chunks by how long ago you saw them. */
     public static volatile boolean ageView;
     public static final List<Preset> presets = new ArrayList<>();
@@ -84,8 +79,20 @@ public final class Settings {
     private static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("high-resolution-map-picture.properties"); }
 
     public static synchronized void load() {
+        // Whoever already has a map from an earlier version keeps it on.
+        view = hasMaps();
         read();
         takeImport();
+    }
+
+    private static boolean hasMaps() {
+        Path data = HighResMapClient.dataRoot();
+        if (!Files.isDirectory(data)) return false;
+        try (var folders = Files.list(data)) {
+            return folders.map(p -> p.getFileName().toString()).anyMatch(n -> n.startsWith("server_") || n.startsWith("world_") || n.startsWith("other_"));
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private static void read() {
@@ -105,20 +112,18 @@ public final class Settings {
         netherRoof = Boolean.parseBoolean(p.getProperty("netherRoof"));
         name = p.getProperty("name", "");
         selection = area(p.getProperty("selection"));
-        webEnabled = Boolean.parseBoolean(p.getProperty("web.enabled"));
-        webLive = Boolean.parseBoolean(p.getProperty("web.live"));
-        webFolder = p.getProperty("web.folder", "");
-        webUrl = p.getProperty("web.url", "");
         xaeroMap = p.getProperty(XaeroImport.MAP_SETTING, "");
         target = p.getProperty("target", "");
         hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
+        view = Boolean.parseBoolean(p.getProperty("view", Boolean.toString(view)));
+        network = Boolean.parseBoolean(p.getProperty("network"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
         presets.clear();
         presets.addAll(presetsOf(p));
     }
 
     /**
-     * Areas handed over from outside, for example by a setup script of your website: preset lines like in the settings file
+     * Areas handed over from outside, for example by a setup script: preset lines like in the settings file
      * in {@code high-resolution-map-picture.import.properties}. They are added (same name replaces), then the file is gone.
      * Writing the settings file itself would be lost while the game runs.
      */
@@ -133,7 +138,6 @@ public final class Settings {
             HighResMapClient.LOG.warn("Could not import areas", e);
             return;
         }
-        if (Boolean.parseBoolean(p.getProperty("web.enabled"))) webEnabled = true;
         for (Preset preset : presetsOf(p)) putPreset(preset);
         save();
     }
@@ -147,7 +151,7 @@ public final class Settings {
             int[] y = range(p.getProperty(key + "y"));
             result.add(new Preset(p.getProperty(key + "name", ""), a[0], a[1], a[2], a[3],
                     nearestResolution(number(p, key + "px", DEFAULT_PIXELS_PER_BLOCK)), p.getProperty(key + "layer", "minecraft_overworld"),
-                    Boolean.parseBoolean(p.getProperty(key + "web")), p.getProperty(key + "world", ""),
+                    p.getProperty(key + "world", ""),
                     y == null ? null : y[0], y == null ? null : y[1]));
         }
         return result;
@@ -156,6 +160,8 @@ public final class Settings {
     public static synchronized void save() {
         Properties p = new Properties();
         p.setProperty("version", Integer.toString(VERSION));
+        p.setProperty("view", Boolean.toString(view));
+        p.setProperty("network", Boolean.toString(network));
         p.setProperty(XaeroImport.MAP_SETTING, xaeroMap);
         p.setProperty("pixelsPerBlock", Integer.toString(pixelsPerBlock));
         p.setProperty("shadowStrength", Integer.toString(shadowStrength));
@@ -163,10 +169,6 @@ public final class Settings {
         p.setProperty("netherY", Integer.toString(netherY));
         p.setProperty("netherRoof", Boolean.toString(netherRoof));
         p.setProperty("name", name);
-        p.setProperty("web.enabled", Boolean.toString(webEnabled));
-        p.setProperty("web.live", Boolean.toString(webLive));
-        p.setProperty("web.folder", webFolder);
-        p.setProperty("web.url", webUrl);
         p.setProperty("target", target);
         p.setProperty("hud", Boolean.toString(hud));
         p.setProperty("ageView", Boolean.toString(ageView));
@@ -179,7 +181,6 @@ public final class Settings {
             p.setProperty(key + "area", preset.x1() + "," + preset.z1() + "," + preset.x2() + "," + preset.z2());
             p.setProperty(key + "px", Integer.toString(preset.px()));
             p.setProperty(key + "layer", preset.layer());
-            p.setProperty(key + "web", Boolean.toString(preset.web()));
             p.setProperty(key + "world", preset.world());
             if (preset.sliced()) p.setProperty(key + "y", preset.yMin() + "," + preset.yMax());
         }
@@ -202,19 +203,14 @@ public final class Settings {
         for (int i = 0; i < presets.size(); i++) {
             Preset old = presets.get(i);
             if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || (preset.world().isEmpty() && !old.world().startsWith(Worlds.OTHER)))) {
-                // Saving an area again keeps its website switch and its height range.
-                Preset merged = preset.withWeb(preset.web() || old.web());
+                // Saving an area again keeps its height range.
+                Preset merged = preset;
                 presets.set(i, merged.sliced() ? merged : merged.withRange(old.yMin(), old.yMax()));
                 save();
                 return;
             }
         }
         if (presets.size() < MAX_PRESETS) presets.add(preset);
-        save();
-    }
-
-    public static synchronized void setPresetWeb(int index, boolean on) {
-        if (index >= 0 && index < presets.size()) presets.set(index, presets.get(index).withWeb(on));
         save();
     }
 

@@ -198,14 +198,14 @@ public final class ImageRenderer {
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
         Path info = target.resolveSibling(target.getFileName().toString().replaceAll("\\.png$", "") + ".json");
         long total = (long) blocksWide * blocksHigh;
-        Integer below = Names.belowY(MapStore.folderName(dimension));
+        Integer below = Names.belowY(dimension);
         String json = "{\n"
                 + "  \"format\": 2,\n"
                 + "  \"name\": " + Names.json(Names.sanitize(name)) + ",\n"
                 + "  \"world\": " + Names.json(world) + ",\n"
                 + "  \"dimension\": " + Names.json(Names.dimensionLabel(dimension)) + ",\n"
                 + "  \"layer\": " + Names.json(Names.label(dimension)) + ",\n"
-                + "  \"netherRoof\": " + Names.isRoof(MapStore.folderName(dimension)) + ",\n"
+                + "  \"netherRoof\": " + Names.isRoof(dimension) + ",\n"
                 + (below == null ? "" : "  \"belowY\": " + below + ",\n")
                 + "  \"x1\": " + r.x1() + ", \"z1\": " + r.z1() + ", \"x2\": " + r.x2() + ", \"z2\": " + r.z2() + ",\n"
                 + "  \"pixelsPerBlock\": " + s + ",\n"
@@ -218,6 +218,76 @@ public final class ImageRenderer {
         Files.writeString(infoTemp, json, StandardCharsets.UTF_8);
         Files.move(infoTemp, info, StandardCopyOption.REPLACE_EXISTING);
         return new Result(target, info, pw, ph, Files.size(target), known.sum());
+    }
+
+    // ----- A piece of the map in memory (the zoomed-in map in the game) ----------------------------------------------------
+
+    /** What a block is drawn from: the tile it lies in and the surface height at a position. */
+    private interface Ground {
+        Region full(int x, int z);
+        int height(int x, int z);
+    }
+
+    /** Draws a square of {@code blocks} × {@code blocks} with its own tiles, kept for the next piece. One thread only. */
+    public static final class Piece {
+        private final MapStore store;
+        private final Textures textures;
+        private final Map<String, Region> tiles = new java.util.LinkedHashMap<>(8, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Region> eldest) { return size() > 6; }
+        };
+
+        public Piece(MapStore store) {
+            this.store = store;
+            this.textures = new Textures(store);
+        }
+
+        private Region tile(String layer, int rx, int rz) {
+            String key = layer + "/" + rx + "/" + rz;
+            Region r = tiles.get(key);
+            if (r == null || r.version != Math.max(0, store.cachedVersion(layer, rx, rz))) {
+                r = store.readRegion(layer, rx, rz);
+                if (r == null) tiles.remove(key);
+                else tiles.put(key, r);
+            }
+            return r;
+        }
+
+        /** ARGB pixels, {@code blocks * px} wide and high, looking the same as an exported picture. */
+        public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength) {
+            Map<Long, Region> near = new HashMap<>();
+            for (int rz = Math.floorDiv(z0 - MAX_SHADOW_REACH, Region.SIZE); rz <= Math.floorDiv(z0 + blocks, Region.SIZE); rz++) {
+                for (int rx = Math.floorDiv(x0 - MAX_SHADOW_REACH, Region.SIZE); rx <= Math.floorDiv(x0 + blocks, Region.SIZE); rx++) {
+                    Region r = tile(layer, rx, rz);
+                    if (r != null) near.put(((long) rx << 32) ^ (rz & 0xFFFFFFFFL), r);
+                }
+            }
+            Ground ground = new Ground() {
+                @Override
+                public Region full(int x, int z) {
+                    return near.get(((long) Math.floorDiv(x, Region.SIZE) << 32) ^ (Math.floorDiv(z, Region.SIZE) & 0xFFFFFFFFL));
+                }
+
+                @Override
+                public int height(int x, int z) {
+                    Region r = full(x, z);
+                    return r == null ? Short.MIN_VALUE : r.surfaceHeight(Region.index(x, z), store.palette);
+                }
+            };
+            int side = blocks * px;
+            int[] out = new int[side * side];
+            Scratch k = new Scratch(px);
+            for (int bz = 0; bz < blocks; bz++) {
+                for (int bx = 0; bx < blocks; bx++) {
+                    Region region = ground.full(x0 + bx, z0 + bz);
+                    if (!drawBlock(store.palette, textures, ground, region, x0 + bx, z0 + bz, px, 0, px, shadow, shadowLength, k)) continue;
+                    for (int py = 0; py < px; py++) {
+                        for (int q = 0; q < px; q++) out[(bz * px + py) * side + bx * px + q] = argb(k, py * px + q);
+                    }
+                }
+            }
+            return out;
+        }
     }
 
     // ----- Tiles for a website ---------------------------------------------------------------------------------------------
@@ -269,7 +339,7 @@ public final class ImageRenderer {
      * The tiles the renderer currently needs: the whole row (512 blocks high) of the current block row in full, plus the height
      * field of the row before it for relief and shadows to the north-west. Each row is read from disk exactly once.
      */
-    private static final class Terrain {
+    private static final class Terrain implements Ground {
         private final MapStore store;
         private final String dimension;
         private final ExecutorService pool;
@@ -325,9 +395,11 @@ public final class ImageRenderer {
             return out;
         }
 
-        Region full(int x, int z) { return full.get(key(Math.floorDiv(x, Region.SIZE), Math.floorDiv(z, Region.SIZE))); }
+        @Override
+        public Region full(int x, int z) { return full.get(key(Math.floorDiv(x, Region.SIZE), Math.floorDiv(z, Region.SIZE))); }
 
-        int height(int x, int z) {
+        @Override
+        public int height(int x, int z) {
             short[] field = heights.get(key(Math.floorDiv(x, Region.SIZE), Math.floorDiv(z, Region.SIZE)));
             return field == null ? Short.MIN_VALUE : field[Region.index(x, z)];
         }
@@ -337,7 +409,7 @@ public final class ImageRenderer {
      * Computes the pixel rows {@code py0} to {@code py1 - 1} of one block (s pixels wide, premultiplied, into {@code k})
      * and returns whether anything was known there.
      */
-    private static boolean drawBlock(Palette palette, Textures textures, Terrain terrain, Region region, int bx, int bz, int s, int py0, int py1, int shadow, int shadowLength, Scratch k) {
+    private static boolean drawBlock(Palette palette, Textures textures, Ground terrain, Region region, int bx, int bz, int s, int py0, int py1, int shadow, int shadowLength, Scratch k) {
         final float[] pr = k.pr, pg = k.pg, pb = k.pb, pa = k.pa;
         final int from = py0 * s, to = py1 * s;
         Arrays.fill(pr, from, to, 0f);

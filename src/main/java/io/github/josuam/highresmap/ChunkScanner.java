@@ -61,14 +61,10 @@ final class ChunkScanner {
     private long scanned;
     private int reportedErrors;
 
-    /** Hears about changed chunks for the website. */
-    private final WebQueue web;
-
     private final ChunkTimes times;
 
-    ChunkScanner(MapStore store, ChunkTimes times, WebQueue web) {
+    ChunkScanner(MapStore store, ChunkTimes times) {
         this.times = times;
-        this.web = web;
         this.store = store;
         this.palette = new PaletteBuilder(store);
     }
@@ -258,8 +254,6 @@ final class ChunkScanner {
         short[] ids = new short[Region.LAYERS];
         short[] heights = new short[Region.LAYERS];
         int[] tints = new int[Region.LAYERS];
-        boolean blocksChanged = false;
-        long[] columns = new long[4]; // which of the 256 columns changed: bit z * 16 + x
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
                 int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
@@ -298,15 +292,9 @@ final class ChunkScanner {
                     if (info.opaque()) break;
                     seeThrough++;
                 }
-                // Only other blocks or heights are news for the website; a new shade of grass is not.
-                if (region.blocksDiffer(idx, ids, heights)) {
-                    blocksChanged = true;
-                    columns[lz >> 2] |= 1L << ((lz & 3) * 16 + lx);
-                }
                 region.set(idx, ids, heights, tints);
             }
         }
-        if (blocksChanged && web != null) web.add(Website.areas(), layerId, p.x(), p.z(), columns);
         return fingerprint;
     }
 }

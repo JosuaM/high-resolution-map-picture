@@ -5,7 +5,6 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
-import io.github.josuam.highresmap.core.WebExport;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -14,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -42,7 +42,7 @@ public final class MapScreen extends CompatScreen {
     private long lastListing;
     private int confirmDelete = -1;
     private EditBox nameBox;
-    private Button webButton, renderButton, resolutionButton, clearButton, cancelButton, saveButton, ageButton;
+    private Button renderButton, resolutionButton, clearButton, cancelButton, saveButton, ageButton;
     /** Tiles whose chunk times are being read in the background. */
     private final java.util.Set<String> loadingTimes = new HashSet<>();
 
@@ -50,6 +50,14 @@ public final class MapScreen extends CompatScreen {
     public static void setSelection(int x1, int z1, int x2, int z2) {
         Settings.selection = new int[] {x1, z1, x2, z2};
         Settings.save();
+    }
+
+    /** Looks at a place of the current dimension from outside (for automated tests). */
+    public static void lookAt(double x, double z, double pixelsPerBlock) {
+        centerX = x;
+        centerZ = z;
+        zoom = pixelsPerBlock;
+        centerDimension = Names.dimensionOf(HighResMapClient.currentLayer());
     }
 
     public MapScreen() { super(Component.translatable("high_resolution_map_picture.title")); }
@@ -76,7 +84,6 @@ public final class MapScreen extends CompatScreen {
             Component.translatable("high_resolution_map_picture.button.clear"),
             Component.translatable("high_resolution_map_picture.button.folder"),
             Component.translatable("high_resolution_map_picture.button.cancel"),
-            Component.translatable("high_resolution_map_picture.button.web"),
             Component.translatable("high_resolution_map_picture.button.gallery"),
             Component.translatable("high_resolution_map_picture.button.areas"),
             Component.translatable("high_resolution_map_picture.button.age")};
@@ -98,10 +105,9 @@ public final class MapScreen extends CompatScreen {
         clearButton = addButton(labels[4], columns[4], top + rows[4] * ROW_HEIGHT, widths[4], b -> { Settings.selection = null; Settings.save(); });
         addButton(labels[5], columns[5], top + rows[5] * ROW_HEIGHT, widths[5], b -> HighResMapClient.openExportFolder());
         cancelButton = addButton(labels[6], columns[6], top + rows[6] * ROW_HEIGHT, widths[6], b -> HighResMapClient.renderCancelled = true);
-        webButton = addButton(labels[7], columns[7], top + rows[7] * ROW_HEIGHT, widths[7], b -> HighResMapClient.startWebUpdate());
-        addButton(labels[8], columns[8], top + rows[8] * ROW_HEIGHT, widths[8], b -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(this)));
-        addButton(labels[9], columns[9], top + rows[9] * ROW_HEIGHT, widths[9], b -> Minecraft.getInstance().setScreenAndShow(new AreasScreen(this)));
-        ageButton = addButton(labels[10], columns[10], top + rows[10] * ROW_HEIGHT, widths[10], b -> { Settings.ageView = !Settings.ageView; Settings.save(); });
+        addButton(labels[7], columns[7], top + rows[7] * ROW_HEIGHT, widths[7], b -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(this)));
+        addButton(labels[8], columns[8], top + rows[8] * ROW_HEIGHT, widths[8], b -> Minecraft.getInstance().setScreenAndShow(new AreasScreen(this)));
+        ageButton = addButton(labels[9], columns[9], top + rows[9] * ROW_HEIGHT, widths[9], b -> { Settings.ageView = !Settings.ageView; Settings.save(); });
         updateResolutionLabel();
     }
 
@@ -176,7 +182,7 @@ public final class MapScreen extends CompatScreen {
         int[] s = Settings.selection;
         String name = Names.sanitize(Settings.name);
         if (s == null || name.isEmpty()) return;
-        Settings.putPreset(new Settings.Preset(name, s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, HighResMapClient.viewedLayer(), false, HighResMapClient.worldKey()));
+        Settings.putPreset(new Settings.Preset(name, s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, HighResMapClient.viewedLayer(), HighResMapClient.worldKey()));
         confirmDelete = -1;
         rebuildWidgets();
     }
@@ -240,8 +246,9 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public void tick() {
+        lookAtShared();
         long now = System.currentTimeMillis();
-        String layer = HighResMapClient.viewedLayer();
+        String layer = SharedMap.shown(HighResMapClient.viewedLayer());
         if (now - lastListing > 2000 || !layer.equals(listedLayer)) {
             MapStore store = HighResMapClient.store();
             if (store != null) regions = store.regions(layer);
@@ -262,7 +269,8 @@ public final class MapScreen extends CompatScreen {
             g.centeredText(font, Component.translatable("high_resolution_map_picture.screen.no_world").getString(), width / 2, height / 2, 0xFFFFFFFF);
             return;
         }
-        String dimension = HighResMapClient.viewedLayer();
+        String viewed = HighResMapClient.viewedLayer();
+        String dimension = SharedMap.shown(viewed);
         if (!dimension.equals(listedLayer)) tick();
 
         MapTextures.newFrame();
@@ -284,14 +292,9 @@ public final class MapScreen extends CompatScreen {
             Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, n, n);
         }
 
-        if (Settings.ageView) drawAges(g, dimension, mapHeight);
-        drawTarget(g, dimension, mapHeight);
-
-        // The areas that feed your website
-        for (var area : Website.areas()) {
-            if (!area.dimension().equals(WebExport.areaDimension(dimension))) continue;
-            outline(g, area.x1(), area.z1(), area.x2(), area.z2(), 0xFF50D080);
-        }
+        drawPieces(g, store, dimension, left, right, topEdge, bottomEdge);
+        if (Settings.ageView) drawAges(g, viewed, mapHeight);
+        drawTarget(g, viewed, mapHeight);
 
         // Selection rectangle
         int[] sel = Settings.selection;
@@ -303,6 +306,8 @@ public final class MapScreen extends CompatScreen {
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40A0FF);
         }
 
+        drawOthers(g, viewed);
+
         // Player
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null && Names.dimensionOf(dimension).equals(Names.dimensionOf(HighResMapClient.currentLayer()))) {
@@ -312,6 +317,7 @@ public final class MapScreen extends CompatScreen {
         }
         g.disableScissor();
         g.fill(0, 0, width, topHeight, 0xC0101820);
+        drawSharedState(g);
 
         // Bar at the bottom
         g.fill(0, mapHeight, width, height, 0xE0101820);
@@ -334,28 +340,82 @@ public final class MapScreen extends CompatScreen {
             int color = HighResMapClient.rendering ? 0xFFFFD060 : HighResMapClient.renderFailed ? 0xFFE0A0A0 : 0xFFA0D0A0;
             g.text(font, font.plainSubstrByWidth(statusText, width - 12), 6, mapHeight + 15, color);
         }
-        // Third line: your target, what the uploader says, and what you point at.
-        String upload = Settings.webEnabled ? Website.line().getString() : "";
+        // Third line: your target and what you point at.
         Component guide = Guide.line();
-        if (guide != null) upload = upload.isEmpty() ? guide.getString() : guide.getString() + "  ·  " + upload;
+        String target = guide == null ? "" : guide.getString();
         String seen = "";
         ChunkTimes times = HighResMapClient.times();
         if (!position.isEmpty() && times != null) {
             int[] tile = times.loaded(dimension, Math.floorDiv(blockX, Region.SIZE), Math.floorDiv(blockZ, Region.SIZE));
             int at = tile == null ? 0 : tile[Math.floorMod(blockZ >> 4, ChunkTimes.SIDE) * ChunkTimes.SIDE + Math.floorMod(blockX >> 4, ChunkTimes.SIDE)];
-            if (at != 0) seen = Component.translatable("high_resolution_map_picture.screen.seen", Website.clock(at)).getString() + "  ";
+            if (at != 0) seen = Component.translatable("high_resolution_map_picture.screen.seen", HighResMapClient.clock(at)).getString() + "  ";
         }
         String corner = seen + position;
-        g.text(font, font.plainSubstrByWidth(upload, Math.max(40, width - 24 - font.width(corner))), 6, mapHeight + 26, Website.failed() ? 0xFFE0A0A0 : 0xFFB0D0F0);
+        g.text(font, font.plainSubstrByWidth(target, Math.max(40, width - 24 - font.width(corner))), 6, mapHeight + 26, 0xFFFF9090);
         g.text(font, corner, width - 6 - font.width(corner), mapHeight + 26, 0xFFB0C0D0);
 
         renderButton.active = sel != null && !HighResMapClient.rendering;
         saveButton.active = sel != null && !Names.sanitize(Settings.name).isEmpty();
-        webButton.active = !HighResMapClient.rendering && Settings.webEnabled;
         ageButton.setMessage(Component.translatable(Settings.ageView ? "high_resolution_map_picture.button.age_on" : "high_resolution_map_picture.button.age"));
         cancelButton.active = HighResMapClient.rendering;
         clearButton.active = sel != null;
         drawWidgets(g);
+    }
+
+    /** Tells the shared map what is on screen: only that is fetched from the server, and only while this screen is open. */
+    private void lookAtShared() {
+        if (!SharedMap.active() || width == 0) return;
+        SharedMap.look(HighResMapClient.viewedLayer(),
+                Math.floorDiv((int) Math.floor(screenToBlockX(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockX(width)), Region.SIZE),
+                Math.floorDiv((int) Math.floor(screenToBlockZ(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockZ(height - barHeight)), Region.SIZE));
+    }
+
+    /** Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures. */
+    private void drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge) {
+        double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
+        if (pixels < 6) return;
+        int px = pixels >= 12 ? 16 : 8, side = MapTextures.PIECE;
+        for (int bz = Math.floorDiv((int) Math.floor(topEdge), side); bz <= Math.floorDiv((int) Math.floor(bottomEdge), side); bz++) {
+            for (int bx = Math.floorDiv((int) Math.floor(left), side); bx <= Math.floorDiv((int) Math.floor(right), side); bx++) {
+                Identifier id = MapTextures.detail(store, layer, bx, bz, px);
+                if (id == null) continue;
+                int sx0 = (int) Math.round(blockToScreenX(bx * (double) side)), sx1 = (int) Math.round(blockToScreenX((bx + 1) * (double) side));
+                int sz0 = (int) Math.round(blockToScreenZ(bz * (double) side)), sz1 = (int) Math.round(blockToScreenZ((bz + 1) * (double) side));
+                Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, side * px, side * px);
+            }
+        }
+    }
+
+    /** The other players of the map who share where they are: their head and name. */
+    private void drawOthers(GuiGraphicsExtractor g, String layer) {
+        Minecraft mc = Minecraft.getInstance();
+        String dimension = Names.dimensionLabel(layer), me = mc.getUser().getName();
+        for (SharedMap.Player other : SharedMap.players()) {
+            if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
+            int x = (int) Math.round(blockToScreenX(other.x() + 0.5)), z = (int) Math.round(blockToScreenZ(other.z() + 0.5));
+            if (x < -20 || x > width + 20 || z < -20 || z > height - barHeight + 20) continue;
+            g.fill(x - 6, z - 6, x + 6, z + 6, 0xFF40E060);
+            var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(other.name());
+            if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x - 5, z - 5, 10);
+            else g.fill(x - 5, z - 5, x + 5, z + 5, 0xFF1E6B30);
+            int w = font.width(other.name());
+            g.fill(x - w / 2 - 2, z + 8, x + w / 2 + 2, z + 18, 0xC0101820);
+            g.centeredText(font, other.name(), x, z + 9, 0xFFFFFFFF);
+        }
+    }
+
+    /** One short line at the top right of the map: whether the shared map is live, loading or stuck. */
+    private void drawSharedState(GuiGraphicsExtractor g) {
+        if (!SharedMap.active()) return;
+        String problem = SharedMap.problem();
+        boolean far = (screenToBlockX(width) - screenToBlockX(0)) * (screenToBlockZ(height - barHeight) - screenToBlockZ(0)) > 40.0 * Region.SIZE * Region.SIZE;
+        String key = problem != null ? problem
+                : far ? "high_resolution_map_picture.shared.far"
+                : SharedMap.live() ? "high_resolution_map_picture.shared.live" : "high_resolution_map_picture.shared.loading";
+        String text = Component.translatable(key).getString();
+        int w = font.width(text);
+        g.fill(width - w - 10, topHeight + 2, width - 2, topHeight + 14, 0xC0101820);
+        g.text(font, text, width - w - 6, topHeight + 4, problem != null ? 0xFFE0A0A0 : SharedMap.live() ? 0xFF80E090 : 0xFFD0D0D0);
     }
 
     private void outline(GuiGraphicsExtractor g, int x1, int z1, int x2, int z2, int color) {
@@ -384,12 +444,19 @@ public final class MapScreen extends CompatScreen {
                 boolean missing = cx <= right && c.isMissing(cx, cz);
                 if (missing && from == Integer.MIN_VALUE) from = cx;
                 if (!missing && from != Integer.MIN_VALUE) {
-                    fillChunks(g, from, cx - 1, cz, 0x80D03030);
+                    fillChunks(g, from, cx - 1, cz, 0xB0E02020);
                     from = Integer.MIN_VALUE;
                 }
             }
         }
-        outline(g, c.area().x1(), c.area().z1(), c.area().x2(), c.area().z2(), 0xFFFF5050);
+        outline(g, c.area().x1(), c.area().z1(), c.area().x2(), c.area().z2(), 0xFFFFE040);
+        if (c.nearest() != null) {
+            // The next gap: a yellow frame that stays visible however far you zoom out.
+            int x = (int) Math.round(blockToScreenX(c.nearest()[0] * 16 + 8)), z = (int) Math.round(blockToScreenZ(c.nearest()[1] * 16 + 8));
+            int half = (int) Math.max(5, zoom * 8);
+            g.outline(x - half, z - half, 2 * half, 2 * half, 0xFFFFE040);
+            g.outline(x - half - 1, z - half - 1, 2 * half + 2, 2 * half + 2, 0xFFFFE040);
+        }
     }
 
     /** Colours every seen chunk by how long ago that was. */

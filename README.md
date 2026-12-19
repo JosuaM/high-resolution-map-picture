@@ -1,29 +1,48 @@
 # High Resolution Map Picture
 
-A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. While you play, it remembers the surface of the world as seen from above and shows it as an overview map. Select any rectangle and render it as a high-resolution PNG image, 1 to 128 pixels per block, with the real block textures, relief, shadows and translucent water. Plants, torches, slabs and other blocks that are not full cubes are drawn as seen from above.
+A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It does two things, and you choose which:
 
-## What it does and does not do
+1. **Share to a live web map.** Paste the line you got from the owner of a map, switch sharing on and play. What changes on the surface inside the map's areas appears on the website within about a second.
+2. **A map in the game** (off until you switch it on, because it costs some performance): an overview of what you have seen, the shared map of the server on top, the other players of the map, and high-resolution PNG images of any rectangle, 1 to 128 pixels per block.
 
-- **Client only.** `"environment": "client"`, there is no server part.
-- **No network code.** The source contains no HTTP, no sockets and no packets. Nothing is sent anywhere. A coupling with your own website is possible through a folder (see [WEBSITE.md](WEBSITE.md)), and the "Browser" button only opens the address you entered, after asking.
-- **No mixins.** It does not interfere with the connection to the server or with the game; it only reads chunks the client has already loaded.
-- **Seen from above only.** It stores what you see from above (plus see-through layers like water, plants and glass). No interiors and no seeing through solid rock. In the Overworld and the End that means no caves. Below a ceiling (the Nether) you choose a height, and the ground below it is recorded, which includes cave floors there; the ceiling itself is a second layer.
-- **2D from above only.**
-- Data is stored locally in `<Minecraft>/high-resolution-map-picture/`, exports in `<Minecraft>/high-resolution-map-picture/exports/`.
+## What leaves your computer
+
+- **Nothing** until you enter a line with `/map connect` or in the mod's share screen.
+- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID, and **your position, which everyone who opens the web map can see**. Turn that off with `/map position off`.
+- **While the map in the game is open** and a line is set, it loads the map's data like a browser would (from the map server and its website). Nothing is loaded while the map is closed. There is a fixed limit of requests per day.
+- The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
+- The line contains a key. Do not pass it on.
 
 ## Usage
 
-- Press **K** (rebindable) or type `/map` to open the overview. Dark areas have not been visited yet.
-- Drag with the left mouse button to move, scroll to zoom, drag with the right mouse button to select a rectangle.
-- The buttons along the top switch between all recorded layers (Overworld, Nether below your height, Nether roof, End, modded dimensions) without going there.
-- Type a name to put it in front of the file name, and save name, area, resolution and layer as a preset for later.
-- "Render image" saves the rectangle as a PNG (1 to 128 pixels per block, default 128) together with a `.json` file of the same name (coordinates, scale). File name: `name__layer__x1_z1_x2_z2__128px__date_time.png`; without your own name the world or server name stands first.
-- Without a mouse: `/map render x1 z1 x2 z2 [pixels per block]` and `/map folder`.
-- **Gallery** ("Gallery" on the map): all rendered images in one list, with information, zoom and full screen (F), information hidden with I. The images are not copied, only small previews are stored.
-- **What is still missing?** Make a preset for your whole map and press "Goal". The map and the game show what was never seen (black), how much is done and where to fly. "Age" shows when each part was last seen.
-- **Live update:** writes new and changed chunks of your website areas automatically while you play; the screen says that it is on.
-- **Your own website** ("Areas & website"): see [WEBSITE.md](WEBSITE.md). Without it you just get images.
-- Everything you chose (resolution, shadows, height, name, selection, presets) is saved immediately in `config/high-resolution-map-picture.properties`.
+- Press **K** (rebindable) or type `/map`. The first time it asks whether to switch the map on. Without it the mod only shares.
+- In the map: drag with the left mouse button to move, scroll to zoom (close up you see the block textures), drag with the right mouse button to select a rectangle.
+- The buttons along the top switch between all recorded layers (Overworld, Nether below your height, Nether roof, End, modded dimensions).
+- "Render image" saves the rectangle as a PNG (default 128 pixels per block) with a `.json` file of the same name. With the shared map it includes what others have built.
+- **Gallery**: all rendered images in one list, with information, zoom and full screen.
+
+| Command | What it does |
+|---|---|
+| `/map connect <line>` | enter the line of a map and start sharing |
+| `/map share on`/`off` | sharing |
+| `/map position on`/`off` | whether others see where you are |
+| `/map status` | whether sharing is running, and if not, why |
+| `/map view on`/`off` | the map in the game |
+| `/map gaps on [area]`/`off` | red walls and a beacon at chunks you have never seen |
+| `/map age on`/`off` | how long ago each part was seen |
+| `/map network` | a small diagram of what the mod sends and loads |
+| `/map world` | what this world is called for the map (`main`/`own` if two worlds share an address) |
+| `/map height <area> <from> <to>` | show a cross-section instead of the surface in one of your areas |
+| `/map render x1 z1 x2 z2 [px]`, `/map folder`, `/map settings`, `/map reset` | images, settings, forget the line |
+
+## What it records
+
+- **Seen from above only** (plus see-through layers like water, plants and glass). No interiors and no seeing through solid rock. Below a ceiling (the Nether) you choose a height, and the ground below it is recorded.
+- Data is stored locally in `<Minecraft>/high-resolution-map-picture/`, images in its `exports/` folder.
+
+## Coming from "Community Map Share"
+
+That mod is now part of this one. Remove its file from your mods folder (the game does not start with both); your line is taken over.
 
 ## Huge images
 
@@ -45,7 +64,7 @@ The jar of the newest version is in [`download/`](download/), together with `fas
 
 ## Requirements
 
-Minecraft Java 26.4 (Fabric Loader 0.20.0 or newer) or 26.3 (Fabric Loader 0.19.5 or newer), Fabric API and Java 25.
+Minecraft Java 26.4 (Fabric Loader 0.20.0 or newer) or 26.3 (Fabric Loader 0.19.5 or newer), Fabric API and Java 25. Client only: there is nothing to install on the Minecraft server.
 
 ## Building
 

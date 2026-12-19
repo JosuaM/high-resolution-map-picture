@@ -8,19 +8,20 @@ import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
-import io.github.josuam.highresmap.core.WebExport;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.ShareClient;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
 import java.util.TreeSet;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -43,12 +44,16 @@ import org.slf4j.LoggerFactory;
 
 /**
  * High Resolution Map Picture: remembers what you see from above while you play, shows it as an overview (key K) and renders selected
- * rectangles as high-resolution images. Everything stays on your own computer; nothing is sent to a server.
+ * rectangles as high-resolution images. Changes of the surface can be shared live to a web map ({@code share}).
  */
 public final class HighResMapClient implements ClientModInitializer {
     public static final String MOD_ID = "high_resolution_map_picture";
-    static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
+    public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     static KeyMapping openKey;
+    private static boolean openSettings, openRequested;
+    /** Just switched on in the question screen: the map opens as soon as the world is recognised. */
+    private static int openWhenReady;
+    private static final int WAIT_FOR_MAP_TICKS = 200;
 
     /** One tick = 1/20 s; the map is saved in the background every 30 seconds. */
     private static final int SAVE_INTERVAL_TICKS = 600;
@@ -56,10 +61,7 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static volatile MapStore store;
     private static volatile ChunkScanner scanner;
-    private static volatile WebQueue webQueue;
     private static volatile ChunkTimes times;
-    /** In live mode: how often changed chunks of the website areas are turned into tiles. */
-    private static final int LIVE_INTERVAL_TICKS = 60;
     private static volatile Thread lastSaver;
     private static String worldKey = "";
     private static int ticks;
@@ -77,14 +79,10 @@ public final class HighResMapClient implements ClientModInitializer {
     public static volatile boolean renderFailed;
     public static volatile Path lastExport;
     static volatile boolean renderCancelled;
-    /** The quiet update of the live mode. It is not a job of yours: it blocks no image and "Cancel" does not mean it. */
-    private static volatile boolean liveRunning;
-    /** Everything that writes data for the website takes this lock: they share the queue and the notes of what was sent. */
-    private static final Object WEB_LOCK = new Object();
-
     @Override
     public void onInitializeClient() {
         Settings.load();
+        ShareClient.init();
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "map"));
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.high_resolution_map_picture.open", InputConstants.KEY_K, category));
 
@@ -95,19 +93,48 @@ public final class HighResMapClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { leaveWorld(); WorldGuard.reset(); });
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); if (webQueue != null) webQueue.save(); }, "hrmp-save"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); }, "hrmp-save"));
 
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
                 ClientCommands.literal("map")
-                        .executes(ctx -> { openMap(); return 1; })
+                        // On the next tick: the chat closes itself after sending a command and would close the screen again.
+                        .executes(ctx -> { openRequested = true; return 1; })
+                        .then(ClientCommands.literal("view")
+                                .then(ClientCommands.literal("on").executes(ctx -> { setView(true, false); return 1; }))
+                                .then(ClientCommands.literal("off").executes(ctx -> { setView(false, false); return 1; })))
+                        .then(ClientCommands.literal("gaps")
+                                .then(ClientCommands.literal("on").executes(ctx -> gapsCommand(null))
+                                        .then(ClientCommands.argument("area", StringArgumentType.greedyString())
+                                                .suggests((ctx, builder) -> { areaNames().forEach(builder::suggest); return builder.buildFuture(); })
+                                                .executes(ctx -> gapsCommand(StringArgumentType.getString(ctx, "area")))))
+                                .then(ClientCommands.literal("off").executes(ctx -> gapsOff())))
+                        .then(ClientCommands.literal("age")
+                                .then(ClientCommands.literal("on").executes(ctx -> ageCommand(true)))
+                                .then(ClientCommands.literal("off").executes(ctx -> ageCommand(false))))
+                        .then(ClientCommands.literal("network")
+                                .executes(ctx -> networkCommand(!Settings.network))
+                                .then(ClientCommands.literal("on").executes(ctx -> networkCommand(true)))
+                                .then(ClientCommands.literal("off").executes(ctx -> networkCommand(false))))
                         .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
-                        .then(ClientCommands.literal("web").executes(ctx -> { startWebUpdate(); return 1; }))
-                        .then(ClientCommands.literal("live").executes(ctx -> { toggleLive(); return 1; }))
                         .then(ClientCommands.literal("world")
+                                .executes(ctx -> { ShareClient.tellWorld(); return 1; })
                                 .then(ClientCommands.literal("main").executes(ctx -> chooseWorld(false)))
                                 .then(ClientCommands.literal("own").executes(ctx -> chooseWorld(true))))
+                        .then(ClientCommands.literal("connect")
+                                .executes(ctx -> { ShareClient.openScreen(); return 1; })
+                                .then(ClientCommands.argument("line", StringArgumentType.greedyString())
+                                        .executes(ctx -> shareCommand(true, StringArgumentType.getString(ctx, "line")))))
+                        .then(ClientCommands.literal("share")
+                                .then(ClientCommands.literal("on").executes(ctx -> shareCommand(true, null)))
+                                .then(ClientCommands.literal("off").executes(ctx -> shareCommand(false, null))))
+                        .then(ClientCommands.literal("position")
+                                .then(ClientCommands.literal("on").executes(ctx -> positionCommand(true)))
+                                .then(ClientCommands.literal("off").executes(ctx -> positionCommand(false))))
+                        .then(ClientCommands.literal("status").executes(ctx -> { chat(prefixed(ShareClient.status())); return 1; }))
+                        .then(ClientCommands.literal("reset").executes(ctx -> { ShareClient.reset(); return 1; }))
+                        .then(ClientCommands.literal("settings").executes(ctx -> { openSettings = true; return 1; }))
                         .then(ClientCommands.literal("height")
                                 .then(ClientCommands.argument("area", StringArgumentType.string())
                                         .then(ClientCommands.literal("off").executes(ctx -> heightCommand(ctx, null, null)))
@@ -165,14 +192,6 @@ public final class HighResMapClient implements ClientModInitializer {
         return 1;
     }
 
-    static void toggleLive() {
-        Settings.webLive = !Settings.webLive;
-        if (Settings.webLive) Settings.webEnabled = true;
-        Settings.save();
-        chat(Component.translatable(Settings.webLive ? "high_resolution_map_picture.msg.live_on" : "high_resolution_map_picture.msg.live_off"));
-        if (Settings.webLive && Website.areas().isEmpty()) chat(Component.translatable("high_resolution_map_picture.msg.no_web_area"));
-    }
-
     /** Seconds the running job still needs, or -1 while that cannot be told yet. */
     static long remainingSeconds() {
         double done = renderProgress;
@@ -219,6 +238,7 @@ public final class HighResMapClient implements ClientModInitializer {
         TreeSet<String> all = new TreeSet<>();
         MapStore s = store;
         if (s != null) all.addAll(s.layers());
+        all.removeIf(layer -> layer.startsWith("shared_")); // the shared map lies on top of the own layers, it is none of its own
         all.add(currentLayer());
         ClientLevel level = Minecraft.getInstance().level;
         if (scanner != null && level != null && level.dimensionType().hasCeiling()) {
@@ -232,8 +252,80 @@ public final class HighResMapClient implements ClientModInitializer {
 
     public static Path exportFolder() { return dataRoot().resolve("exports"); }
 
+    /** Switches the map in the game on or off; {@code open}: show it as soon as it is there. */
+    static void setView(boolean on, boolean open) {
+        Settings.view = on;
+        Settings.save();
+        if (!on) {
+            leaveWorld();
+            WorldGuard.reset();
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (open) {
+            openWhenReady = WAIT_FOR_MAP_TICKS;
+            mc.setScreenAndShow(null);
+        }
+        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.view_on" : "high_resolution_map_picture.msg.view_off")));
+    }
+
+    /** {@code false} and a hint if the map is off. */
+    private static boolean needsView() {
+        if (Settings.view) return true;
+        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.view_needed")));
+        return false;
+    }
+
+    private static List<String> areaNames() {
+        synchronized (Settings.class) {
+            return Settings.presets.stream().filter(p -> p.in(worldKey)).map(Settings.Preset::name).toList();
+        }
+    }
+
+    /** {@code /map gaps on [area]}: red walls and the way to the next place of the area you have never seen. */
+    private static int gapsCommand(String area) {
+        if (!needsView()) return 0;
+        List<String> names = areaNames();
+        String chosen = area == null ? (names.contains(Settings.target) ? Settings.target : names.size() == 1 ? names.getFirst() : null)
+                : names.stream().filter(area::equalsIgnoreCase).findFirst().orElse(null);
+        if (chosen == null) {
+            chat(prefixed(names.isEmpty() ? Component.translatable("high_resolution_map_picture.msg.gaps_no_area")
+                    : Component.translatable("high_resolution_map_picture.msg.gaps_which", String.join(", ", names))));
+            return 0;
+        }
+        Settings.target = chosen;
+        Settings.hud = true;
+        Settings.save();
+        Guide.reset();
+        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.gaps_on", chosen)));
+        return 1;
+    }
+
+    private static int gapsOff() {
+        Settings.target = "";
+        Settings.save();
+        Guide.reset();
+        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.gaps_off")));
+        return 1;
+    }
+
+    private static int ageCommand(boolean on) {
+        if (on && !needsView()) return 0;
+        Settings.ageView = on;
+        Settings.save();
+        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.age_on" : "high_resolution_map_picture.msg.age_off")));
+        return 1;
+    }
+
+    private static int networkCommand(boolean on) {
+        Settings.network = on;
+        Settings.save();
+        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.network_on" : "high_resolution_map_picture.msg.network_off")));
+        return 1;
+    }
+
     /** Opens the map folder of the current world if needed. Returns {@code false} when no world is open. */
     private static boolean prepare(Minecraft mc, ClientLevel level) {
+        if (!Settings.view) return false;
         String address = worldKeyOf(mc);
         if (address.isEmpty()) return false;
         String key = WorldGuard.resolve(level, address);
@@ -262,10 +354,8 @@ public final class HighResMapClient implements ClientModInitializer {
             failedKey = "";
             worldKey = key;
             lockMap(store.root());
-            if (webQueue != null) webQueue.save();
-            webQueue = new WebQueue(dataRoot().resolve("web").resolve("pending-" + key + ".txt"));
             times = new ChunkTimes(store);
-            scanner = new ChunkScanner(store, times, webQueue);
+            scanner = new ChunkScanner(store, times);
             MapTextures.discardAll();
         }
         scanner.dimensionChanged(level);
@@ -290,11 +380,26 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static void tick(Minecraft mc) {
         KeyMemory.watch(openKey);
+        // The chat closes itself after sending a command and would close a screen opened right away.
+        if (openSettings) {
+            openSettings = false;
+            mc.setScreenAndShow(new SettingsScreen(null));
+        }
         while (openKey.consumeClick()) {
             if (mc.level != null && mc.gui.screen() == null) openMap();
         }
+        if (openRequested) {
+            openRequested = false;
+            openMap();
+        }
+        if (openWhenReady > 0 && --openWhenReady >= 0 && store != null && mc.gui.screen() == null) {
+            openWhenReady = 0;
+            openMap();
+        }
         ClientLevel level = mc.level;
-        if (level == null || mc.player == null) return;
+        boolean shared = level != null && mc.player != null && Settings.view;
+        SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
+        if (level == null || mc.player == null || !Settings.view) return;
         WorldGuard.tick(mc, level);
         if (!prepare(mc, level)) return;
         scanner.tick(mc, level);
@@ -303,10 +408,7 @@ public final class HighResMapClient implements ClientModInitializer {
             MapStore s = store;
             ChunkTimes t = times;
             Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(() -> { s.saveAll(); t.save(); });
-            if (webQueue != null) webQueue.save();
         }
-        if (Settings.webEnabled && ticks % 40 == 0) Website.poll();
-        if (Settings.webLive && ticks % LIVE_INTERVAL_TICKS == 0 && webQueue != null && !webQueue.isEmpty()) runWebUpdate(false);
         Guide.tick(mc);
     }
 
@@ -342,8 +444,6 @@ public final class HighResMapClient implements ClientModInitializer {
         MapStore s = store;
         ChunkTimes t = times;
         if (s != null) lastSaver = Thread.ofPlatform().name("hrmp-save").start(() -> { s.saveAll(); if (t != null) t.save(); });
-        if (webQueue != null) webQueue.save();
-        webQueue = null;
         times = null;
         Guide.reset();
         store = null;
@@ -356,11 +456,37 @@ public final class HighResMapClient implements ClientModInitializer {
 
     static void openMap() {
         Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null && !Settings.view) {
+            mc.setScreenAndShow(new EnableScreen());
+            return;
+        }
         if (store == null || mc.level == null) {
             chat(Component.translatable(WorldGuard.looking() ? "high_resolution_map_picture.msg.checking_world" : "high_resolution_map_picture.msg.no_world"));
             return;
         }
         mc.setScreenAndShow(new MapScreen());
+    }
+
+    /** A time as "19.12. 14:05". */
+    static String clock(long seconds) {
+        return DateTimeFormatter.ofPattern("dd.MM. HH:mm").format(Instant.ofEpochSecond(seconds).atZone(ZoneId.systemDefault()));
+    }
+
+    static Component prefixed(Component text) {
+        return Component.translatable("high_resolution_map_picture.msg.prefixed", text);
+    }
+
+    /** {@code /map connect <line>} and {@code /map share on|off}. */
+    private static int shareCommand(boolean on, String line) {
+        Component problem = ShareClient.share(on, line);
+        chat(prefixed(problem != null ? problem : Component.translatable(on ? "high_resolution_map_picture.msg.share_on" : "high_resolution_map_picture.msg.share_off")));
+        return problem == null ? 1 : 0;
+    }
+
+    private static int positionCommand(boolean on) {
+        ShareClient.showPosition(on);
+        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.position_on" : "high_resolution_map_picture.msg.position_off")));
+        return 1;
     }
 
     static void openExportFolder() { openFolder(exportFolder()); }
@@ -384,6 +510,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static int renderCommand(CommandContext<?> ctx, int px) {
+        if (!needsView()) return 0;
         if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return 0; }
         // The command means the place you are in; what the map screen showed last does not matter.
         startRender(new ImageRenderer.Request(
@@ -398,19 +525,6 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static long megabytes(long bytes) { return bytes / 1024 / 1024; }
-
-    /** The button: looks at everything recorded in your website areas and writes what changed since the last update. */
-    static void startWebUpdate() {
-        if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }
-        if (rendering) { chat(Component.translatable("high_resolution_map_picture.msg.already_rendering")); return; }
-        if (Website.areas().isEmpty()) {
-            renderStatus = Component.translatable("high_resolution_map_picture.msg.no_web_area");
-            renderFailed = true;
-            chat(renderStatus);
-            return;
-        }
-        runWebUpdate(true);
-    }
 
     /** Where Xaero maps are looked for: with a launcher that keeps one folder per profile, in all of them. */
     private static Path xaeroProfiles() {
@@ -455,18 +569,15 @@ public final class HighResMapClient implements ClientModInitializer {
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-xaero").start(() -> {
             try {
                 s.saveAll();
-                XaeroImport.Result result;
-                synchronized (WEB_LOCK) {
-                    result = XaeroImport.run(game, profiles, s, t, new XaeroImport.Listener() {
+                XaeroImport.Result result = XaeroImport.run(game, profiles, s, t, new XaeroImport.Listener() {
                         @Override public void report(int done, int total, String text) {
                             renderProgress = total == 0 ? 0 : done / (double) total;
                             renderStatus = Component.translatable("high_resolution_map_picture.xaero.running", done, total);
                         }
                         // Also ends when you leave the world: after joining again the game has its own copy of the map.
                         @Override public boolean cancelled() { return renderCancelled || store != s; }
-    });
-                }
-                renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks(), result.webChunks());
+                });
+                renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks());
                 MapTextures.discardAll();
             } catch (Exception | OutOfMemoryError ex) {
                 renderFailed = true;
@@ -479,74 +590,9 @@ public final class HighResMapClient implements ClientModInitializer {
         });
     }
 
-    /** {@code all}: everything recorded (the button); otherwise only the chunks that changed, silently in the background. */
-    private static void runWebUpdate(boolean all) {
-        MapStore s = store;
-        WebQueue queue = webQueue;
-        List<WebExport.Area> areas = Website.areas();
-        if (s == null || queue == null || areas.isEmpty() || (all ? rendering : liveRunning)) return;
-        String world = worldKey;
-        Path web = Website.folder();
-        if (all) {
-            renderStarted = System.currentTimeMillis();
-            rendering = true;
-            renderCancelled = false;
-            renderFailed = false;
-            renderProgress = 0;
-            renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
-        } else {
-            liveRunning = true;
-        }
-        Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-web").start(() -> {
-            try {
-                synchronized (WEB_LOCK) {
-                    writeWebUpdate(s, queue, areas, world, web, all);
-                }
-            } finally {
-                if (all) rendering = false; else liveRunning = false;
-            }
-        });
-    }
-
-    private static void writeWebUpdate(MapStore s, WebQueue queue, List<WebExport.Area> areas, String world, Path web, boolean all) {
-        Map<String, Set<Long>> taken = queue.take();
-        boolean done = false;
-        try {
-            s.saveAll();
-            Map<String, Set<Long>> chunks = all ? WebExport.recorded(s, areas) : taken;
-            int tiles = WebExport.update(s, web, world, areas, chunks, all ? Map.of() : queue.takenColumns(),
-                    Settings.shadowStrength, Settings.shadowLength, all, new ImageRenderer.Progress() {
-                        @Override public void report(double fraction) { if (all) renderProgress = fraction; }
-                        @Override public boolean cancelled() { return all && renderCancelled; }
-                    });
-            done = true;
-            // The line belongs to your own job while one is running.
-            if (all || (tiles > 0 && !rendering)) {
-                renderFailed = false;
-                renderStatus = tiles == 0 ? Component.translatable("high_resolution_map_picture.status.web_same")
-                        : Component.translatable("high_resolution_map_picture.status.web_done", tiles);
-            }
-            if (all) chat(Component.translatable("high_resolution_map_picture.msg.prefixed", renderStatus));
-        } catch (ImageRenderer.CancelledException ex) {
-            renderFailed = true;
-            renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
-        } catch (Exception | OutOfMemoryError ex) {
-            Component failure = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
-            if (all || !rendering) {
-                renderFailed = true;
-                renderStatus = failure;
-            }
-            LOG.warn("Website update failed", ex);
-            Website.remember(System.currentTimeMillis() / 1000, failure.getString());
-        } finally {
-            if (done) queue.finished(); else queue.giveBack(taken);
-            queue.save();
-        }
-    }
-
     /** Starts the image job in the background. The game reports the result in chat. */
     public static void startRender(ImageRenderer.Request request) {
-        startRender(request, viewedLayer());
+        startRender(request, SharedMap.shown(viewedLayer()));
     }
 
     private static void startRender(ImageRenderer.Request request, String layer) {

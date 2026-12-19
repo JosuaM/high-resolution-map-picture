@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "name": "High Resolution Map Picture Test",
   "environment": "client",
-  "entrypoints": { "fabric-client-gametest": ["io.github.josuam.highresmap.test.HighResMapClientTest"] },
+  "entrypoints": { "fabric-client-gametest": ["io.github.josuam.highresmap.test.HighResMapClientTest", "io.github.josuam.highresmap.test.ShareClientTest"] },
   "depends": { "high_resolution_map_picture": "*" }
 }

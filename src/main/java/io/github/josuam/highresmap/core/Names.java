@@ -23,10 +23,16 @@ public final class Names {
 
     public static String belowLayer(String dimension, int y) { return MapStore.folderName(dimension) + "_y" + y; }
 
-    public static boolean isRoof(String layer) { return layer.endsWith(ROOF); }
+    /** The layer without the mark "with the shared map on top": names and labels are the same either way. */
+    private static String plain(String layer) {
+        return layer.endsWith(MapStore.SHARED) ? layer.substring(0, layer.length() - MapStore.SHARED.length()) : layer;
+    }
+
+    public static boolean isRoof(String layer) { return plain(layer).endsWith(ROOF); }
 
     /** The height of a layer below a ceiling, or {@code null} for every other layer. */
-    public static Integer belowY(String layer) {
+    public static Integer belowY(String withMark) {
+        String layer = plain(withMark);
         int at = layer.lastIndexOf("_y");
         if (at < 0 || !layer.substring(at + 2).matches("-?\\d{1,5}")) return null;
         return Integer.parseInt(layer.substring(at + 2));
@@ -34,7 +40,7 @@ public final class Names {
 
     /** The folder name of the dimension of a layer, without roof or height. */
     public static String dimensionOf(String layer) {
-        String id = MapStore.folderName(layer);
+        String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return id.substring(0, id.length() - ROOF.length());
         return belowY(id) == null ? id : id.substring(0, id.lastIndexOf("_y"));
     }
@@ -52,7 +58,7 @@ public final class Names {
 
     /** Label of a layer as used in file names and on buttons: {@code nether-roof}, {@code nether-y70}, {@code overworld}. */
     public static String label(String layer) {
-        String id = MapStore.folderName(layer);
+        String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return dimensionLabel(id) + "-roof";
         Integer y = belowY(id);
         return dimensionLabel(id) + (y == null ? "" : "-y" + y);

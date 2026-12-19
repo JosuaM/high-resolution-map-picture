@@ -309,7 +309,7 @@ public final class GalleryScreen extends CompatScreen {
             String file = image.getFileName().toString();
             String name = file.contains("__") ? file.substring(0, file.indexOf("__")) : file;
             g.text(font, font.plainSubstrByWidth(name, LIST_WIDTH - 40), 36, y + 6, 0xFFFFFFFF);
-            g.text(font, Website.clock(image.toFile().lastModified() / 1000), 36, y + 18, 0xFF9FB0C0);
+            g.text(font, HighResMapClient.clock(image.toFile().lastModified() / 1000), 36, y + 18, 0xFF9FB0C0);
         }
         g.disableScissor();
     }
@@ -335,7 +335,7 @@ public final class GalleryScreen extends CompatScreen {
         if (!single) {
             lines.add(Component.translatable("high_resolution_map_picture.gallery.size",
                     String.format(Locale.ROOT, "%.1f", image.toFile().length() / 1_048_576.0)));
-            lines.add(Component.translatable("high_resolution_map_picture.gallery.created", Website.clock(image.toFile().lastModified() / 1000)));
+            lines.add(Component.translatable("high_resolution_map_picture.gallery.created", HighResMapClient.clock(image.toFile().lastModified() / 1000)));
         }
         int y = TOP + 6;
         for (Component line : lines) {

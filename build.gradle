@@ -51,6 +51,25 @@ fabricApi {
 
 tasks.withType(JavaCompile).configureEach { options.release = 25 }
 
+// Optional, on your own PC only: -PmapShareLine=<file with a line of a test map without certificate check>
+// lets the game test send its blocks to that map. The line itself never appears on a command line or in a log.
+if (findProperty('mapShareLine')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.lineFile', findProperty('mapShareLine').toString() }
+}
+
+// The game test plays in singleplayer, which the mod otherwise never shares.
+tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.test', 'true' }
+// -PmapOnly together with -PmapShareLine: only the map in the game with the shared map of that test server (quick to look at).
+if (findProperty('mapOnly')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.mapOnly', 'true' }
+}
+
+// ./gradlew runClientGameTest -PexportPictures=<file>: instead of the normal test, writes the pictures of all blocks of the game
+// (without resource packs) to that file. tools/karte/texturen.mjs does that for both versions and puts them on the website.
+if (findProperty('exportPictures')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.exportPictures', findProperty('exportPictures').toString() }
+}
+
 // Tests the core without Minecraft (saving, loading, drawing an image): ./gradlew selfTest
 tasks.register('selfTest', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath

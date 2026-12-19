@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Overview;
 import io.github.josuam.highresmap.core.Region;
@@ -14,13 +15,17 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
 /**
- * The images of the overview map: one texture per map tile (one pixel per block, or coarser when zoomed out). Computed in the
- * background, uploaded on the game thread. At most {@link #MAX_TEXTURES} textures stay in memory.
+ * The images of the map: one texture per map tile (one pixel per block, or coarser when zoomed out) and, zoomed in, small
+ * pieces with the real block textures. Computed in the background, uploaded on the game thread. Together they hold at most
+ * {@link #MAX_PIXELS} pixels.
  */
 final class MapTextures {
-    private static final int MAX_TEXTURES = 96;
+    private static final long MAX_PIXELS = 32L << 20;
+    /** Side of a detailed piece in blocks. A map tile holds 16 × 16 of them. */
+    static final int PIECE = 32;
 
-    private record Key(String dimension, int rx, int rz, int lod) {}
+    /** {@code px} 0: a whole map tile; otherwise the piece {@code rx, rz} with {@code px} pixels per block. */
+    private record Key(String dimension, int rx, int rz, int lod, int px) {}
 
     private static final class Entry {
         Identifier id;
@@ -28,6 +33,7 @@ final class MapTextures {
         int version = -1;
         boolean loading;
         boolean empty;
+        int size;
         /** Reads that failed although the file is there (a file in the moment of being replaced); after a few the tile counts as empty. */
         int failedReads;
         long lastUsed;
@@ -39,6 +45,9 @@ final class MapTextures {
     /** Value of {@link #clock} at the start of the frame being drawn and of the one before; what was used since is never thrown out. */
     private static long thisFrame, previousFrame;
     private static int generation;
+    /** Draws the detailed pieces; only touched on the thread of {@link #pool}. */
+    private static ImageRenderer.Piece piece;
+    private static MapStore pieceStore;
 
     private MapTextures() {}
 
@@ -60,6 +69,7 @@ final class MapTextures {
             generation++;
             for (Entry e : ENTRIES.values()) release(mc, e);
             ENTRIES.clear();
+            if (pool != null) pool.submit(() -> { piece = null; pieceStore = null; });
         });
     }
 
@@ -80,7 +90,7 @@ final class MapTextures {
 
     /** Returns the texture, or {@code null} while it is still being computed. Call on the game thread only. */
     static Identifier get(MapStore store, String dimension, int rx, int rz, int lod) {
-        Key key = new Key(dimension, rx, rz, lod);
+        Key key = new Key(dimension, rx, rz, lod, 0);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         int current = store.cachedVersion(dimension, rx, rz);
@@ -116,31 +126,73 @@ final class MapTextures {
         return e.id;
     }
 
+    /** The piece {@code bx, bz} (in pieces of {@link #PIECE} blocks) with real block textures; {@code null} until it is drawn. */
+    static Identifier detail(MapStore store, String dimension, int bx, int bz, int px) {
+        Key key = new Key(dimension, bx, bz, 1, px);
+        Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
+        e.lastUsed = ++clock;
+        int rx = Math.floorDiv(bx, Region.SIZE / PIECE), rz = Math.floorDiv(bz, Region.SIZE / PIECE);
+        int current = store.cachedVersion(dimension, rx, rz);
+        if (e.empty && current >= 0 && current != e.version) e.empty = false;
+        boolean outdated = current >= 0 && current != e.version;
+        if (!e.loading && !e.empty && (e.id == null || outdated)) {
+            e.loading = true;
+            int gen = generation;
+            Minecraft mc = Minecraft.getInstance();
+            int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength;
+            pool().submit(() -> {
+                try {
+                    if (gen != generation) return;
+                    int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
+                    if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
+                        mc.execute(() -> { e.empty = true; e.version = version; });
+                        return;
+                    }
+                    if (piece == null || pieceStore != store) {
+                        piece = new ImageRenderer.Piece(store);
+                        pieceStore = store;
+                    }
+                    int[] image = piece.draw(dimension, bx * PIECE, bz * PIECE, PIECE, px, shadow, shadowLength);
+                    mc.execute(() -> upload(mc, key, e, image, PIECE * px, version, gen));
+                } catch (RuntimeException ex) {
+                    HighResMapClient.LOG.warn("Could not draw map detail", ex);
+                } finally {
+                    mc.execute(() -> e.loading = false);
+                }
+            });
+        }
+        trim(Minecraft.getInstance());
+        return e.id;
+    }
+
     private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen) {
         if (gen != generation) return;
         if (e.texture != null) {
             e.texture.update(argb);
         } else {
-            String name = "region/" + MapStore.folderName(key.dimension()).toLowerCase(Locale.ROOT) + "_" + key.rx() + "_" + key.rz() + "_" + key.lod();
+            String name = (key.px() == 0 ? "region/" : "piece" + key.px() + "/")
+                    + MapStore.folderName(key.dimension()).toLowerCase(Locale.ROOT) + "_" + key.rx() + "_" + key.rz() + "_" + key.lod();
             Identifier id = Identifier.fromNamespaceAndPath(HighResMapClient.MOD_ID, name);
             e.texture = new GpuImage(id, HighResMapClient.MOD_ID + " " + name, size, size, argb);
             e.id = id;
+            e.size = size;
         }
         e.version = version;
         e.failedReads = 0;
     }
 
     private static void trim(Minecraft mc) {
-        if (ENTRIES.size() <= MAX_TEXTURES) return;
+        long pixels = 0;
+        for (Entry e : ENTRIES.values()) pixels += (long) e.size * e.size;
+        if (pixels <= MAX_PIXELS && ENTRIES.size() <= 2048) return;
         List<Map.Entry<Key, Entry>> list = new ArrayList<>(ENTRIES.entrySet());
         list.sort((a, b) -> Long.compare(a.getValue().lastUsed, b.getValue().lastUsed));
-        int excess = ENTRIES.size() - MAX_TEXTURES;
         for (var entry : list) {
-            if (excess <= 0) break;
+            if (pixels <= MAX_PIXELS * 3 / 4 && ENTRIES.size() <= 2048) break;
             if (entry.getValue().loading || entry.getValue().lastUsed > previousFrame) continue;
+            pixels -= (long) entry.getValue().size * entry.getValue().size;
             release(mc, entry.getValue());
             ENTRIES.remove(entry.getKey());
-            excess--;
         }
     }
 }

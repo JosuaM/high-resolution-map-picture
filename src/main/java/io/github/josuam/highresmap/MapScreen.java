@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
@@ -31,6 +32,9 @@ public final class MapScreen extends CompatScreen {
     /** Height of the two lines below the map. */
     private static final int BAR = 24;
     private static final int PANEL = SidePanel.WIDTH;
+    /** The numbers of the mouse buttons come from the game: since 26.3 the left one is 1, no longer 0. */
+    private static final int LEFT = InputConstants.MOUSE_BUTTON_LEFT, MIDDLE = InputConstants.MOUSE_BUTTON_MIDDLE,
+            RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
 
     /** Centre and zoom (screen pixels per block) are kept when the screen is opened again. */
     private static double centerX = Double.NaN, centerZ, zoom = 1.0;
@@ -61,6 +65,11 @@ public final class MapScreen extends CompatScreen {
         zoom = pixelsPerBlock;
         centerDimension = Names.dimensionOf(HighResMapClient.currentLayer());
     }
+
+    /** What the panel shows, and where the map looks (for automated tests). */
+    public String section() { return panel.section.name().toLowerCase(Locale.ROOT); }
+
+    public static double[] center() { return new double[] {centerX, centerZ}; }
 
     public MapScreen() { this("menu"); }
 
@@ -384,7 +393,7 @@ public final class MapScreen extends CompatScreen {
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         // The menu comes first: whatever else is laid over the screen (another mod, for example) must not swallow its clicks.
-        if (e.x() < PANEL && e.button() == 0 && panel.click(e.x(), e.y())) {
+        if (e.x() < PANEL && e.button() == LEFT && panel.click(e.x(), e.y())) {
             if (!(getFocused() instanceof EditBox box && box.isMouseOver(e.x(), e.y()))) setFocused(null);
             return true;
         }
@@ -392,8 +401,8 @@ public final class MapScreen extends CompatScreen {
         setFocused(null); // a click elsewhere leaves a text field
         if (e.x() < PANEL) return false;
         if (e.y() >= height - BAR) return false;
-        if (e.button() == 0 || e.button() == 2) { draggingMap = true; return true; } // left or middle button: move
-        if (e.button() == 1) {
+        if (e.button() == LEFT || e.button() == MIDDLE) { draggingMap = true; return true; }
+        if (e.button() == RIGHT) {
             draggingSelection = true;
             int x = (int) Math.floor(screenToBlockX(e.x())), z = (int) Math.floor(screenToBlockZ(e.y()));
             Settings.selection = new int[] {x, z, x, z};
@@ -404,13 +413,13 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
-        if (e.button() == 0 && panel.drag(e.x())) return true;
-        if (draggingMap && (e.button() == 0 || e.button() == 2)) {
+        if (e.button() == LEFT && panel.drag(e.x())) return true;
+        if (draggingMap && (e.button() == LEFT || e.button() == MIDDLE)) {
             centerX -= dx / zoom;
             centerZ -= dy / zoom;
             return true;
         }
-        if (draggingSelection && e.button() == 1) {
+        if (draggingSelection && e.button() == RIGHT) {
             int[] s = Settings.selection;
             if (s != null) Settings.selection = new int[] {s[0], s[1], (int) Math.floor(screenToBlockX(e.x())), (int) Math.floor(screenToBlockZ(e.y()))};
             return true;

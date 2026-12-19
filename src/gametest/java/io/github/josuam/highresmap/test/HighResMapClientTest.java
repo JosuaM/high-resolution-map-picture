@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.test;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.EnableScreen;
 import io.github.josuam.highresmap.XaeroTables;
@@ -294,25 +295,52 @@ public class HighResMapClientTest implements FabricClientGameTest {
         return result;
     }
 
-    /** One section of the panel on the left of the map, as a picture. */
-    /** Real mouse clicks on the menu, as a player does them (GUI coordinates times the GUI scale). */
+    /**
+     * Real mouse clicks, as a player does them (GUI coordinates times the GUI scale). The buttons are named by the constants of the
+     * game: their numbers differ between Minecraft versions (since 26.3 the left one is 1, not 0).
+     */
     private static void checkClicks(ClientGameTestContext ctx) {
         ctx.setScreen(() -> new MapScreen("menu"));
         ctx.waitTicks(10);
         double scale = ctx.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
+        int width = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
         ctx.takeScreenshot("click-0-menu");
         // The first entry of the menu, then the back arrow, then the gear at the bottom right of the panel.
         double[][] spots = {{60, 32}, {13, 11}, {128, height - 12}};
+        String[] sections = {"picture", "menu", "settings"};
         for (int i = 0; i < spots.length; i++) {
-            double[] at = spots[i];
-            ctx.getInput().setCursorPos(at[0] * scale, at[1] * scale);
+            ctx.getInput().setCursorPos(spots[i][0] * scale, spots[i][1] * scale);
             ctx.waitTicks(2);
-            ctx.getInput().pressMouse(0);
+            ctx.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
             ctx.waitTicks(5);
             ctx.takeScreenshot("click-" + (i + 1));
+            String shown = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).section());
+            if (!sections[i].equals(shown)) throw new AssertionError("Left click " + (i + 1) + " in the menu: " + shown + " instead of " + sections[i]);
         }
+
+        // On the map: the left button moves it, the right one selects.
+        double x = (144 + width) / 2.0, y = height / 3.0;
+        Settings.selection = null;
+        double[] before = ctx.computeOnClient(mc -> MapScreen.center());
+        drag(ctx, InputConstants.MOUSE_BUTTON_LEFT, x, y, scale);
+        double[] after = ctx.computeOnClient(mc -> MapScreen.center());
+        if (after[0] == before[0] || Settings.selection != null) throw new AssertionError("Left drag does not move the map");
+        drag(ctx, InputConstants.MOUSE_BUTTON_RIGHT, x, y, scale);
+        if (Settings.selection == null || Settings.selection[0] == Settings.selection[2]) throw new AssertionError("Right drag does not select");
+        Settings.selection = null;
         ctx.setScreen(() -> null);
+    }
+
+    private static void drag(ClientGameTestContext ctx, int button, double x, double y, double scale) {
+        ctx.getInput().setCursorPos(x * scale, y * scale);
+        ctx.waitTicks(2);
+        ctx.getInput().holdMouse(button);
+        ctx.waitTicks(2);
+        ctx.getInput().setCursorPos((x + 40) * scale, (y + 30) * scale);
+        ctx.waitTicks(3);
+        ctx.getInput().releaseMouse(button);
+        ctx.waitTicks(3);
     }
 
     /** The height view of the overworld records its own layer; the surface keeps being recorded and shown after switching back. */

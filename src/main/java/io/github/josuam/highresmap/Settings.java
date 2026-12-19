@@ -64,6 +64,8 @@ public final class Settings {
     public static volatile String xaeroMap = "";
     /** Name of the area you want to uncover completely; empty = none. */
     public static volatile String target = "";
+    /** The whole mod: off records nothing, shows nothing and sends nothing ({@code /map off}). */
+    public static volatile boolean enabled = true;
     /** The small status lines in the game. */
     public static volatile boolean hud = true;
     /** The map in the game: records what you see and shows it. Off until you say yes; sharing works without it. */
@@ -114,6 +116,7 @@ public final class Settings {
         selection = area(p.getProperty("selection"));
         xaeroMap = p.getProperty(XaeroImport.MAP_SETTING, "");
         target = p.getProperty("target", "");
+        enabled = Boolean.parseBoolean(p.getProperty("enabled", "true"));
         hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
         view = Boolean.parseBoolean(p.getProperty("view", Boolean.toString(view)));
         network = Boolean.parseBoolean(p.getProperty("network"));

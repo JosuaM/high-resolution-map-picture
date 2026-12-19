@@ -212,14 +212,14 @@ public final class ShareClient {
         return null;
     }
 
-    private static void forgetWorld() {
+    public static void forgetWorld() {
         stop();
         entered = new WeakReference<>(null);
         world = null;
         refusedHere = false;
     }
 
-    /** {@code /map reset}: forgets line, areas and what waits to be sent. */
+    /** Part of {@code /map reset}: forgets line, areas and what waits to be sent. */
     public static void reset() {
         ShareConfig.line = "";
         ShareConfig.enabled = false;
@@ -355,6 +355,11 @@ public final class ShareClient {
             if (openScreen) {
                 openScreen = false;
                 mc.setScreenAndShow(new ShareScreen());
+            }
+            // The mod is switched off: nothing is sent and the map server is not asked either.
+            if (!Settings.enabled) {
+                if (sender != null) stop();
+                return;
             }
             recognise(mc);
             Line line = ShareConfig.enabled ? Line.parse(ShareConfig.line) : null;

@@ -37,13 +37,7 @@ public final class ShareScreen extends CompatScreen {
         field = new EditBox(font, x, y, w, 20, Component.translatable("high_resolution_map_picture.share.field"));
         field.setMaxLength(512);
         field.setValue(typed);
-        // The key behind the # stays unreadable, also on a stream or a screenshot.
-        field.addFormatter((visible, offset) -> {
-            int hash = field.getValue().indexOf('#');
-            StringBuilder shown = new StringBuilder(visible);
-            for (int i = 0; i < shown.length(); i++) if (hash >= 0 && offset + i > hash) shown.setCharAt(i, '*');
-            return FormattedCharSequence.forward(shown.toString(), Style.EMPTY);
-        });
+        hideKey(field);
         Line saved = Line.parse(ShareConfig.line);
         field.setHint(saved == null ? Component.translatable("high_resolution_map_picture.share.field.empty")
                 : Component.translatable("high_resolution_map_picture.share.field.saved", saved.label()));
@@ -55,6 +49,16 @@ public final class ShareScreen extends CompatScreen {
         }).bounds(x, y + 50, w, 20).build());
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.share.done"), b -> onClose())
                 .bounds(width / 2 - 60, Math.min(height - 24, y + 134), 120, 20).build());
+    }
+
+    /** The key behind the # stays unreadable, also on a stream or a screenshot. */
+    public static void hideKey(EditBox field) {
+        field.addFormatter((visible, offset) -> {
+            int hash = field.getValue().indexOf('#');
+            StringBuilder shown = new StringBuilder(visible);
+            for (int i = 0; i < shown.length(); i++) if (hash >= 0 && offset + i > hash) shown.setCharAt(i, '*');
+            return FormattedCharSequence.forward(shown.toString(), Style.EMPTY);
+        });
     }
 
     private Component label() {

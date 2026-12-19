@@ -18,7 +18,7 @@ final class Hud {
 
     static void draw(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.gui.screen() != null) return;
+        if (!Settings.enabled || mc.player == null || mc.gui.screen() != null) return;
         if (Settings.network) network(g, mc.font, g.guiWidth());
         if (!Settings.hud || HighResMapClient.store() == null) return;
         Font font = mc.font;

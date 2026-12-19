@@ -5,9 +5,7 @@ import io.github.josuam.highresmap.EnableScreen;
 import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
-import io.github.josuam.highresmap.SettingsScreen;
 import io.github.josuam.highresmap.KeyMemory;
-import io.github.josuam.highresmap.AreasScreen;
 import io.github.josuam.highresmap.GalleryScreen;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.Region;
@@ -147,10 +145,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
             checkRenderCommandLayer(ctx, pos, problems);
             checkCrossSection(ctx, world, pos, problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
-            ctx.setScreen(() -> new SettingsScreen(null));
-            ctx.waitTicks(20);
-            ctx.takeScreenshot("settings");
-            ctx.setScreen(() -> null);
+            checkPanel(ctx, "settings", "settings");
+            checkCommands(ctx);
 
             // Stone keeps the colour of its texture (gray pictures must not be brightened).
             try {
@@ -162,7 +158,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 Settings.presets.add(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld"));
                 Settings.presets.add(new Settings.Preset("Big goal", pos[0] - 100, pos[1] - 100, pos[0] + 900, pos[1] + 100, 16, "minecraft_overworld"));
                 Settings.save();
-                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map gaps on big goal"));
+                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map area gaps on big goal"));
                 ctx.runOnClient(mc -> mc.player.connection.sendCommand("map network on"));
                 ctx.waitTicks(100);
                 if (!Settings.target.equals("Big goal")) throw new AssertionError("/map gaps did not choose the area: " + Settings.target);
@@ -194,9 +190,14 @@ public class HighResMapClientTest implements FabricClientGameTest {
                     return restored;
                 });
                 if (!back.equals("key.keyboard.j")) throw new AssertionError("The chosen key did not come back: " + back);
-                ctx.setScreen(() -> new AreasScreen(null));
+                ctx.setScreen(() -> new MapScreen("areas"));
+                ctx.waitTicks(5);
+                ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("area:Village", 0.5));
                 ctx.waitTicks(40);
                 ctx.takeScreenshot("areas");
+                checkPanel(ctx, "picture", "picture");
+                checkPanel(ctx, "view", "view");
+                checkPanel(ctx, "share", "share");
                 ctx.setScreen(() -> new GalleryScreen(null));
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("gallery");
@@ -291,20 +292,50 @@ public class HighResMapClientTest implements FabricClientGameTest {
         return result;
     }
 
+    /** One section of the panel on the left of the map, as a picture. */
+    private static void checkPanel(ClientGameTestContext ctx, String section, String shot) {
+        ctx.setScreen(() -> new MapScreen(section));
+        ctx.waitTicks(20);
+        ctx.takeScreenshot("panel-" + shot);
+        ctx.setScreen(() -> null);
+    }
+
+    /**
+     * Incomplete and unknown {@code /map} commands are answered by the mod: the game must not pass them on to the server, which
+     * would say "unknown command or insufficient permissions". {@code /map off} switches the whole mod off.
+     */
+    private static void checkCommands(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            var source = (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource) mc.getConnection().getSuggestionsProvider();
+            var dispatcher = net.fabricmc.fabric.api.client.command.v2.ClientCommands.getActiveDispatcher();
+            for (String command : new String[] {"map nonsense", "map share", "map share maybe", "map position", "map picture nonsense",
+                    "map picture render", "map picture render 1 2", "map picture render 1 2 3", "map area gaps", "map area height",
+                    "map area height Cave", "map area height Cave 5", "map area age", "map view", "map help", "map render 1 2 3 4"}) {
+                try {
+                    dispatcher.execute(command, source);
+                } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                    throw new AssertionError("/" + command + " would go to the server: " + e.getMessage());
+                }
+            }
+        });
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map off"));
+        ctx.waitTicks(40);
+        if (Settings.enabled || HighResMapClient.store() != null) throw new AssertionError("/map off did not switch the mod off");
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map"));
+        ctx.waitTicks(10);
+        if (ctx.computeOnClient(mc -> mc.gui.screen() != null)) throw new AssertionError("The map opens although the mod is off");
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map on"));
+        ctx.waitFor(mc -> HighResMapClient.store() != null, 600);
+    }
+
     /** Dragging the height slider in the Nether must not leave a map layer behind for every height it passes. */
     private static void checkHeightSlider(ClientGameTestContext ctx, java.util.List<String> problems) {
-        ctx.setScreen(() -> new SettingsScreen(null));
+        ctx.setScreen(() -> new MapScreen("view"));
+        ctx.waitTicks(5);
         for (int y : new int[] {65, 60, 55, 50}) {
             ctx.runOnClient(mc -> {
-                var slider = mc.gui.screen().children().stream().filter(c -> c instanceof net.minecraft.client.gui.components.AbstractSliderButton)
-                        .skip(3).findFirst().orElseThrow();
-                try {
-                    var set = net.minecraft.client.gui.components.AbstractSliderButton.class.getDeclaredMethod("setValue", double.class);
-                    set.setAccessible(true);
-                    set.invoke(slider, (y - 5) / 122.0);
-                } catch (ReflectiveOperationException e) {
-                    throw new AssertionError(e);
-                }
+                // The position on the slider as it is hit: its track starts 6 points inside the 148 points of the element.
+                if (!((MapScreen) mc.gui.screen()).press("nether_y", ((y - 5) / 122.0 * 136 + 6) / 148)) throw new AssertionError("No height slider");
             });
             ctx.waitTicks(25);
         }
@@ -343,7 +374,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             picked.set(null, "minecraft_the_nether_roof");
             HighResMapClient.lastExport = null;
             HighResMapClient.renderFailed = false;
-            mc.player.connection.sendCommand("map render " + (pos[0] - 2) + " " + (pos[1] - 2) + " " + (pos[0] + 2) + " " + (pos[1] + 2) + " 1");
+            mc.player.connection.sendCommand("map picture render " + (pos[0] - 2) + " " + (pos[1] - 2) + " " + (pos[0] + 2) + " " + (pos[1] + 2) + " 1");
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError(e);
             }
@@ -373,12 +404,12 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> {
             Settings.presets.clear();
             Settings.presets.add(new Settings.Preset("Cave", x - 2, z - 2, x + 2, z + 2, 4, "minecraft_overworld"));
-            mc.player.connection.sendCommand("map height \"Cave\" -61 -50");
+            mc.player.connection.sendCommand("map area height \"Cave\" -61 -50");
         });
         ctx.waitTicks(600);
         int cut = ctx.computeOnClient(mc -> heightAt(x, z));
         if (cut != -55) problems.add("The cross-section did not look below the roof: height " + cut);
-        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map height \"Cave\" off"));
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map area height \"Cave\" off"));
         ctx.waitTicks(600);
         int surface = ctx.computeOnClient(mc -> heightAt(x, z));
         if (surface != -40) problems.add("Without a range the surface did not come back: height " + surface);

@@ -33,6 +33,8 @@ final class MapTextures {
         int version = -1;
         boolean loading;
         boolean empty;
+        /** The tile was filled from outside: draw it again, even if the store no longer holds it in memory. */
+        boolean stale;
         int size;
         /** Reads that failed although the file is there (a file in the moment of being replaced); after a few the tile counts as empty. */
         int failedReads;
@@ -60,6 +62,23 @@ final class MapTextures {
             });
         }
         return pool;
+    }
+
+    /**
+     * The shared map built or changed this map tile: its images are drawn again. Without this, a tile that the store had
+     * already dropped from memory again stayed empty or old until the next world change. May be called from any thread.
+     */
+    static void changed(int rx, int rz) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.execute(() -> ENTRIES.forEach((key, e) -> {
+            if (!key.dimension().endsWith(MapStore.SHARED)) return;
+            int x = key.px() == 0 ? key.rx() : Math.floorDiv(key.rx(), Region.SIZE / PIECE);
+            int z = key.px() == 0 ? key.rz() : Math.floorDiv(key.rz(), Region.SIZE / PIECE);
+            if (x != rx || z != rz) return;
+            e.stale = true;
+            e.empty = false;
+            e.failedReads = 0;
+        }));
     }
 
     /** Releases everything (on world change). Runs on the game thread, or is moved there. */
@@ -96,8 +115,9 @@ final class MapTextures {
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0) e.empty = false; // the tile exists by now
         boolean outdated = current >= 0 && current != e.version;
-        if (!e.loading && !e.empty && (e.id == null || outdated)) {
+        if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
             e.loading = true;
+            e.stale = false;
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {
@@ -135,8 +155,9 @@ final class MapTextures {
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
         boolean outdated = current >= 0 && current != e.version;
-        if (!e.loading && !e.empty && (e.id == null || outdated)) {
+        if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
             e.loading = true;
+            e.stale = false;
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength;

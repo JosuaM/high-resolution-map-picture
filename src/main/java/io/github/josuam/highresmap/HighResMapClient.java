@@ -1,9 +1,6 @@
 package io.github.josuam.highresmap;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
-import com.mojang.brigadier.context.CommandContext;
 import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
@@ -25,7 +22,6 @@ import java.util.Locale;
 import java.util.TreeSet;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -50,7 +46,8 @@ public final class HighResMapClient implements ClientModInitializer {
     public static final String MOD_ID = "high_resolution_map_picture";
     public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     static KeyMapping openKey;
-    private static boolean openSettings, openRequested;
+    /** Set by a command: the map opens on the next tick with this section of the panel ({@code gallery}: the gallery). */
+    private static String openRequested;
     /** Just switched on in the question screen: the map opens as soon as the world is recognised. */
     private static int openWhenReady;
     private static final int WAIT_FOR_MAP_TICKS = 200;
@@ -97,59 +94,7 @@ public final class HighResMapClient implements ClientModInitializer {
 
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(
-                ClientCommands.literal("map")
-                        // On the next tick: the chat closes itself after sending a command and would close the screen again.
-                        .executes(ctx -> { openRequested = true; return 1; })
-                        .then(ClientCommands.literal("view")
-                                .then(ClientCommands.literal("on").executes(ctx -> { setView(true, false); return 1; }))
-                                .then(ClientCommands.literal("off").executes(ctx -> { setView(false, false); return 1; })))
-                        .then(ClientCommands.literal("gaps")
-                                .then(ClientCommands.literal("on").executes(ctx -> gapsCommand(null))
-                                        .then(ClientCommands.argument("area", StringArgumentType.greedyString())
-                                                .suggests((ctx, builder) -> { areaNames().forEach(builder::suggest); return builder.buildFuture(); })
-                                                .executes(ctx -> gapsCommand(StringArgumentType.getString(ctx, "area")))))
-                                .then(ClientCommands.literal("off").executes(ctx -> gapsOff())))
-                        .then(ClientCommands.literal("age")
-                                .then(ClientCommands.literal("on").executes(ctx -> ageCommand(true)))
-                                .then(ClientCommands.literal("off").executes(ctx -> ageCommand(false))))
-                        .then(ClientCommands.literal("network")
-                                .executes(ctx -> networkCommand(!Settings.network))
-                                .then(ClientCommands.literal("on").executes(ctx -> networkCommand(true)))
-                                .then(ClientCommands.literal("off").executes(ctx -> networkCommand(false))))
-                        .then(ClientCommands.literal("folder").executes(ctx -> { openExportFolder(); return 1; }))
-                        .then(ClientCommands.literal("world")
-                                .executes(ctx -> { ShareClient.tellWorld(); return 1; })
-                                .then(ClientCommands.literal("main").executes(ctx -> chooseWorld(false)))
-                                .then(ClientCommands.literal("own").executes(ctx -> chooseWorld(true))))
-                        .then(ClientCommands.literal("connect")
-                                .executes(ctx -> { ShareClient.openScreen(); return 1; })
-                                .then(ClientCommands.argument("line", StringArgumentType.greedyString())
-                                        .executes(ctx -> shareCommand(true, StringArgumentType.getString(ctx, "line")))))
-                        .then(ClientCommands.literal("share")
-                                .then(ClientCommands.literal("on").executes(ctx -> shareCommand(true, null)))
-                                .then(ClientCommands.literal("off").executes(ctx -> shareCommand(false, null))))
-                        .then(ClientCommands.literal("position")
-                                .then(ClientCommands.literal("on").executes(ctx -> positionCommand(true)))
-                                .then(ClientCommands.literal("off").executes(ctx -> positionCommand(false))))
-                        .then(ClientCommands.literal("status").executes(ctx -> { chat(prefixed(ShareClient.status())); return 1; }))
-                        .then(ClientCommands.literal("reset").executes(ctx -> { ShareClient.reset(); return 1; }))
-                        .then(ClientCommands.literal("settings").executes(ctx -> { openSettings = true; return 1; }))
-                        .then(ClientCommands.literal("height")
-                                .then(ClientCommands.argument("area", StringArgumentType.string())
-                                        .then(ClientCommands.literal("off").executes(ctx -> heightCommand(ctx, null, null)))
-                                        .then(ClientCommands.argument("from", IntegerArgumentType.integer(-2048, 2048))
-                                                .then(ClientCommands.argument("to", IntegerArgumentType.integer(-2048, 2048))
-                                                        .executes(ctx -> heightCommand(ctx, IntegerArgumentType.getInteger(ctx, "from"),
-                                                                IntegerArgumentType.getInteger(ctx, "to")))))))
-                        .then(ClientCommands.literal("render")
-                                .then(ClientCommands.argument("x1", IntegerArgumentType.integer())
-                                        .then(ClientCommands.argument("z1", IntegerArgumentType.integer())
-                                                .then(ClientCommands.argument("x2", IntegerArgumentType.integer())
-                                                        .then(ClientCommands.argument("z2", IntegerArgumentType.integer())
-                                                                .executes(ctx -> renderCommand(ctx, Settings.pixelsPerBlock))
-                                                                .then(ClientCommands.argument("px", IntegerArgumentType.integer(1, 128))
-                                                                        .executes(ctx -> renderCommand(ctx, IntegerArgumentType.getInteger(ctx, "px")))))))))));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(Commands.map()));
     }
 
     public static MapStore store() { return store; }
@@ -159,37 +104,59 @@ public final class HighResMapClient implements ClientModInitializer {
     static String worldKey() { return worldKey; }
 
     /** {@code /map world main|own}: for when the mod took the lobby for your world, or your world for a lobby. */
+    static int chooseWorld(boolean own) {
+        if (!WorldGuard.choose(own)) {
+            chat(Component.translatable("high_resolution_map_picture.msg.only_on_servers"));
+            return 0;
+        }
+        leaveWorld();
+        chat(prefixed(Component.translatable(own ? "high_resolution_map_picture.msg.world_own" : "high_resolution_map_picture.msg.world_main")));
+        return 1;
+    }
+
     /**
-     * {@code /map height "<area>" <from> <to>} makes one of your areas a cross-section (only the blocks from Y from to Y to count,
-     * for example a base in a cave); {@code off} brings the surface back. This differs from the usual rule of "what you see from above":
-     * only for your own map, and only where the server allows it. The area is read again from the next scan.
+     * {@code /map area height "<area>" <from> <to>} makes one of your areas a cross-section (only the blocks from Y from to Y to
+     * count, for example a base in a cave); {@code off} brings the surface back. This differs from the usual rule of "what you
+     * see from above": only for your own map, and only where the server allows it. The area is read again from the next scan.
      */
-    private static int heightCommand(CommandContext<?> ctx, Integer from, Integer to) {
-        String name = StringArgumentType.getString(ctx, "area");
+    static int heightCommand(String name, Integer from, Integer to) {
         if (from != null && from > to) {
             Integer swap = from;
             from = to;
             to = swap;
         }
         if (!Settings.setPresetRange(name, worldKey, from, to)) {
-            chat(Component.translatable("high_resolution_map_picture.msg.height_unknown", name));
+            chat(prefixed(Component.translatable("high_resolution_map_picture.msg.height_unknown", name)));
             return 0;
         }
-        chat(Component.translatable("high_resolution_map_picture.msg.prefixed", from == null
-                ? Component.translatable("high_resolution_map_picture.msg.height_off", name)
+        chat(prefixed(from == null ? Component.translatable("high_resolution_map_picture.msg.height_off", name)
                 : Component.translatable("high_resolution_map_picture.msg.height_on", name, from, to)));
         return 1;
     }
 
-    private static int chooseWorld(boolean own) {
-        if (!WorldGuard.choose(own)) {
-            chat(Component.translatable("high_resolution_map_picture.msg.only_on_servers"));
-            return 0;
+    /** {@code /map on|off}: the whole mod. Off records nothing, shows nothing and sends nothing. */
+    static void setEnabled(boolean on) {
+        Settings.enabled = on;
+        Settings.save();
+        if (!on) {
+            renderCancelled = true;
+            leaveWorld();
+            WorldGuard.reset();
         }
+        ShareClient.restart();
+        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.on" : "high_resolution_map_picture.msg.off")));
+    }
+
+    /** {@code /map reset}: forgets the connection and starts the mod afresh, as after joining the world. */
+    static void reset() {
+        ShareClient.reset();
+        ShareClient.forgetWorld();
         leaveWorld();
-        chat(Component.translatable("high_resolution_map_picture.msg.prefixed",
-                Component.translatable(own ? "high_resolution_map_picture.msg.world_own" : "high_resolution_map_picture.msg.world_main")));
-        return 1;
+        WorldGuard.reset();
+        Settings.enabled = true;
+        Settings.save();
+        Settings.load();
+        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.restarted")));
     }
 
     /** Seconds the running job still needs, or -1 while that cannot be told yet. */
@@ -269,20 +236,24 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** {@code false} and a hint if the map is off. */
-    private static boolean needsView() {
+    static boolean needsView() {
+        if (!Settings.enabled) {
+            chat(prefixed(Component.translatable("high_resolution_map_picture.msg.is_off")));
+            return false;
+        }
         if (Settings.view) return true;
         chat(prefixed(Component.translatable("high_resolution_map_picture.msg.view_needed")));
         return false;
     }
 
-    private static List<String> areaNames() {
+    static List<String> areaNames() {
         synchronized (Settings.class) {
             return Settings.presets.stream().filter(p -> p.in(worldKey)).map(Settings.Preset::name).toList();
         }
     }
 
-    /** {@code /map gaps on [area]}: red walls and the way to the next place of the area you have never seen. */
-    private static int gapsCommand(String area) {
+    /** {@code /map area gaps on [area]}: red walls and the way to the next place of the area you have never seen. */
+    static int gapsCommand(String area) {
         if (!needsView()) return 0;
         List<String> names = areaNames();
         String chosen = area == null ? (names.contains(Settings.target) ? Settings.target : names.size() == 1 ? names.getFirst() : null)
@@ -300,7 +271,7 @@ public final class HighResMapClient implements ClientModInitializer {
         return 1;
     }
 
-    private static int gapsOff() {
+    static int gapsOff() {
         Settings.target = "";
         Settings.save();
         Guide.reset();
@@ -308,7 +279,7 @@ public final class HighResMapClient implements ClientModInitializer {
         return 1;
     }
 
-    private static int ageCommand(boolean on) {
+    static int ageCommand(boolean on) {
         if (on && !needsView()) return 0;
         Settings.ageView = on;
         Settings.save();
@@ -316,7 +287,7 @@ public final class HighResMapClient implements ClientModInitializer {
         return 1;
     }
 
-    private static int networkCommand(boolean on) {
+    static int networkCommand(boolean on) {
         Settings.network = on;
         Settings.save();
         chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.network_on" : "high_resolution_map_picture.msg.network_off")));
@@ -325,7 +296,7 @@ public final class HighResMapClient implements ClientModInitializer {
 
     /** Opens the map folder of the current world if needed. Returns {@code false} when no world is open. */
     private static boolean prepare(Minecraft mc, ClientLevel level) {
-        if (!Settings.view) return false;
+        if (!Settings.enabled || !Settings.view) return false;
         String address = worldKeyOf(mc);
         if (address.isEmpty()) return false;
         String key = WorldGuard.resolve(level, address);
@@ -380,26 +351,23 @@ public final class HighResMapClient implements ClientModInitializer {
 
     private static void tick(Minecraft mc) {
         KeyMemory.watch(openKey);
-        // The chat closes itself after sending a command and would close a screen opened right away.
-        if (openSettings) {
-            openSettings = false;
-            mc.setScreenAndShow(new SettingsScreen(null));
-        }
         while (openKey.consumeClick()) {
-            if (mc.level != null && mc.gui.screen() == null) openMap();
+            if (mc.level != null && mc.gui.screen() == null) openMap("menu");
         }
-        if (openRequested) {
-            openRequested = false;
-            openMap();
+        // The chat closes itself after sending a command and would close a screen opened right away.
+        if (openRequested != null) {
+            String section = openRequested;
+            openRequested = null;
+            openMap(section);
         }
         if (openWhenReady > 0 && --openWhenReady >= 0 && store != null && mc.gui.screen() == null) {
             openWhenReady = 0;
-            openMap();
+            openMap("menu");
         }
         ClientLevel level = mc.level;
-        boolean shared = level != null && mc.player != null && Settings.view;
+        boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view;
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
-        if (level == null || mc.player == null || !Settings.view) return;
+        if (level == null || mc.player == null || !Settings.enabled || !Settings.view) return;
         WorldGuard.tick(mc, level);
         if (!prepare(mc, level)) return;
         scanner.tick(mc, level);
@@ -454,8 +422,17 @@ public final class HighResMapClient implements ClientModInitializer {
         MapTextures.discardAll();
     }
 
-    static void openMap() {
+    /** Opens the map with this section of the panel on the next tick. */
+    static void requestMap(String section) {
+        openRequested = section;
+    }
+
+    private static void openMap(String section) {
         Minecraft mc = Minecraft.getInstance();
+        if (!Settings.enabled) {
+            chat(prefixed(Component.translatable("high_resolution_map_picture.msg.is_off")));
+            return;
+        }
         if (mc.level != null && !Settings.view) {
             mc.setScreenAndShow(new EnableScreen());
             return;
@@ -464,7 +441,7 @@ public final class HighResMapClient implements ClientModInitializer {
             chat(Component.translatable(WorldGuard.looking() ? "high_resolution_map_picture.msg.checking_world" : "high_resolution_map_picture.msg.no_world"));
             return;
         }
-        mc.setScreenAndShow(new MapScreen());
+        mc.setScreenAndShow(section.equals("gallery") ? new GalleryScreen(null) : new MapScreen(section));
     }
 
     /** A time as "19.12. 14:05". */
@@ -477,13 +454,13 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** {@code /map connect <line>} and {@code /map share on|off}. */
-    private static int shareCommand(boolean on, String line) {
+    static int shareCommand(boolean on, String line) {
         Component problem = ShareClient.share(on, line);
         chat(prefixed(problem != null ? problem : Component.translatable(on ? "high_resolution_map_picture.msg.share_on" : "high_resolution_map_picture.msg.share_off")));
         return problem == null ? 1 : 0;
     }
 
-    private static int positionCommand(boolean on) {
+    static int positionCommand(boolean on) {
         ShareClient.showPosition(on);
         chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.position_on" : "high_resolution_map_picture.msg.position_off")));
         return 1;
@@ -509,14 +486,11 @@ public final class HighResMapClient implements ClientModInitializer {
         mc.execute(() -> { if (mc.player != null) mc.player.sendSystemMessage(message); });
     }
 
-    private static int renderCommand(CommandContext<?> ctx, int px) {
+    static int renderCommand(int x1, int z1, int x2, int z2, int px) {
         if (!needsView()) return 0;
         if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return 0; }
         // The command means the place you are in; what the map screen showed last does not matter.
-        startRender(new ImageRenderer.Request(
-                IntegerArgumentType.getInteger(ctx, "x1"), IntegerArgumentType.getInteger(ctx, "z1"),
-                IntegerArgumentType.getInteger(ctx, "x2"), IntegerArgumentType.getInteger(ctx, "z2"),
-                px, Settings.shadowStrength, Settings.shadowLength), currentLayer());
+        startRender(new ImageRenderer.Request(x1, z1, x2, z2, px, Settings.shadowStrength, Settings.shadowLength), currentLayer());
         return 1;
     }
 

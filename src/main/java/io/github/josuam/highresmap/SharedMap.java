@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -47,12 +48,17 @@ import javax.imageio.ImageIO;
  */
 public final class SharedMap {
     /**
-     * Requests one player sends for the map per day, at most. The map server runs on a free plan with a daily limit for everyone
-     * together, so it is better to show what is already there than to use it up.
+     * Requests one player sends to the map server per day, at most. It runs on a free plan with a daily limit for everyone
+     * together, so it is better to show what is already there than to use it up. The files of the website (base map, pictures
+     * of the blocks) do not count: they are ordinary web files.
      */
     static final int DAILY_REQUESTS = 1500;
     /** With more map tiles than this in view, nothing new is fetched: only what is there is shown. */
-    private static final int MOST_TILES_IN_VIEW = 48;
+    static final int MOST_TILES_IN_VIEW = 192;
+    /** Files fetched at the same time, like a browser does. */
+    private static final int MOST_AT_ONCE = 8;
+    /** How many map tiles were filled so far: the map screen looks for new ones when this grows. */
+    private static volatile int builds;
     private static final long INDEX_MS = 10 * 60_000, IDLE_MS = 10_000, PING_MS = 50_000, FAILED_MS = 30_000;
     private static final int LAUB = 0x59AE30;
 
@@ -85,6 +91,10 @@ public final class SharedMap {
 
     static boolean active() {
         return session != null;
+    }
+
+    static int builds() {
+        return builds;
     }
 
     static List<Player> players() {
@@ -188,7 +198,9 @@ public final class SharedMap {
         /** Number of the atlas of the website → id of the palette of this map folder. */
         private final Map<Integer, Short> ids = new HashMap<>();
         private final Map<Integer, Boolean> gray = new HashMap<>();
-        private final Map<String, Long> failed = new HashMap<>();
+        /** Files on their way, by the place they will be kept at; and those that just could not be had. */
+        private final Map<Path, CompletableFuture<HttpResponse<byte[]>>> fetching = new LinkedHashMap<>();
+        private final Map<Path, Long> failed = new HashMap<>();
         private final Properties done = new Properties();
         private boolean doneChanged;
 
@@ -243,6 +255,7 @@ public final class SharedMap {
             if (now - triedAt < FAILED_MS) return;
             if (!ready(now)) return;
             if (socket == null && !connecting && now >= connectAt) connect();
+            collect();
             if (socket != null && now - pingedAt > PING_MS) {
                 pingedAt = now;
                 socket.sendText("ping", true);
@@ -326,33 +339,39 @@ public final class SharedMap {
             }
             if (now.toString().equals(done.getProperty(key))) return false;
             boolean exists = store.tileFileExists(shared, rx, rz) || store.cachedVersion(shared, rx, rz) >= 0;
-            // Without the line it is not known what was built in: what is there stays as it is.
-            if (!heard && (exists || !socketGivesUp())) return false;
+            // Without the line it is not known what was built in: what is there stays as it is. A tile that is not there yet
+            // shows the base map right away, like the website, and gets the rest once the line has answered.
+            if (!heard && exists) return false;
             if (!anything && !exists && changesIn(dimension, rx, rz) == 0) {
                 // Nothing there at all: not looked at again until the server says otherwise.
                 done.setProperty(key, now.toString());
                 return false;
             }
-            Long wait = failed.get(key);
-            if (wait != null && System.currentTimeMillis() < wait) return false;
-
-            SharedFormat.Tile[] tiles = new SharedFormat.Tile[4];
+            // All files of the tile are asked for at once; it is built when the last one has arrived.
+            byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][];
+            boolean complete = true;
             for (int i = 0; i < 4; i++) {
                 int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
                 String base = baseVersion(dimension, tx, tz);
                 int version = heard ? builtVersion(dimension, tx, tz) : 0;
-                SharedFormat.Tile under = null, out;
                 if (!base.isEmpty()) {
-                    byte[] file = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base);
-                    under = file == null ? null : SharedFormat.base(file);
-                    if (under == null) return retryLater(key);
+                    baseFiles[i] = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false);
+                    complete &= baseFiles[i] != null;
                 }
-                out = under == null ? SharedFormat.Tile.empty() : under.copy();
                 if (version > 0) {
-                    byte[] file = cached("built/" + dimension + "/" + tx + "_" + tz, epoch + "-" + version,
-                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + epoch + "-" + version).toString());
-                    if (file == null) return retryLater(key);
-                    for (SharedFormat.Named n : SharedFormat.built(under, out, file)) named.putIfAbsent(n.number(), n);
+                    builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, epoch + "-" + version,
+                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + epoch + "-" + version).toString(), true);
+                    complete &= builtFiles[i] != null;
+                }
+            }
+            if (!complete) return false;
+
+            SharedFormat.Tile[] tiles = new SharedFormat.Tile[4];
+            for (int i = 0; i < 4; i++) {
+                SharedFormat.Tile under = baseFiles[i] == null ? null : SharedFormat.base(baseFiles[i]);
+                SharedFormat.Tile out = under == null ? SharedFormat.Tile.empty() : under.copy();
+                if (builtFiles[i] != null) {
+                    for (SharedFormat.Named n : SharedFormat.built(under, out, builtFiles[i])) named.putIfAbsent(n.number(), n);
                 }
                 tiles[i] = out;
             }
@@ -372,19 +391,11 @@ public final class SharedMap {
             }
             for (SharedFormat.Part part : parts.values()) lay(part, dimension, rx, rz, region);
             store.keep(shared, region);
+            MapTextures.changed(rx, rz);
+            builds++;
             done.setProperty(key, now.toString());
             doneChanged = true;
             problem = null;
-            return true;
-        }
-
-        /** Whether the line could not be opened for so long that the base map is shown without it. */
-        private boolean socketGivesUp() {
-            return pause > 10_000;
-        }
-
-        private boolean retryLater(String key) {
-            failed.put(key, System.currentTimeMillis() + FAILED_MS);
             return true;
         }
 
@@ -634,8 +645,10 @@ public final class SharedMap {
             }
             for (Object[] t : touched.values()) {
                 Region region = store.region((String) t[0], (Integer) t[2], (Integer) t[3], false);
-                if (region != null) lay(part, (String) t[1], (Integer) t[2], (Integer) t[3], region);
-                else done.remove(t[0] + "." + t[2] + "." + t[3]); // there was nothing there yet: build it now
+                if (region != null) {
+                    lay(part, (String) t[1], (Integer) t[2], (Integer) t[3], region);
+                    MapTextures.changed((Integer) t[2], (Integer) t[3]);
+                } else done.remove(t[0] + "." + t[2] + "." + t[3]); // there was nothing there yet: build it now
             }
         }
 
@@ -665,9 +678,8 @@ public final class SharedMap {
             return true;
         }
 
-        /** One request like a browser makes it; {@code null} if there is nothing to be had. */
+        /** One file of the website, fetched at once; {@code null} if there is nothing to be had. */
         private byte[] get(String address, int most) throws IOException, InterruptedException {
-            if (!count()) return null;
             HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
             HttpResponse<InputStream> response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = response.body()) {
@@ -681,21 +693,45 @@ public final class SharedMap {
             }
         }
 
-        /** A file with a version: from disk if this version is there, otherwise fetched and kept instead of the older ones. */
-        private byte[] cached(String name, String version, String address) throws IOException, InterruptedException {
+        /**
+         * A file with a version: from disk if this version is there. Otherwise it is asked for without waiting (several at
+         * once) and {@code null} until {@link #collect} has put it on disk. {@code counted}: a request to the map server.
+         */
+        private byte[] cached(String name, String version, String address, boolean counted) throws IOException {
             Path file = cache.resolve(name + "." + version + ".bin");
             if (Files.isRegularFile(file)) return Files.readAllBytes(file);
-            byte[] data = get(address, 8 << 20);
-            if (data == null) return null;
-            Path folder = file.getParent();
-            if (Files.isDirectory(folder)) {
-                String start = file.getFileName().toString().substring(0, file.getFileName().toString().indexOf('.') + 1);
-                try (var older = Files.newDirectoryStream(folder, start + "*")) {
-                    for (Path old : older) Files.deleteIfExists(old);
+            if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return null;
+            Long wait = failed.get(file);
+            if (wait != null && System.currentTimeMillis() < wait) return null;
+            if (counted && !count()) return null;
+            HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
+            fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
+            return null;
+        }
+
+        /** Puts what has arrived on disk, instead of the older versions of the same file. */
+        private void collect() throws IOException {
+            for (var it = fetching.entrySet().iterator(); it.hasNext(); ) {
+                var entry = it.next();
+                if (!entry.getValue().isDone()) continue;
+                it.remove();
+                Path file = entry.getKey();
+                HttpResponse<byte[]> response = entry.getValue().exceptionally(failure -> null).join();
+                if (response == null || response.statusCode() != 200 || response.body().length > 8 << 20) {
+                    problem = "high_resolution_map_picture.shared.unreachable";
+                    failed.put(file, System.currentTimeMillis() + FAILED_MS);
+                    continue;
                 }
+                NetStats.down(response.body().length);
+                Path folder = file.getParent();
+                if (Files.isDirectory(folder)) {
+                    String start = file.getFileName().toString().substring(0, file.getFileName().toString().indexOf('.') + 1);
+                    try (var older = Files.newDirectoryStream(folder, start + "*")) {
+                        for (Path old : older) Files.deleteIfExists(old);
+                    }
+                }
+                write(file, response.body());
             }
-            write(file, data);
-            return data;
         }
 
         private static void write(Path file, byte[] data) throws IOException {

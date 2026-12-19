@@ -167,6 +167,7 @@
   "high_resolution_map_picture.panel.selection_invalid": "Not possible like this (see message when rendering).",
   "high_resolution_map_picture.panel.delete": "Delete",
   "high_resolution_map_picture.panel.delete_again": "Again to delete",
+  "high_resolution_map_picture.panel.areas_full": "No room for more than %s areas. Delete one first.",
   "high_resolution_map_picture.panel.area_name": "New area: name",
   "high_resolution_map_picture.panel.no_areas": "No areas yet. Drag a selection, enter a name, save.",
   "high_resolution_map_picture.panel.from": "from Y",

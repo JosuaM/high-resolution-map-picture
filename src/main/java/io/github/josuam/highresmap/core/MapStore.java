@@ -158,8 +158,11 @@ public final class MapStore {
             var it = cache.entrySet().iterator();
             var oldest = it.next();
             if (oldest.getValue().dirty) {
-                // Prefer evicting an unmodified tile: writing takes time and would otherwise block the game tick.
+                // Prefer evicting an unmodified tile: writing takes time and would otherwise block the game tick. Never the newest
+                // one: whoever asked for it is about to write into it, and that would be lost once it is out of memory.
+                int older = cache.size() - 1;
                 for (var candidate : cache.entrySet()) {
+                    if (older-- == 0) break;
                     if (!candidate.getValue().dirty) { oldest = candidate; break; }
                 }
             }

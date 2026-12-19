@@ -167,6 +167,7 @@
   "high_resolution_map_picture.panel.selection_invalid": "Geht so nicht (Meldung beim Rendern).",
   "high_resolution_map_picture.panel.delete": "Löschen",
   "high_resolution_map_picture.panel.delete_again": "Nochmal: löschen",
+  "high_resolution_map_picture.panel.areas_full": "Mehr als %s Bereiche gehen nicht. Lösch zuerst einen.",
   "high_resolution_map_picture.panel.area_name": "Neuer Bereich: Name",
   "high_resolution_map_picture.panel.no_areas": "Noch keine Bereiche. Auswahl ziehen, Namen eingeben, speichern.",
   "high_resolution_map_picture.panel.from": "von Y",

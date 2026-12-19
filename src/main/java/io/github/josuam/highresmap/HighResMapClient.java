@@ -501,7 +501,7 @@ public final class HighResMapClient implements ClientModInitializer {
         if (!needsView()) return 0;
         if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return 0; }
         // The command means the place you are in; what the map screen showed last does not matter.
-        startRender(new ImageRenderer.Request(x1, z1, x2, z2, px, Settings.shadowStrength, Settings.shadowLength), currentLayer());
+        startRender(new ImageRenderer.Request(x1, z1, x2, z2, px, Settings.shadowStrength, Settings.shadowLength), SharedMap.shown(currentLayer()));
         return 1;
     }
 

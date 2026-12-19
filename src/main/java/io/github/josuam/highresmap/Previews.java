@@ -6,6 +6,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Iterator;
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReadParam;
@@ -54,7 +55,14 @@ final class Previews {
             Files.createDirectories(preview.getParent());
             BufferedImage small = new BufferedImage(p.width(), p.height(), BufferedImage.TYPE_INT_ARGB);
             small.setRGB(0, 0, p.width(), p.height(), p.argb(), 0, p.width());
-            ImageIO.write(small, "png", preview.toFile());
+            // List and view may make it at the same time: each writes its own file and moves it into place.
+            Path temp = Files.createTempFile(preview.getParent(), "preview", ".tmp");
+            try {
+                ImageIO.write(small, "png", temp.toFile());
+                Files.move(temp, preview, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                Files.deleteIfExists(temp); // the other one was faster
+            }
         }
         return p;
     }

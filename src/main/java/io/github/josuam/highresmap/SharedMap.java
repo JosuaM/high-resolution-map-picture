@@ -278,28 +278,37 @@ public final class SharedMap {
         private boolean ready(long now) throws IOException, InterruptedException {
             if (index == null || now - indexAt > INDEX_MS) {
                 byte[] text = get(basis + "/index.js", 8 << 20);
-                if (text == null) return index != null;
-                String s = new String(text, StandardCharsets.UTF_8);
-                JsonObject fresh = JsonParser.parseString(s.substring(s.indexOf('{'), s.lastIndexOf('}') + 1)).getAsJsonObject();
-                index = fresh;
-                indexAt = now;
-                baseAtlas = null;
+                if (text == null) {
+                    if (index == null) return later(now);
+                    indexAt = now - INDEX_MS + FAILED_MS; // the old list stays; asked again in a moment
+                } else {
+                    String s = new String(text, StandardCharsets.UTF_8);
+                    index = JsonParser.parseString(s.substring(s.indexOf('{'), s.lastIndexOf('}') + 1)).getAsJsonObject();
+                    indexAt = now;
+                    baseAtlas = null;
+                }
             }
             if (baseAtlas == null) {
                 baseAtlas = image(basis + "/atlas.png?v=" + index.get("atlas").getAsString(), "atlas-" + index.get("atlas").getAsString() + ".png");
             }
             if (blocks == null) {
                 byte[] text = get(blockList, 4 << 20);
-                if (text == null) return false;
+                if (text == null) return later(now);
                 JsonObject list = JsonParser.parseString(new String(text, StandardCharsets.UTF_8)).getAsJsonObject();
                 String folder = blockList.substring(0, blockList.lastIndexOf('/') + 1);
                 blockAtlas = image(folder + "atlas.png?v=" + list.get("v").getAsString(), "blocks-" + list.get("v").getAsString() + ".png");
-                if (blockAtlas == null) return false;
+                if (blockAtlas == null) return later(now);
                 JsonArray names = list.getAsJsonArray("bloecke");
                 for (int i = 0; i < names.size(); i++) blockPlaces.put(names.get(i).getAsJsonArray().get(0).getAsString(), i);
                 blocks = list;
             }
-            return baseAtlas != null;
+            return baseAtlas != null || later(now);
+        }
+
+        /** Something every tile needs could not be had: ask again only after a pause, not on the next step. Always {@code false}. */
+        private boolean later(long now) {
+            triedAt = now;
+            return false;
         }
 
         private BufferedImage image(String address, String name) throws IOException, InterruptedException {
@@ -307,7 +316,8 @@ public final class SharedMap {
             byte[] data = Files.isRegularFile(file) ? Files.readAllBytes(file) : get(address, 16 << 20);
             if (data == null) return null;
             BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
-            if (image != null && !Files.isRegularFile(file)) write(file, data);
+            if (image == null) Files.deleteIfExists(file); // a damaged copy would be read again for ever
+            else if (!Files.isRegularFile(file)) write(file, data);
             return image;
         }
 

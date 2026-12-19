@@ -244,7 +244,8 @@ public final class MapScreen extends CompatScreen {
         String position = onMap ? "X " + blockX + "  Z " + blockZ : "";
         ChunkTimes times = HighResMapClient.times();
         if (onMap && times != null) {
-            int[] tile = times.loaded(dimension, Math.floorDiv(blockX, Region.SIZE), Math.floorDiv(blockZ, Region.SIZE));
+            // When you saw it is known for your own layer only, never for "with the shared map on top".
+            int[] tile = loadedTimes(times, viewed, Math.floorDiv(blockX, Region.SIZE), Math.floorDiv(blockZ, Region.SIZE));
             int at = tile == null ? 0 : tile[Math.floorMod(blockZ >> 4, ChunkTimes.SIDE) * ChunkTimes.SIDE + Math.floorMod(blockX >> 4, ChunkTimes.SIDE)];
             if (at != 0) position = Component.translatable("high_resolution_map_picture.screen.seen", HighResMapClient.clock(at)).getString() + "  " + position;
         }
@@ -361,6 +362,13 @@ public final class MapScreen extends CompatScreen {
         }
     }
 
+    /** The times of a tile if they are in memory; otherwise they are read in the background and there on a later frame. */
+    private int[] loadedTimes(ChunkTimes times, String layer, int rx, int rz) {
+        int[] tile = times.loaded(layer, rx, rz);
+        if (tile == null && loadingTimes.add(layer + " " + rx + " " + rz)) Guide.WORKER.submit(() -> times.tile(layer, rx, rz));
+        return tile;
+    }
+
     /** Colours every seen chunk by how long ago that was. */
     private void drawAges(GuiGraphicsExtractor g, String layer, int mapHeight) {
         ChunkTimes times = HighResMapClient.times();
@@ -369,11 +377,8 @@ public final class MapScreen extends CompatScreen {
         for (int[] r : regions) {
             double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
             if (x0 > screenToBlockX(width) || x0 + Region.SIZE < screenToBlockX(0) || z0 > screenToBlockZ(mapHeight) || z0 + Region.SIZE < screenToBlockZ(0)) continue;
-            int[] tile = times.loaded(layer, r[0], r[1]);
-            if (tile == null) {
-                if (loadingTimes.add(layer + " " + r[0] + " " + r[1])) Guide.WORKER.submit(() -> times.tile(layer, r[0], r[1]));
-                continue;
-            }
+            int[] tile = loadedTimes(times, layer, r[0], r[1]);
+            if (tile == null) continue;
             for (int cz = 0; cz < ChunkTimes.SIDE; cz++) {
                 int from = 0, color = 0;
                 for (int cx = 0; cx <= ChunkTimes.SIDE; cx++) {

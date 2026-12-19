@@ -36,6 +36,8 @@ final class MapTextures {
         /** The tile was filled from outside: draw it again, even if the store no longer holds it in memory. */
         boolean stale;
         int size;
+        /** The shadow settings a detailed piece was drawn with. */
+        int shadows;
         /** Reads that failed although the file is there (a file in the moment of being replaced); after a few the tile counts as empty. */
         int failedReads;
         long lastUsed;
@@ -154,13 +156,14 @@ final class MapTextures {
         int rx = Math.floorDiv(bx, Region.SIZE / PIECE), rz = Math.floorDiv(bz, Region.SIZE / PIECE);
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
-        boolean outdated = current >= 0 && current != e.version;
+        int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = shadow * 1000 + shadowLength;
+        boolean outdated = current >= 0 && current != e.version || e.id != null && e.shadows != shadows;
         if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
             e.loading = true;
             e.stale = false;
+            e.shadows = shadows;
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
-            int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength;
             pool().submit(() -> {
                 try {
                     if (gen != generation) return;

@@ -61,6 +61,10 @@ final class SidePanel {
     private String chosenArea, confirm = "";
     private String newName = "", coords = "", coordsOfSelection = "", heightFrom = "", heightTo = "", line = "";
     private Component problem;
+    /** Looking these up reads folders, so not on every rebuild and tick: Xaero's maps once per visit, the layers once a second. */
+    private List<XaeroImport.XaeroMap> xaeroMaps;
+    private List<String> listedLayers = List.of();
+    private int ticks;
     /**
      * Heights on the sliders that do not apply yet: they do when the slider is let go (or the section is left), because every
      * pair of heights the map sees gets a layer of its own.
@@ -79,6 +83,7 @@ final class SidePanel {
         scroll = 0;
         confirm = "";
         problem = null;
+        xaeroMaps = null;
         screen.rebuild();
     }
 
@@ -218,9 +223,14 @@ final class SidePanel {
         fillCoords();
         textBox("high_resolution_map_picture.areas.coords", coords, 60, t -> coords = t);
         button("save", "save", "high_resolution_map_picture.button.save_preset", this::savePreset, () -> !Names.sanitize(newName).isEmpty() && coords() != null);
+        if (problem != null) {
+            String words = problem.getString();
+            paragraph(() -> words, () -> BAD, Math.max(1, wrap(words, INNER).size()));
+        }
         y += 4;
         button("import", "import", "high_resolution_map_picture.xaero.button", HighResMapClient::startXaeroImport, null);
-        List<XaeroImport.XaeroMap> maps = HighResMapClient.xaeroMaps();
+        if (xaeroMaps == null) xaeroMaps = HighResMapClient.xaeroMaps();
+        List<XaeroImport.XaeroMap> maps = xaeroMaps;
         if (!maps.isEmpty()) {
             String chosen = Settings.xaeroMap.isEmpty() ? text("high_resolution_map_picture.xaero.map_auto") : Settings.xaeroMap;
             button("xaero_map", null, text("high_resolution_map_picture.xaero.map", chosen), () -> {
@@ -264,6 +274,7 @@ final class SidePanel {
             // The second click deletes, so one slip does not lose an area.
             if (!confirm.equals(key)) { confirm = key; return; }
             confirm = "";
+            problem = null;
             synchronized (Settings.class) {
                 int index = Settings.presets.indexOf(p);
                 if (index >= 0) Settings.removePreset(index);
@@ -338,7 +349,12 @@ final class SidePanel {
         String name = Names.sanitize(newName);
         int[] a = coords();
         if (name.isEmpty() || a == null) return;
-        Settings.putPreset(new Settings.Preset(name, a[0], a[1], a[2], a[3], Settings.pixelsPerBlock, HighResMapClient.viewedLayer(), HighResMapClient.worldKey()));
+        if (!Settings.putPreset(new Settings.Preset(name, a[0], a[1], a[2], a[3], Settings.pixelsPerBlock, HighResMapClient.viewedLayer(), HighResMapClient.worldKey()))) {
+            problem = Component.translatable("high_resolution_map_picture.panel.areas_full", Settings.MAX_PRESETS);
+            screen.rebuild();
+            return;
+        }
+        problem = null;
         newName = "";
         chosenArea = name;
         screen.rebuild();
@@ -364,7 +380,8 @@ final class SidePanel {
         }
         y += 4;
         heading("high_resolution_map_picture.panel.layers");
-        for (String layer : HighResMapClient.layers()) {
+        listedLayers = HighResMapClient.layers();
+        for (String layer : listedLayers) {
             content.add(new Element("layer:" + layer, PAD, y, INNER, ROW, (g, x, at, w, hovered) -> {
                 boolean on = layer.equals(HighResMapClient.viewedLayer());
                 g.fill(x, at, x + w, at + ROW, on ? CHOSEN : hovered ? HOVER : FIELD);
@@ -596,7 +613,8 @@ final class SidePanel {
     void tick() {
         if (section == Section.AREAS && fillCoords()) screen.rebuild();
         // A new layer (first steps in another dimension) gets its row.
-        if (section == Section.VIEW && content.stream().filter(e -> e.id().startsWith("layer:")).count() != HighResMapClient.layers().size()) screen.rebuild();
+        // Not while a slider is held: rebuilding would let go of it.
+        if (section == Section.VIEW && dragged == null && ++ticks % 20 == 0 && !listedLayers.equals(HighResMapClient.layers())) screen.rebuild();
     }
 
     /** The background and everything of the panel except the text fields, which the screen draws afterwards. */

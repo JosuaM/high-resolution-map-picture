@@ -316,6 +316,13 @@ public final class SelfTest {
         expect(both.paletteId[2][1] + " " + both.paletteId[2][2], "4 9");
         expect(String.valueOf(store.cachedVersion(layer + MapStore.SHARED, 0, 0)), String.valueOf(both.version));
         expect(Names.label("minecraft_the_nether_roof" + MapStore.SHARED), "nether-roof");
+
+        // The tile just asked for stays in memory, even when all others are unsaved: it is about to be written into.
+        MapStore full = new MapStore(folder.resolve("full"), 4);
+        for (int rx = 0; rx < 5; rx++) {
+            full.region(layer, rx, 0, true).set(0, new short[] {0, 0, 4}, new short[3], new int[3]);
+            expect(String.valueOf(full.cachedVersion(layer, rx, 0) >= 0), "true");
+        }
     }
 
     private static java.nio.ByteBuffer little(int size) {

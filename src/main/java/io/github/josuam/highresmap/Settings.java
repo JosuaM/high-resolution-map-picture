@@ -218,8 +218,8 @@ public final class Settings {
         }
     }
 
-    /** Adds the preset, or replaces the one with the same name in the same world. */
-    public static synchronized void putPreset(Preset preset) {
+    /** Adds the preset, or replaces the one with the same name in the same world. {@code false}: no room for another one. */
+    public static synchronized boolean putPreset(Preset preset) {
         for (int i = 0; i < presets.size(); i++) {
             Preset old = presets.get(i);
             if (old.name().equalsIgnoreCase(preset.name()) && (old.in(preset.world()) || (preset.world().isEmpty() && !old.world().startsWith(Worlds.OTHER)))) {
@@ -227,11 +227,13 @@ public final class Settings {
                 Preset merged = preset;
                 presets.set(i, merged.sliced() ? merged : merged.withRange(old.yMin(), old.yMax()));
                 save();
-                return;
+                return true;
             }
         }
-        if (presets.size() < MAX_PRESETS) presets.add(preset);
+        if (presets.size() >= MAX_PRESETS) return false;
+        presets.add(preset);
         save();
+        return true;
     }
 
     /**

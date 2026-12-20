@@ -36,6 +36,8 @@ public final class ShareConfig {
     public static long mapsAt;
     /** The map picked in the panel; empty: the world decides (auto). */
     public static String mapPick = "";
+    /** How fast the surroundings catch up with the map: 0 balanced, 1 fast, 2 maximum ({@link ShareClient#TEMPO}). */
+    public static int tempo;
     /** The last world of the map you were in, for joining a server straight into the Nether or the End ({@code Worlds#remembered}). */
     public static String lastWorld = "";
 
@@ -121,6 +123,12 @@ public final class ShareConfig {
             mapsAt = 0;
         }
         mapPick = p.getProperty("mapPick", "");
+        try {
+            tempo = Integer.parseInt(p.getProperty("tempo", "0"));
+        } catch (NumberFormatException e) {
+            tempo = 0;
+        }
+        tempo = Math.max(0, Math.min(ShareClient.TEMPO.length - 1, tempo));
         lastWorld = p.getProperty("lastWorld", "");
         // One raw answer from before there were several maps belongs to the map of the line.
         if (!worlds.isEmpty() && legacyWorlds(worlds)) {
@@ -142,6 +150,7 @@ public final class ShareConfig {
         p.setProperty("maps", maps);
         p.setProperty("mapsAt", String.valueOf(mapsAt));
         p.setProperty("mapPick", mapPick);
+        p.setProperty("tempo", String.valueOf(tempo));
         p.setProperty("lastWorld", lastWorld);
         try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
             p.store(out, "High Resolution Map Picture, sharing. The line contains the key of the map server: do not pass this file on.");

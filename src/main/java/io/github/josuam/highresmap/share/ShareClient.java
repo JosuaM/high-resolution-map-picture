@@ -70,6 +70,16 @@ public final class ShareClient {
 
     /** How often the map server is asked again whether its maps, worlds and areas are still the same. */
     private static final long ASK_AGAIN_MS = 600_000, ASK_AFTER_FAILURE_MS = 30_000;
+    /**
+     * How fast the surroundings catch up with the map, per {@link ShareConfig#tempo}: columns of the background lane per
+     * second, the least time between two parts that carry them, the tokens that must be free for such a part, and the
+     * milliseconds per token.
+     */
+    static final int[][] TEMPO = {
+            {Outbox.BACKGROUND_PER_SECOND, 1500, 4, 1100},
+            {3000, 600, 3, 500},
+            {8000, 250, 2, 220},
+    };
     /** On entering a world the lists are fetched again, but not more often than this (a command always does). */
     private static final long LISTS_AGAIN_MS = 300_000;
     /** The maps of the map server, as {@code /karten} last answered; {@code null} until it has said anything. */
@@ -478,6 +488,20 @@ public final class ShareClient {
         else sender.place(null, null, null);
     }
 
+    /** The chosen tempo of the surroundings, on the outbox and on the running sender. */
+    private static void tempo() {
+        int[] t = TEMPO[Math.max(0, Math.min(TEMPO.length - 1, ShareConfig.tempo))];
+        outbox.backgroundPerSecond(t[0]);
+        if (sender != null) sender.backgroundPace(t[1], t[2], t[3]);
+    }
+
+    /** {@code /map tempo} and the panel: the next tempo of the surroundings. */
+    public static void cycleTempo() {
+        ShareConfig.tempo = (ShareConfig.tempo + 1) % TEMPO.length;
+        ShareConfig.save();
+        tempo();
+    }
+
     /** {@code /map position on|off}: takes effect at once. */
     public static void showPosition(boolean on) {
         ShareConfig.position = on;
@@ -778,6 +802,7 @@ public final class ShareClient {
         });
         sender = self[0];
         ChangeWatcher.watch(outbox, here);
+        tempo();
         sender.start();
     }
 

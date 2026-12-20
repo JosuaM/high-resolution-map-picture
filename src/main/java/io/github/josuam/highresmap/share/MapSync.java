@@ -111,6 +111,8 @@ final class MapSync {
     static void reset() {
         stock.clear();
         toSend.clear();
+        fresh.clear();
+        freshLevel = null;
         connection = 0;
         level = null;
         askedDimension = null;

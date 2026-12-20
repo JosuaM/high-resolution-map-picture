@@ -150,6 +150,7 @@ final class SidePanel {
         heading("high_resolution_map_picture.panel.group_live");
         entry("share", "high_resolution_map_picture.panel.share", Section.SHARE, () -> ShareClient.working() ? GOOD : ShareConfig.enabled ? 0xFFE0D0A0 : 0xFF506070);
         fixed.add(icon("settings", WIDTH - PAD - 20, height - FOOTER + 2, "settings", "high_resolution_map_picture.panel.settings", () -> show(Section.SETTINGS)));
+        fixed.add(icon("close", WIDTH - PAD - 42, height - FOOTER + 2, "clear", "high_resolution_map_picture.panel.close", screen::onClose));
     }
 
     private void entry(String symbol, String key, Section target, IntSupplier dot) {
@@ -460,6 +461,7 @@ final class SidePanel {
         }, false, null));
         y += ROW + 2 + GAP;
         toggle("position", "high_resolution_map_picture.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position));
+        button("tempo", null, text("high_resolution_map_picture.panel.tempo", text("high_resolution_map_picture.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null);
         note(text("high_resolution_map_picture.panel.share_hint"));
         confirmed("reset_share", "reset", "high_resolution_map_picture.panel.reset_share", () -> {
             line = "";

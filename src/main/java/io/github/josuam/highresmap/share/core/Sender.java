@@ -169,6 +169,11 @@ public final class Sender implements AutoCloseable {
         if (message != null && syncing != 0) toTell.add(message);
     }
 
+    /** How often a part may carry the surroundings, how many tokens must be free and how fast they refill (see {@link Pace#backgroundPace}). */
+    public void backgroundPace(long gapMs, int need, long refillMs) {
+        pace.backgroundPace(gapMs, need, refillMs);
+    }
+
     /** Whether no part is on its way to the map server. */
     public boolean idle() {
         return !busy;

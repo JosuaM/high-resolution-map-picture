@@ -1,7 +1,7 @@
 package io.github.josuam.highresmap.share.core;
 
 /**
- * Keeps the parts below what the map server takes from one player (ten at once, then one a second), so that it does not have to
+ * Keeps the parts below what the map server takes from one player, so that it does not have to
  * refuse any. What the player does right now goes first: the surroundings are only sent while a few parts are still in reserve,
  * and when the reserve is used up, changes are collected a moment longer instead of going one by one. Sender thread only.
  */
@@ -13,14 +13,25 @@ final class Pace {
     static final int RESERVE = 3;
     /** Between two parts: while there is plenty, and while the reserve is being used. */
     static final long GAP_MS = 200, SLOW_GAP_MS = 1300;
-    /** Between two parts that carry surroundings. */
+    /** Between two parts that carry surroundings; less at a higher tempo ({@link #backgroundPace}). */
     static final long BACKGROUND_GAP_MS = 1500;
 
     private double tokens = BURST;
     private long at, sentAt, backgroundAt;
+    /** The tempo of the surroundings: how rarely a part may carry them, how many tokens must be free, how fast they refill. */
+    private volatile long backgroundGap = BACKGROUND_GAP_MS;
+    private volatile int backgroundNeed = 1 + RESERVE;
+    private volatile long refillMs = REFILL_MS;
+
+    /** A higher tempo lets the surroundings go more often, with fewer tokens kept back and a faster refill. */
+    void backgroundPace(long gapMs, int need, long refill) {
+        backgroundGap = gapMs;
+        backgroundNeed = need;
+        refillMs = refill;
+    }
 
     private void refill(long now) {
-        if (at != 0) tokens = Math.min(BURST, tokens + (now - at) / (double) REFILL_MS);
+        if (at != 0) tokens = Math.min(BURST, tokens + (now - at) / (double) refillMs);
         at = now;
     }
 
@@ -33,7 +44,7 @@ final class Pace {
     /** Whether the part may carry columns of the background lane. */
     boolean background(long now) {
         refill(now);
-        return tokens >= 1 + RESERVE && now - backgroundAt >= BACKGROUND_GAP_MS;
+        return tokens >= backgroundNeed && now - backgroundAt >= backgroundGap;
     }
 
     void used(long now, boolean withBackground) {

@@ -141,9 +141,13 @@ final class SidePanel {
     }
 
     private void menu() {
+        heading("high_resolution_map_picture.panel.group_picture");
         entry("image", "high_resolution_map_picture.panel.picture", Section.PICTURE, null);
         entry("area", "high_resolution_map_picture.panel.areas", Section.AREAS, null);
         entry("view", "high_resolution_map_picture.panel.view", Section.VIEW, null);
+        y += 2;
+        divider();
+        heading("high_resolution_map_picture.panel.group_live");
         entry("share", "high_resolution_map_picture.panel.share", Section.SHARE, () -> ShareClient.working() ? GOOD : ShareConfig.enabled ? 0xFFE0D0A0 : 0xFF506070);
         fixed.add(icon("settings", WIDTH - PAD - 20, height - FOOTER + 2, "settings", "high_resolution_map_picture.panel.settings", () -> show(Section.SETTINGS)));
     }
@@ -428,6 +432,17 @@ final class SidePanel {
                     : maps.stream().filter(e -> e.id().equals(pick)).findFirst().map(Maps.Entry::name).orElse(pick);
             button("map_pick", null, text("high_resolution_map_picture.panel.map", chosen), ShareClient::cycleMapPick, null);
         }
+        toggle("map", "high_resolution_map_picture.panel.map_on", () -> Settings.view, () -> {
+            HighResMapClient.setView(false, false);
+            screen.onClose();
+        }, "high_resolution_map_picture.panel.map_on_tip");
+        if (Minecraft.getInstance().getCurrentServer() != null) {
+            toggle("own_world", "high_resolution_map_picture.panel.own_world", () -> HighResMapClient.worldKey().startsWith(Worlds.OTHER), () -> {
+                HighResMapClient.chooseWorld(!HighResMapClient.worldKey().startsWith(Worlds.OTHER));
+                screen.onClose();
+            }, "high_resolution_map_picture.panel.own_world_tip");
+        }
+        y += 2;
         Line saved = Line.parse(ShareConfig.line);
         EditBox field = box("high_resolution_map_picture.share.field", line, 512, PAD, INNER, t -> line = t);
         ShareScreen.hideKey(field);
@@ -453,18 +468,10 @@ final class SidePanel {
     }
 
     private void settings() {
-        toggle("map", "high_resolution_map_picture.panel.map_on", () -> Settings.view, () -> {
-            HighResMapClient.setView(false, false);
-            screen.onClose();
-        });
-        toggle("hud", "high_resolution_map_picture.panel.hud", () -> Settings.hud, () -> { Settings.hud = !Settings.hud; Settings.save(); });
-        toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); });
-        if (Minecraft.getInstance().getCurrentServer() != null) {
-            toggle("own_world", "high_resolution_map_picture.panel.own_world", () -> HighResMapClient.worldKey().startsWith(Worlds.OTHER), () -> {
-                HighResMapClient.chooseWorld(!HighResMapClient.worldKey().startsWith(Worlds.OTHER));
-                screen.onClose();
-            });
-        }
+        toggle("hud", "high_resolution_map_picture.panel.hud", () -> Settings.hud, () -> { Settings.hud = !Settings.hud; Settings.save(); },
+                "high_resolution_map_picture.panel.hud_tip");
+        toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); },
+                "high_resolution_map_picture.panel.network_tip");
         y += 6;
         button("defaults", "reset", "high_resolution_map_picture.panel.defaults", () -> {
             Settings.resetToDefaults();
@@ -482,6 +489,12 @@ final class SidePanel {
     private void heading(String key) {
         content.add(new Element(key, PAD, y, INNER, 10, (g, x, top, w, hovered) -> g.text(font, text(key), x, top + 1, MUTED), null, false, null));
         y += 12;
+    }
+
+    /** A thin line between the groups of the menu. */
+    private void divider() {
+        content.add(new Element("divider", PAD, y + 1, INNER, 5, (g, x, top, w, hovered) -> g.fill(x, top + 2, x + w, top + 3, 0xFF30404F), null, false, null));
+        y += 7;
     }
 
     /** Text that does not change while it is shown: it takes only the room it needs. */
@@ -527,6 +540,10 @@ final class SidePanel {
     }
 
     private void toggle(String id, String key, BooleanSupplier on, Runnable action) {
+        toggle(id, key, on, action, null);
+    }
+
+    private void toggle(String id, String key, BooleanSupplier on, Runnable action, String tip) {
         content.add(new Element(id, PAD, y, INNER, ROW, (g, x, top, w, hovered) -> {
             g.fill(x, top, x + w, top + ROW, hovered ? HOVER : FIELD);
             g.text(font, font.plainSubstrByWidth(text(key), w - 34), x + 6, top + 4, WHITE);
@@ -534,7 +551,7 @@ final class SidePanel {
             int sx = x + w - 24;
             g.fill(sx, top + 4, sx + 18, top + 12, is ? 0xFF2672BC : 0xFF3A454F);
             g.fill(is ? sx + 11 : sx + 1, top + 5, is ? sx + 17 : sx + 7, top + 11, WHITE);
-        }, at -> action.run(), false, null));
+        }, at -> action.run(), false, tip));
         y += ROW + GAP;
     }
 

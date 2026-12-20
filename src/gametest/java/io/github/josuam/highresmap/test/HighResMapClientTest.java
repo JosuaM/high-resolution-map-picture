@@ -306,8 +306,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
         int width = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
         ctx.takeScreenshot("click-0-menu");
-        // The first entry of the menu, then the back arrow, then the gear at the bottom right of the panel.
-        double[][] spots = {{60, 32}, {13, 11}, {128, height - 12}};
+        // The first entry of the menu (below the "Bild" heading), then the back arrow, then the gear at the bottom right.
+        double[][] spots = {{60, 44}, {13, 11}, {128, height - 12}};
         String[] sections = {"picture", "menu", "settings"};
         for (int i = 0; i < spots.length; i++) {
             ctx.getInput().setCursorPos(spots[i][0] * scale, spots[i][1] * scale);

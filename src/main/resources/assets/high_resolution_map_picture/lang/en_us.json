@@ -119,6 +119,9 @@
   "high_resolution_map_picture.share.chat.copy": "Copy",
   "high_resolution_map_picture.share.state.wrong_world": "The map server takes nothing from this world.",
   "high_resolution_map_picture.share.state.areas_changed": "The areas of the map have changed, the mod reconnects.",
+  "high_resolution_map_picture.share.chat.other_map": "This world belongs to map \"%s\".",
+  "high_resolution_map_picture.share.chat.maps": "Maps: %s — this world: %s",
+  "high_resolution_map_picture.share.chat.maps_refreshed": "Reloaded: %s maps, %s worlds, %s without an answer",
   "high_resolution_map_picture.msg.share_on": "Sharing is on.",
   "high_resolution_map_picture.msg.share_off": "Sharing is off. Nothing is sent.",
   "high_resolution_map_picture.settings.share": "Sharing …",
@@ -178,6 +181,8 @@
   "high_resolution_map_picture.panel.age": "Show age",
   "high_resolution_map_picture.panel.position": "Show my position",
   "high_resolution_map_picture.panel.share_hint": "Only changes inside the areas of the map are sent, with your name.",
+  "high_resolution_map_picture.panel.map": "Map: %s",
+  "high_resolution_map_picture.panel.map_auto": "Auto",
   "high_resolution_map_picture.panel.reset_share": "Reset",
   "high_resolution_map_picture.panel.sure": "Sure? Click again",
   "high_resolution_map_picture.panel.map_on": "Map in the game",
@@ -193,5 +198,5 @@
   "high_resolution_map_picture.help.all": "§b[Map] Commands§r\n/map  open the map (key K)\n/map connect | status | share on/off | position on/off\n/map picture …  images of the map\n/map area …  areas, gaps, heights, age\n/map on | off  whole mod on/off\n/map view on/off | settings | world | network | reset",
   "high_resolution_map_picture.help.picture": "§b[Map] Pictures§r\n/map picture  the “Picture” menu\n/map picture render <x1> <z1> <x2> <z2> [pixels]\n/map picture gallery | folder | settings",
   "high_resolution_map_picture.help.area": "§b[Map] Areas§r\n/map area  the “Areas” menu\n/map area gaps on [name] | off\n/map area height <name> <from> <to> | off\n/map area age on | off",
-  "high_resolution_map_picture.help.share": "§b[Map] Sharing§r\n/map connect [line]  connect\n/map share on | off\n/map position on | off\n/map status"
+  "high_resolution_map_picture.help.share": "§b[Map] Sharing§r\n/map connect [line]  connect\n/map share on | off\n/map position on | off\n/map status\n/map karte | karte neu  maps of the server, reload them"
 }

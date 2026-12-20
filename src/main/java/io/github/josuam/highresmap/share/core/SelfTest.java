@@ -48,6 +48,7 @@ public final class SelfTest {
         flownPast();
         lanes();
         worlds();
+        maps();
         pace();
         limits();
         connection();
@@ -95,6 +96,33 @@ public final class SelfTest {
                 "no range (or a nonsensical one) means the surface");
         check(Worlds.parse("{\"welten\":null}") == null && Worlds.parse("nonsense") == null && Worlds.parse("") == null, "no worlds, no sharing");
         check(Line.parse("https://maps.example.org/s26/#k").worlds().toString().equals("https://maps.example.org/s26/welten"), "where the areas are asked for");
+    }
+
+    private static void maps() {
+        System.out.println("maps of the server");
+        Maps maps = Maps.parse("{\"karten\":[{\"id\":\"s26\",\"name\":\"Survival\"},{\"id\":\"event\",\"name\":\"Event\"}]}");
+        check(maps != null && maps.list().size() == 2 && maps.list().get(1).name().equals("Event"), "the list of maps is read");
+        check(maps != null && maps.entry("s26").name().equals("Survival") && maps.entry("nope") == null, "a map by id");
+        check(Maps.parse("{\"karten\":[]}") != null && Maps.parse("{\"karten\":\"x\"}") == null && Maps.parse("nonsense") == null && Maps.parse("") == null, "an empty list is an answer, nonsense is not");
+        Line line = Line.parse("https://maps.example.org/s26/#k");
+        check(line.maps().toString().equals("https://maps.example.org/karten"), "where the maps are asked for");
+        Line other = line.forMap("event");
+        check(other.map().equals("event") && other.key().equals("k") && other.host().equals(line.host())
+                && other.socket().toString().equals("wss://maps.example.org/event/senden")
+                && other.worlds().toString().equals("https://maps.example.org/event/welten"), "the same line for another map");
+        check(line.forMap("s26").equals(line) && line.forMap("Bad Id") == line && line.forMap(null) == line, "the own map, and nonsense, is the same line");
+
+        // Which map a world belongs to: an exact fingerprint wins over "every world" of another map.
+        Worlds main = Worlds.parse("{\"welten\":[{\"name\":\"Main\",\"kennung\":\"1|2|3|4|5,6\",\"adressen\":[\"example.net\"],\"gebiete\":[]},"
+                + "{\"name\":\"Any\",\"kennung\":\"\",\"adressen\":[\"example.net\"],\"gebiete\":[]}]}");
+        Worlds event = Worlds.parse("{\"welten\":[{\"name\":\"Event\",\"kennung\":\"7|8|9|10|11,12\",\"adressen\":[\"example.net\"],\"gebiete\":[]}]}");
+        Map<String, Worlds> byId = Map.of("s26", main, "event", event);
+        List<Maps.Entry> order = List.of(new Maps.Entry("s26", "Survival"), new Maps.Entry("event", "Event"));
+        check(Maps.find(order, byId, "example.net", "7|8|9|10|11,12").map().equals("event"), "exact of the second map beats the wildcard of the first");
+        check(Maps.find(order, byId, "example.net", "1|2|3|4|5,6").map().equals("s26"), "exact of the first map");
+        check(Maps.find(order, byId, "example.net", "9|9|9|9|9,9").map().equals("s26"), "the wildcard when nothing is named");
+        check(Maps.find(order, byId, "other.net", "7|8|9|10|11,12") == null, "another server belongs to no map");
+        check(Maps.find(order, byId, "example.net", null) == null && Maps.find(order, Map.of(), "example.net", "1|2") == null, "nothing before the world is recognised");
     }
 
     private static void check(boolean good, String what) {

@@ -1,16 +1,22 @@
 package io.github.josuam.highresmap.share;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import io.github.josuam.highresmap.share.core.Line;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Properties;
 import io.github.josuam.highresmap.HighResMapClient;
 import net.fabricmc.loader.api.FabricLoader;
 
-/** What the player chose (the line of the map server, whether sharing is on) and what the map server last said about its areas. */
+/** What the player chose (the line of the map server, whether sharing is on) and what the map server last said about its maps, worlds and areas. */
 public final class ShareConfig {
     private ShareConfig() {}
 
@@ -20,13 +26,75 @@ public final class ShareConfig {
     public static boolean position = true;
     /** Whether you have been told once that your position is public. */
     static boolean positionTold;
-    /** The map server's last answer about its worlds and areas, so the next start knows them before it has asked again. */
+    /**
+     * The map server's last answers about worlds and areas, one per map: a JSON object of map id to the raw answer.
+     * Kept as one string so the file format stays a simple properties file.
+     */
     public static String worlds = "";
+    /** The last answer of {@code /karten} (the list of maps of the server), and when it was fetched (0: never). */
+    public static String maps = "";
+    public static long mapsAt;
+    /** The map picked in the panel; empty: the world decides (auto). */
+    public static String mapPick = "";
     /** The last world of the map you were in, for joining a server straight into the Nether or the End ({@code Worlds#remembered}). */
     public static String lastWorld = "";
 
     private static Path file() {
         return FabricLoader.getInstance().getConfigDir().resolve("high-resolution-map-picture-share.properties");
+    }
+
+    /** The stored answers as map id to raw body; only string values count (anything else is a leftover of the old format). */
+    private static JsonObject worldsObject() {
+        try {
+            JsonElement all = JsonParser.parseString(worlds);
+            if (!all.isJsonObject()) return new JsonObject();
+            JsonObject clean = new JsonObject();
+            for (Map.Entry<String, JsonElement> e : all.getAsJsonObject().entrySet()) {
+                if (e.getValue().isJsonPrimitive() && e.getValue().getAsJsonPrimitive().isString()) clean.add(e.getKey(), e.getValue());
+            }
+            return clean;
+        } catch (RuntimeException e) {
+            return new JsonObject();
+        }
+    }
+
+    /** The raw answer the map server gave for one map's worlds and areas, {@code ""} if there is none. */
+    public static String worldsFor(String karte) {
+        JsonElement body = worldsObject().get(karte);
+        return body != null && body.isJsonPrimitive() ? body.getAsString() : "";
+    }
+
+    /** Keeps the answer for one map ({@code null} or empty removes it). */
+    public static void worldsFor(String karte, String body) {
+        JsonObject all = worldsObject();
+        if (body == null || body.isEmpty()) all.remove(karte);
+        else all.addProperty(karte, body);
+        worlds = all.size() == 0 ? "" : all.toString();
+    }
+
+    /** All stored answers, map id to raw body. */
+    public static Map<String, String> worldsAll() {
+        Map<String, String> all = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> e : worldsObject().entrySet()) all.put(e.getKey(), e.getValue().getAsString());
+        return all;
+    }
+
+    /** Another line means another server possibly: everything the old one said is forgotten. */
+    public static void clearRemote() {
+        worlds = "";
+        maps = "";
+        mapsAt = 0;
+        mapPick = "";
+    }
+
+    /** Whether the stored worlds still have the shape from before there were several maps (one raw answer, not id → answer). */
+    private static boolean legacyWorlds(String text) {
+        try {
+            JsonObject o = JsonParser.parseString(text).getAsJsonObject();
+            return o.has("welten") || o.has("ansehen");
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     static void load() {
@@ -46,7 +114,21 @@ public final class ShareConfig {
         position = Boolean.parseBoolean(p.getProperty("position", "true"));
         positionTold = Boolean.parseBoolean(p.getProperty("positionTold"));
         worlds = p.getProperty("worlds", "");
+        maps = p.getProperty("maps", "");
+        try {
+            mapsAt = Long.parseLong(p.getProperty("mapsAt", "0"));
+        } catch (NumberFormatException e) {
+            mapsAt = 0;
+        }
+        mapPick = p.getProperty("mapPick", "");
         lastWorld = p.getProperty("lastWorld", "");
+        // One raw answer from before there were several maps belongs to the map of the line.
+        if (!worlds.isEmpty() && legacyWorlds(worlds)) {
+            String body = worlds;
+            worlds = "";
+            Line parsed = Line.parse(line);
+            if (parsed != null) worldsFor(parsed.map(), body);
+        }
         if (from.equals(old)) save();
     }
 
@@ -57,6 +139,9 @@ public final class ShareConfig {
         p.setProperty("position", String.valueOf(position));
         p.setProperty("positionTold", String.valueOf(positionTold));
         p.setProperty("worlds", worlds);
+        p.setProperty("maps", maps);
+        p.setProperty("mapsAt", String.valueOf(mapsAt));
+        p.setProperty("mapPick", mapPick);
         p.setProperty("lastWorld", lastWorld);
         try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
             p.store(out, "High Resolution Map Picture, sharing. The line contains the key of the map server: do not pass this file on.");

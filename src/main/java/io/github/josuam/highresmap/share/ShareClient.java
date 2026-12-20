@@ -4,6 +4,7 @@ import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.share.core.Backlog;
 import io.github.josuam.highresmap.share.core.Identity;
 import io.github.josuam.highresmap.share.core.Line;
+import io.github.josuam.highresmap.share.core.Maps;
 import io.github.josuam.highresmap.share.core.Outbox;
 import io.github.josuam.highresmap.share.core.Reconciler;
 import io.github.josuam.highresmap.share.core.Release;
@@ -16,6 +17,8 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -65,16 +68,31 @@ public final class ShareClient {
     /** Comparing the surroundings with the map. Only the game test switches this off, to count single blocks. */
     private static boolean comparing = true;
 
-    /** How often the map server is asked again whether its areas are still the same. */
+    /** How often the map server is asked again whether its maps, worlds and areas are still the same. */
     private static final long ASK_AGAIN_MS = 600_000, ASK_AFTER_FAILURE_MS = 30_000;
-    /** What the map server said about its worlds and areas; {@code null} until it has said anything. */
-    private static Worlds worlds;
-    private static CompletableFuture<Worlds.Answer> asking;
+    /** On entering a world the lists are fetched again, but not more often than this (a command always does). */
+    private static final long LISTS_AGAIN_MS = 300_000;
+    /** The maps of the map server, as {@code /karten} last answered; {@code null} until it has said anything. */
+    private static Maps maps;
+    /** What the map server said about the worlds and areas of each map, map id to parsed answer. */
+    private static final Map<String, Worlds> worldsByMap = new LinkedHashMap<>();
+    private static CompletableFuture<Maps.Answer> askingMaps;
+    private static final Map<String, CompletableFuture<Worlds.Answer>> askingWorlds = new LinkedHashMap<>();
     /** When to ask the map server next. 0: right away, so every game start asks once. */
     private static long askAt;
     private static Sender.State askProblem;
+    /** When the lists were last complete, for the pause between fetches on entering a world. */
+    private static long listsAt;
+    /** {@code /map karte neu}: tell the result once everything asked for has answered. */
+    private static boolean reportLists;
+    /** Maps whose worlds could not be asked this round, for the report. */
+    private static int listFailures;
     /** The world of the map the connection sends from, {@code null} while there is no connection. */
     private static Worlds.World sharing;
+    /** The map {@link #sharing} belongs to. */
+    private static String sharingMap = "";
+    /** The "world belongs to map X" hint was already given for this world and map. */
+    private static String toldMap = "";
     /** The map server refused this address and world although its list allowed them: wait for a new list. */
     private static boolean refusedHere;
 
@@ -120,8 +138,8 @@ public final class ShareClient {
         return FabricLoader.getInstance().getConfigDir().resolve(STOCK_FILE + String.format("%08x", world.hashCode()) + ".bin");
     }
 
-    private static String backlogWorld(Worlds.World here) {
-        return here.name() + "|" + here.id();
+    private static String backlogWorld(String map, Worlds.World here) {
+        return map + "|" + here.name() + "|" + here.id();
     }
 
     /**
@@ -133,7 +151,7 @@ public final class ShareClient {
         // The surroundings are not put aside column by column: their chunks are kept packed until the map has them.
         List<Outbox.Item> items = outbox.snapshot().stream().filter(item -> !item.background()).toList();
         Map<String, List<Reconciler.Kept>> chunks = MapSync.kept();
-        String key = backlogWorld(sharing);
+        String key = backlogWorld(sharingMap, sharing);
         Path file = backlogFile(), stock = stockFile(key);
         Runnable write = () -> {
             try {
@@ -154,24 +172,25 @@ public final class ShareClient {
         }
     }
 
-    /** What the last game left behind for this world goes back into the outbox, as far as it lies in the areas. */
-    private static void restoreBacklog(Worlds.World here) {
+    /** What the last game left behind for this world of this map goes back into the outbox, as far as it lies in the areas. */
+    private static void restoreBacklog(String map, Worlds.World here) {
         if (!keeping) return;
         long now = System.currentTimeMillis();
+        String key = backlogWorld(map, here);
         int n = 0;
-        for (Outbox.Item item : Backlog.load(backlogFile(), backlogWorld(here), now)) {
+        for (Outbox.Item item : Backlog.load(backlogFile(), key, now)) {
             if (here.areaAt(item.dimension(), item.x(), item.z()) == null) continue;
             outbox.offer(item);
             n++;
         }
         if (n > 0) HighResMapClient.LOG.info("{} column(s) from the last game are still to be sent", n);
-        MapSync.restore(Stock.load(stockFile(backlogWorld(here)), backlogWorld(here), now));
+        MapSync.restore(Stock.load(stockFile(key), key, now));
         if (MapSync.waiting() > 0) HighResMapClient.LOG.info("{} chunk(s) seen earlier are still to be compared with the map", MapSync.waiting());
     }
 
     public static void init() {
         ShareConfig.load();
-        worlds = Worlds.parse(ShareConfig.worlds);
+        loadRemote();
         MapSync.register();
         ClientTickEvents.END_CLIENT_TICK.register(ShareClient::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
@@ -202,8 +221,8 @@ public final class ShareClient {
                 return Component.translatable(line == null || line.isBlank()
                         ? "high_resolution_map_picture.share.problem.no_line" : "high_resolution_map_picture.share.problem.bad_line");
             }
-            // What another map said about its areas does not apply to this one.
-            if (!use.equals(ShareConfig.line)) ShareConfig.worlds = "";
+            // What another map server said about its maps, worlds and areas does not apply to this one.
+            if (!use.equals(ShareConfig.line)) ShareConfig.clearRemote();
             ShareConfig.line = use;
         }
         ShareConfig.enabled = on;
@@ -219,16 +238,17 @@ public final class ShareClient {
         refusedHere = false;
     }
 
-    /** Part of {@code /map reset}: forgets line, areas and what waits to be sent. */
+    /** Part of {@code /map reset}: forgets line, maps, areas and what waits to be sent. */
     public static void reset() {
         ShareConfig.line = "";
         ShareConfig.enabled = false;
-        ShareConfig.worlds = "";
+        ShareConfig.clearRemote();
         ShareConfig.lastWorld = "";
         ShareConfig.position = true;
         ShareConfig.positionTold = false;
         ShareConfig.save();
-        worlds = null;
+        worldsByMap.clear();
+        maps = null;
         restart();
         keeper.execute(() -> {
             try {
@@ -259,18 +279,37 @@ public final class ShareClient {
     /** Ends the connection and asks the map server again. Called when the player connects or disconnects. */
     public static void restart() {
         stop();
-        if (asking != null) asking.cancel(false);
-        asking = null;
-        worlds = Worlds.parse(ShareConfig.worlds);
+        if (askingMaps != null) askingMaps.cancel(false);
+        askingMaps = null;
+        for (CompletableFuture<Worlds.Answer> asking : askingWorlds.values()) asking.cancel(false);
+        askingWorlds.clear();
+        loadRemote();
         askAt = 0;
         askProblem = null;
         refusedHere = false;
+        toldMap = "";
+        reportLists = false;
+        listFailures = 0;
     }
 
-    /** Takes worlds and areas as if the map server had said them (for the game test). */
+    /** What the map server last said, as stored: map id to raw answer for the worlds, the raw list for the maps. */
+    private static void loadRemote() {
+        worldsByMap.clear();
+        for (Map.Entry<String, String> e : ShareConfig.worldsAll().entrySet()) {
+            Worlds w = Worlds.parse(e.getValue());
+            if (w != null) worldsByMap.put(e.getKey(), w);
+        }
+        maps = Maps.parse(ShareConfig.maps);
+    }
+
+    /** Takes worlds and areas as if the map server had said them, for the map of the line (for the game test). */
     public static void useWorlds(String answer) {
-        ShareConfig.worlds = answer;
-        worlds = Worlds.parse(answer);
+        Line line = Line.parse(ShareConfig.line);
+        String id = line == null ? "" : line.map();
+        ShareConfig.worldsFor(id, answer);
+        Worlds w = Worlds.parse(answer);
+        if (w != null) worldsByMap.put(id, w);
+        else worldsByMap.remove(id);
     }
 
     /** The Minecraft server you are on; {@code null} in singleplayer and in the menu. */
@@ -314,6 +353,11 @@ public final class ShareClient {
             world = Worlds.remembered(ShareConfig.lastWorld, currentServer(), spawn.getX(), spawn.getZ());
         }
         refusedHere = false;
+        // A world was recognised: the lists of the map server may have changed since (a new event map, for example).
+        if (world != null && System.currentTimeMillis() - listsAt > LISTS_AGAIN_MS) {
+            Line line = Line.parse(ShareConfig.line);
+            if (line != null) refreshLists(line, false);
+        }
     }
 
     private static void remember(Minecraft mc, String address) {
@@ -366,7 +410,7 @@ public final class ShareClient {
             String address = mc.player == null ? null : currentServer();
             // The map in the game needs the answer of the map server too, even while you do not share yourself.
             Line known = line == null && Settings.view ? Line.parse(ShareConfig.line) : line;
-            if (known != null && address != null) askMapServer(known);
+            if (known != null && address != null) askLists(known);
             if (line == null || address == null) {
                 if (sender != null) stop();
                 return;
@@ -377,10 +421,11 @@ public final class ShareClient {
                 ChangeWatcher.pause();
                 return;
             }
-            Worlds.World here = worlds == null || refusedHere ? null : worlds.find(address, world);
+            Maps.Found found = refusedHere ? null : resolve(address);
+            Worlds.World here = found == null ? null : found.world();
             if (here == null) {
                 if (sender != null) stop();
-                boolean elsewhere = worlds != null && world != null && worlds.knowsAddress(address);
+                boolean elsewhere = world != null && addressKnown(address);
                 if (!elsewhere) otherWorldTicks = 0;
                 else if (!toldOtherWorld && ++otherWorldTicks >= OTHER_WORLD_TICKS) {
                     toldOtherWorld = true;
@@ -389,8 +434,12 @@ public final class ShareClient {
                 return;
             }
             otherWorldTicks = 0;
-            if (sender != null && !here.equals(sharing)) stop();
-            if (sender == null) start(line, address, here);
+            if (!found.map().equals(line.map()) && !toldMap.equals(world + "|" + found.map())) {
+                toldMap = world + "|" + found.map();
+                say(Component.translatable("high_resolution_map_picture.share.chat.other_map", mapName(found.map())));
+            }
+            if (sender != null && (!here.equals(sharing) || !found.map().equals(sharingMap))) stop();
+            if (sender == null) start(line.forMap(found.map()), address, here, found.map());
             remember(mc, address);
             ChangeWatcher.resume();
             ChangeWatcher.tick(mc);
@@ -444,47 +493,258 @@ public final class ShareClient {
     public static Line mapHere() {
         Line line = Line.parse(ShareConfig.line);
         String address = currentServer();
-        if (line == null || worlds == null || address == null) return null;
-        boolean here = world == null ? worlds.knowsAddress(address) : worlds.find(address, world) != null;
-        return here ? line : null;
+        if (line == null || worldsByMap.isEmpty() || address == null) return null;
+        String id = shownMap(address);
+        return id == null ? null : line.forMap(id);
     }
 
-    /** What the map server last said about its map, as it came. */
+    /** What the map server last said about the map that is shown here, as it came. */
     public static String mapAbout() {
-        return ShareConfig.worlds;
+        String address = currentServer();
+        if (address == null) return "";
+        String id = shownMap(address);
+        return id == null ? "" : ShareConfig.worldsFor(id);
     }
 
-    /** Once per game start, then every ten minutes: which worlds and areas apply right now? */
-    private static void askMapServer(Line line) {
+    /** The map the shared map in the game would show here, {@code null} if none applies. */
+    private static String shownMap(String address) {
+        if (worldsByMap.isEmpty()) return null;
+        if (world == null) return viewMap(address);
+        Maps.Found found = resolve(address);
+        return found == null ? null : found.map();
+    }
+
+    /** The maps a player can pick in the panel: all of them, or only the picked one if it still exists. */
+    private static List<Maps.Entry> pickable() {
+        List<Maps.Entry> all = mapList();
+        String pick = ShareConfig.mapPick;
+        if (pick.isEmpty() || all.stream().noneMatch(e -> e.id().equals(pick))) return all;
+        return all.stream().filter(e -> e.id().equals(pick)).toList();
+    }
+
+    /** Which map this world belongs to, over all known maps: exact fingerprint before wildcard. */
+    private static Maps.Found resolve(String address) {
+        return Maps.find(pickable(), worldsByMap, address, world);
+    }
+
+    /** Whether any known map takes blocks from this server address. */
+    private static boolean addressKnown(String address) {
+        for (Maps.Entry e : pickable()) {
+            Worlds w = worldsByMap.get(e.id());
+            if (w != null && w.knowsAddress(address)) return true;
+        }
+        return false;
+    }
+
+    /** The addresses all known maps take blocks from, for the "wrong server" hint. */
+    private static String allAddresses() {
+        List<String> all = new ArrayList<>();
+        for (Maps.Entry e : pickable()) {
+            Worlds w = worldsByMap.get(e.id());
+            if (w == null) continue;
+            for (Worlds.World wld : w.list()) for (String a : wld.addresses()) if (!all.contains(a)) all.add(a);
+        }
+        return String.join(", ", all);
+    }
+
+    /** While the world is not recognised yet: the first map (in order) that knows this server address. */
+    private static String viewMap(String address) {
+        for (Maps.Entry e : pickable()) {
+            Worlds w = worldsByMap.get(e.id());
+            if (w != null && w.knowsAddress(address)) return e.id();
+        }
+        return null;
+    }
+
+    /** The maps of the server: the answer of {@code /karten}, plus the map of the line as fallback. */
+    private static List<Maps.Entry> mapList() {
+        Line line = Line.parse(ShareConfig.line);
+        List<Maps.Entry> list = maps == null ? List.of() : maps.list();
+        if (line != null && list.stream().noneMatch(e -> e.id().equals(line.map()))) {
+            List<Maps.Entry> all = new ArrayList<>(list.size() + 1);
+            all.add(new Maps.Entry(line.map(), line.map()));
+            all.addAll(list);
+            return all;
+        }
+        return list;
+    }
+
+    /** The display name of a map: the one of {@code /karten}, or the id itself. */
+    private static String mapName(String id) {
+        Maps.Entry e = maps == null ? null : maps.entry(id);
+        return e == null ? id : e.name();
+    }
+
+    /** Once per game start, then every ten minutes: which maps, worlds and areas apply right now? */
+    private static void askLists(Line line) {
         long now = System.currentTimeMillis();
-        if (asking == null) {
-            if (now >= askAt) asking = Worlds.ask(line);
+        if (now < askAt) return;
+        askAt = now + (askProblem == Sender.State.UNREACHABLE ? ASK_AFTER_FAILURE_MS : ASK_AGAIN_MS);
+        refreshLists(line, false);
+    }
+
+    /**
+     * Asks the map server again: the list of maps and the worlds of every known map. Pending asks are kept unless
+     * {@code force} (the command): then they are replaced and their late answers ignored.
+     */
+    private static void refreshLists(Line line, boolean force) {
+        if (line == null) return;
+        if (force || askingMaps == null) {
+            if (askingMaps != null) askingMaps.cancel(false);
+            askingMaps = Maps.ask(line);
+            askMaps(line, askingMaps);
+        }
+        askWorlds(line, force);
+    }
+
+    /** Asks {@code /welten} for every known map that has no ask pending (or all of them, with {@code force}). */
+    private static void askWorlds(Line line, boolean force) {
+        for (Maps.Entry e : mapList()) {
+            CompletableFuture<Worlds.Answer> old = askingWorlds.get(e.id());
+            if (old != null && !force) continue;
+            if (old != null) old.cancel(false);
+            CompletableFuture<Worlds.Answer> asking = Worlds.ask(line.forMap(e.id()));
+            askingWorlds.put(e.id(), asking);
+            askWorld(e.id(), asking);
+        }
+    }
+
+    private static void askMaps(Line line, CompletableFuture<Maps.Answer> asking) {
+        asking.whenComplete((answer, failure) -> Minecraft.getInstance().execute(() -> {
+            if (askingMaps != asking) return;
+            askingMaps = null;
+            if (answer == null) {
+                listFailures++;
+                listsDone();
+                return;
+            }
+            problem(answer.problem());
+            askProblem = answer.problem();
+            if (answer.problem() != null) listFailures++;
+            if (answer.body() == null) {
+                listsDone();
+                return;
+            }
+            Maps fresh = Maps.parse(answer.body());
+            maps = fresh;
+            if (!answer.body().equals(ShareConfig.maps)) {
+                ShareConfig.maps = answer.body();
+                ShareConfig.mapsAt = System.currentTimeMillis();
+                ShareConfig.save();
+            }
+            // New maps on the list need their worlds asked for, too.
+            askWorlds(line, false);
+            listsDone();
+        }));
+    }
+
+    private static void askWorld(String id, CompletableFuture<Worlds.Answer> asking) {
+        asking.whenComplete((answer, failure) -> Minecraft.getInstance().execute(() -> {
+            if (askingWorlds.get(id) != asking) return;
+            askingWorlds.remove(id);
+            if (answer == null) {
+                listFailures++;
+                listsDone();
+                return;
+            }
+            problem(answer.problem());
+            askProblem = answer.problem();
+            if (answer.problem() != null) listFailures++;
+            if (answer.body() == null) {
+                listsDone();
+                return;
+            }
+            String before = ShareConfig.worldsFor(id);
+            Worlds fresh = Worlds.parse(answer.body());
+            if (!Objects.equals(fresh, worldsByMap.get(id))) refusedHere = false;
+            if (fresh != null) worldsByMap.put(id, fresh);
+            else worldsByMap.remove(id);
+            if (!answer.body().equals(before)) {
+                ShareConfig.worldsFor(id, answer.body());
+                ShareConfig.save();
+            }
+            listsDone();
+        }));
+    }
+
+    /** Tells about a wrong key or address once per change, like the single-map version did. */
+    private static void problem(Sender.State problem) {
+        if (problem != askProblem && (problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS)) say(text(problem));
+    }
+
+    /** Called whenever an ask has answered: the lists are complete once nothing is pending any more. */
+    private static void listsDone() {
+        if (askingMaps != null || !askingWorlds.isEmpty()) return;
+        listsAt = System.currentTimeMillis();
+        if (!reportLists) return;
+        reportLists = false;
+        say(Component.translatable("high_resolution_map_picture.share.chat.maps_refreshed", mapList().size(), worldsByMap.size(), listFailures));
+    }
+
+    /** {@code /map karte neu}: fetches the list of maps and the worlds of every map again, then says how it went. */
+    public static void refreshCommand() {
+        Line line = Line.parse(ShareConfig.line);
+        if (line == null) {
+            say(Component.translatable("high_resolution_map_picture.share.problem.no_line"));
             return;
         }
-        if (!asking.isDone()) return;
-        Worlds.Answer answer = asking.join();
-        asking = null;
-        if (answer.problem() != askProblem && (answer.problem() == Sender.State.WRONG_KEY || answer.problem() == Sender.State.WRONG_ADDRESS)) say(text(answer.problem()));
-        askProblem = answer.problem();
-        askAt = now + (askProblem == Sender.State.UNREACHABLE ? ASK_AFTER_FAILURE_MS : ASK_AGAIN_MS);
-        if (answer.body() == null) return;
-        Worlds fresh = Worlds.parse(answer.body());
-        if (!Objects.equals(fresh, worlds)) refusedHere = false;
-        worlds = fresh;
-        if (!answer.body().equals(ShareConfig.worlds)) {
-            ShareConfig.worlds = answer.body();
-            ShareConfig.save();
-        }
+        reportLists = true;
+        listFailures = 0;
+        refreshLists(line, true);
     }
 
-    private static void start(Line line, String address, Worlds.World here) {
+    /** {@code /map karte}: the maps of the server and which one this world belongs to. */
+    public static void mapsCommand() {
+        Line line = Line.parse(ShareConfig.line);
+        if (line == null) {
+            say(Component.translatable("high_resolution_map_picture.share.problem.no_line"));
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (Maps.Entry e : mapList()) names.add(e.name().equals(e.id()) ? e.id() : e.name() + " (" + e.id() + ")");
+        String address = currentServer();
+        Maps.Found found = address == null || world == null ? null : resolve(address);
+        String here = found == null ? null : found.map();
+        say(Component.translatable("high_resolution_map_picture.share.chat.maps", String.join(", ", names),
+                here == null ? "-" : mapName(here)));
+    }
+
+    /** The maps for the panel's picker. */
+    public static List<Maps.Entry> maps() {
+        return mapList();
+    }
+
+    /** The map that is active here, for the panel; {@code null} while none applies. */
+    public static Maps.Entry activeMap() {
+        String address = currentServer();
+        if (address == null) return null;
+        String id = shownMap(address);
+        if (id == null) return null;
+        Maps.Entry e = maps == null ? null : maps.entry(id);
+        return e != null ? e : new Maps.Entry(id, id);
+    }
+
+    /** The panel's picker cycles: auto, then each map. */
+    public static void cycleMapPick() {
+        List<Maps.Entry> list = mapList();
+        if (list.isEmpty()) return;
+        List<String> order = new ArrayList<>();
+        order.add("");
+        for (Maps.Entry e : list) order.add(e.id());
+        int at = order.indexOf(ShareConfig.mapPick);
+        ShareConfig.mapPick = order.get(Math.floorMod(at + 1, order.size()));
+        ShareConfig.save();
+    }
+
+    private static void start(Line line, String address, Worlds.World here, String map) {
         state = null;
         sentColumns = 0;
         lastMillis = -1;
         toldUnreachable = false;
         outbox.clear();
         sharing = here;
-        restoreBacklog(here);
+        sharingMap = map;
+        restoreBacklog(map, here);
         keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
         Sender[] self = new Sender[1];
         self[0] = new Sender(line, address, here.id(), outbox, ShareClient::identity, new Sender.Listener() {
@@ -533,6 +793,7 @@ public final class ShareClient {
         }
         sender = null;
         sharing = null;
+        sharingMap = "";
         state = null;
         ChangeWatcher.watch(null, null);
         MapSync.reset();
@@ -600,17 +861,20 @@ public final class ShareClient {
     /** What the settings screen says about the connection. */
     public static Component status() {
         if (!ShareConfig.enabled) return Component.translatable("high_resolution_map_picture.share.status.off");
-        if (worlds == null) {
+        if (worldsByMap.isEmpty()) {
             if (askProblem != null) return text(askProblem);
-            if (!ShareConfig.worlds.isEmpty()) return Component.translatable("high_resolution_map_picture.share.status.no_areas");
+            if (!ShareConfig.worldsAll().isEmpty()) return Component.translatable("high_resolution_map_picture.share.status.no_areas");
             return Component.translatable(currentServer() == null ? "high_resolution_map_picture.share.status.no_server" : "high_resolution_map_picture.share.state.connecting");
         }
         if (askProblem == Sender.State.WRONG_KEY) return text(askProblem);
         String address = currentServer();
         if (address == null) return Component.translatable("high_resolution_map_picture.share.status.no_server");
-        if (!worlds.knowsAddress(address)) return Component.translatable("high_resolution_map_picture.share.status.other_server", worlds.addresses());
+        if (!addressKnown(address)) {
+            return Component.translatable("high_resolution_map_picture.share.status.other_server", allAddresses());
+        }
         if (world == null) return Component.translatable("high_resolution_map_picture.share.problem.no_world");
-        if (refusedHere || worlds.find(address, world) == null) return Component.translatable("high_resolution_map_picture.share.status.other_world");
+        Maps.Found found = resolve(address);
+        if (refusedHere || found == null) return Component.translatable("high_resolution_map_picture.share.status.other_world");
         Sender.State now = state;
         if (now == null || now == Sender.State.CONNECTING) return Component.translatable("high_resolution_map_picture.share.state.connecting");
         if (now != Sender.State.CONNECTED) return text(now);

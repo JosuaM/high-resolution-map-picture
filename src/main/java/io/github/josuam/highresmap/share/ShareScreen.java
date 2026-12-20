@@ -82,8 +82,8 @@ public final class ShareScreen extends CompatScreen {
                 problem = Component.translatable(typed.isEmpty() ? "high_resolution_map_picture.share.problem.no_line" : "high_resolution_map_picture.share.problem.bad_line");
                 return;
             }
-            // What another map said about its areas does not apply to this one.
-            if (!line.equals(ShareConfig.line)) ShareConfig.worlds = "";
+            // What another map server said about its maps, worlds and areas does not apply to this one.
+            if (!line.equals(ShareConfig.line)) ShareConfig.clearRemote();
             ShareConfig.line = line;
             ShareConfig.enabled = true;
             field.setValue("");

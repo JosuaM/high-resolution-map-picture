@@ -2,7 +2,7 @@
 
 A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It does two things, and you choose which:
 
-1. **Share to a live web map.** Paste the line you got from the owner of a map, switch sharing on and play. What changes on the surface inside the map's areas appears on the website within about a second.
+1. **Share to a live web map.** Paste the line you got from the owner of a map, switch sharing on and play. What changes on the surface inside the map's areas appears on the website within about a second. One line can cover several maps of the same server (for example a main map and an event map): the mod finds out by itself which map your world belongs to, and you can pick one in the share panel if you like.
 2. **A map in the game** (off until you switch it on, because it costs some performance): an overview of what you have seen, the shared map of the server on top, the other players of the map, and high-resolution PNG images of any rectangle, 1 to 128 pixels per block.
 
 ## What leaves your computer
@@ -32,6 +32,8 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map share on`/`off` | sharing |
 | `/map position on`/`off` | whether others see where you are |
 | `/map status` | whether sharing is running, and if not, why |
+| `/map karte` | the maps of the map server and which one this world belongs to |
+| `/map karte neu` | fetch the list of maps and their worlds again |
 | `/map reset` | forget the line and start the mod afresh |
 | `/map picture` | the image settings; `settings`, `gallery`, `folder`, `render x1 z1 x2 z2 [px]` |
 | `/map area` | your areas; `gaps on [area]`/`off`, `height <area> <from> <to>`/`off`, `age on`/`off` |

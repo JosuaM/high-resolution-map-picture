@@ -43,6 +43,18 @@ public record Line(URI socket, String host, String map, String key) {
         return URI.create((socket.getScheme().equals("wss") ? "https://" : "http://") + host + "/" + map + "/welten");
     }
 
+    /** Where the map server lists its maps, publicly: {@code https://<host>/karten}. */
+    public URI maps() {
+        return URI.create((socket.getScheme().equals("wss") ? "https://" : "http://") + host + "/karten");
+    }
+
+    /** The same line for another map of the same server: same host, same key, another map behind the slash. */
+    public Line forMap(String map) {
+        if (map == null || map.equals(this.map) || !map.matches("[a-z0-9]{1,24}")) return this;
+        String scheme = socket.getScheme().equals("wss") ? "wss" : "ws";
+        return new Line(URI.create(scheme + "://" + host + "/" + map + "/senden"), host, map, key);
+    }
+
     /** What may be shown on screen or written into a log: the address without the key. */
     public String label() {
         return host + "/" + map;

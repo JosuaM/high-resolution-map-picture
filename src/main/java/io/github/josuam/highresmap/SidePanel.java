@@ -9,6 +9,7 @@ import io.github.josuam.highresmap.share.ShareClient;
 import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.ShareScreen;
 import io.github.josuam.highresmap.share.core.Line;
+import io.github.josuam.highresmap.share.core.Maps;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -418,6 +419,15 @@ final class SidePanel {
 
     private void share() {
         paragraph(() -> (problem != null ? problem : ShareClient.status()).getString(), () -> problem != null ? BAD : ShareClient.working() ? GOOD : 0xFFE0D0A0, 6);
+        Maps.Entry active = ShareClient.activeMap();
+        if (active != null) note(text("high_resolution_map_picture.panel.map", active.name()));
+        List<Maps.Entry> maps = ShareClient.maps();
+        if (maps.size() > 1) {
+            String pick = ShareConfig.mapPick;
+            String chosen = pick.isEmpty() ? text("high_resolution_map_picture.panel.map_auto")
+                    : maps.stream().filter(e -> e.id().equals(pick)).findFirst().map(Maps.Entry::name).orElse(pick);
+            button("map_pick", null, text("high_resolution_map_picture.panel.map", chosen), ShareClient::cycleMapPick, null);
+        }
         Line saved = Line.parse(ShareConfig.line);
         EditBox field = box("high_resolution_map_picture.share.field", line, 512, PAD, INNER, t -> line = t);
         ShareScreen.hideKey(field);

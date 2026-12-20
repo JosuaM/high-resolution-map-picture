@@ -119,6 +119,9 @@
   "high_resolution_map_picture.share.chat.copy": "Kopieren",
   "high_resolution_map_picture.share.state.wrong_world": "Der Kartenserver nimmt aus dieser Welt nichts an.",
   "high_resolution_map_picture.share.state.areas_changed": "Die Gebiete der Karte haben sich geändert, die Mod verbindet neu.",
+  "high_resolution_map_picture.share.chat.other_map": "Diese Welt gehört zur Karte „%s“.",
+  "high_resolution_map_picture.share.chat.maps": "Karten: %s — diese Welt: %s",
+  "high_resolution_map_picture.share.chat.maps_refreshed": "Neu geladen: %s Karten, %s Welten, %s ohne Antwort",
   "high_resolution_map_picture.msg.share_on": "Teilen ist an.",
   "high_resolution_map_picture.msg.share_off": "Teilen ist aus. Es wird nichts gesendet.",
   "high_resolution_map_picture.settings.share": "Teilen …",
@@ -178,6 +181,8 @@
   "high_resolution_map_picture.panel.age": "Alter anzeigen",
   "high_resolution_map_picture.panel.position": "Standort zeigen",
   "high_resolution_map_picture.panel.share_hint": "Gesendet wird nur, was sich in den Gebieten der Karte ändert, mit deinem Namen.",
+  "high_resolution_map_picture.panel.map": "Karte: %s",
+  "high_resolution_map_picture.panel.map_auto": "Auto",
   "high_resolution_map_picture.panel.reset_share": "Zurücksetzen",
   "high_resolution_map_picture.panel.sure": "Wirklich? Nochmal",
   "high_resolution_map_picture.panel.map_on": "Karte im Spiel",
@@ -193,5 +198,5 @@
   "high_resolution_map_picture.help.all": "§b[Karte] Befehle§r\n/map  Karte öffnen (Taste K)\n/map connect | status | share on/off | position on/off\n/map picture …  Bilder von der Karte\n/map area …  Bereiche, Lücken, Höhen, Alter\n/map on | off  ganze Mod an/aus\n/map view on/off | settings | world | network | reset",
   "high_resolution_map_picture.help.picture": "§b[Karte] Bilder§r\n/map picture  Menü „Bild“\n/map picture render <x1> <z1> <x2> <z2> [Pixel]\n/map picture gallery | folder | settings",
   "high_resolution_map_picture.help.area": "§b[Karte] Bereiche§r\n/map area  Menü „Bereiche“\n/map area gaps on [Name] | off\n/map area height <Name> <von> <bis> | off\n/map area age on | off",
-  "high_resolution_map_picture.help.share": "§b[Karte] Teilen§r\n/map connect [Zeile]  verbinden\n/map share on | off\n/map position on | off\n/map status"
+  "high_resolution_map_picture.help.share": "§b[Karte] Teilen§r\n/map connect [Zeile]  verbinden\n/map share on | off\n/map position on | off\n/map status\n/map karte | karte neu  Karten des Servers, neu laden"
 }

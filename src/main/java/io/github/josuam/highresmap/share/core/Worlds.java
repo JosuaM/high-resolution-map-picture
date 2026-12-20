@@ -72,6 +72,15 @@ public record Worlds(List<World> list) {
         }
     }
 
+    /** The world named outright (not "every world of the server"), or {@code null}. Used to let one map's exact world win over another map's wildcard. */
+    public World findExact(String address, String id) {
+        if (address == null || id == null || id.isEmpty()) return null;
+        for (World w : list) {
+            if (!w.id.isEmpty() && w.id.equals(id) && w.onAddress(address)) return w;
+        }
+        return null;
+    }
+
     /** The world a player is in, or {@code null} if it is none of this map. One that is named outright wins over "every world". */
     public World find(String address, String id) {
         if (address == null || id == null) return null;

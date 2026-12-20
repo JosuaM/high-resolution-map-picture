@@ -11,7 +11,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -459,7 +458,7 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
-        if (!(getFocused() instanceof EditBox) && HighResMapClient.openKey != null && KeyMappingHelper.isActiveAndMatches(HighResMapClient.openKey, e)) { onClose(); return true; }
+        if (!(getFocused() instanceof EditBox) && HighResMapClient.openKey != null && HighResMapClient.openKey.matches(e)) { onClose(); return true; }
         return super.keyPressed(e);
     }
 

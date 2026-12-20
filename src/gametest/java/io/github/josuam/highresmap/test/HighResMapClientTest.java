@@ -193,6 +193,14 @@ public class HighResMapClientTest implements FabricClientGameTest {
                     return restored;
                 });
                 if (!back.equals("key.keyboard.j")) throw new AssertionError("The chosen key did not come back: " + back);
+                // ESC and the map key close the map (a missing method once left the player stuck in it).
+                for (int code : new int[] {InputConstants.KEY_ESCAPE, InputConstants.KEY_K}) {
+                    ctx.setScreen(() -> new MapScreen("menu"));
+                    ctx.waitTicks(5);
+                    ctx.getInput().pressKey(code);
+                    ctx.waitTicks(5);
+                    if (ctx.computeOnClient(mc -> mc.gui.screen() != null)) throw new AssertionError("The map stays open after key " + code);
+                }
                 ctx.setScreen(() -> new MapScreen("areas"));
                 ctx.waitTicks(5);
                 ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("area:Village", 0.5));

@@ -50,6 +50,8 @@ final class MapTextures {
         int failedReads;
         /** The file an overview image was made of (the website's version changes give a new path). */
         Path source;
+        /** A failed read is not tried again before this time (a missing picture plugin would spam the log otherwise). */
+        volatile long retryAt;
         long lastUsed;
     }
 
@@ -169,7 +171,7 @@ final class MapTextures {
         e.lastUsed = ++clock;
         Path file = SharedMap.overview(layer, rx, rz);
         if (file == null) return e.id;
-        if (needed && !e.loading && (e.id == null || !file.equals(e.source))) {
+        if (needed && !e.loading && e.retryAt <= System.currentTimeMillis() && (e.id == null || !file.equals(e.source))) {
             e.loading = true;
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
@@ -180,6 +182,7 @@ final class MapTextures {
                     mc.execute(() -> uploadOverview(mc, key, e, image, file, gen));
                 } catch (RuntimeException ex) {
                     HighResMapClient.LOG.warn("Could not read map overview", ex);
+                    e.retryAt = System.currentTimeMillis() + 10_000;
                 } finally {
                     mc.execute(() -> e.loading = false);
                 }

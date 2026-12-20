@@ -15,12 +15,21 @@ final class GpuImage implements AutoCloseable {
     private final TextureResources texture;
 
     GpuImage(Identifier id, String label, int width, int height, int[] argb) {
+        this(id, label, width, height, argb, FilterMode.NEAREST);
+    }
+
+    /** Smoothly scaled picture (the website's overview images), unlike the hard pixels of the map itself. */
+    static GpuImage smooth(Identifier id, String label, int width, int height, int[] argb) {
+        return new GpuImage(id, label, width, height, argb, FilterMode.LINEAR);
+    }
+
+    private GpuImage(Identifier id, String label, int width, int height, int[] argb, FilterMode filter) {
         this.id = id;
         this.width = width;
         this.height = height;
         // NativeImage is only the transfer buffer; the pixels stay on the graphics card.
         try (NativeImage image = pixels(argb)) {
-            texture = TextureResources.from2dImage(() -> label, image, RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST));
+            texture = TextureResources.from2dImage(() -> label, image, RenderSystem.getSamplerCache().getRepeat(filter));
         }
         Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(texture));
     }

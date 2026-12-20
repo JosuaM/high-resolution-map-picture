@@ -4,6 +4,11 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Overview;
 import io.github.josuam.highresmap.core.Region;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 
@@ -23,6 +29,8 @@ final class MapTextures {
     private static final long MAX_PIXELS = 32L << 20;
     /** Side of a detailed piece in blocks. A map tile holds 16 × 16 of them. */
     static final int PIECE = 32;
+    /** Side of an overview image in pixels (the website's picture has 1024; it is shown far out only). */
+    static final int OVERVIEW = 256;
 
     /** {@code px} 0: a whole map tile; otherwise the piece {@code rx, rz} with {@code px} pixels per block. */
     private record Key(String dimension, int rx, int rz, int lod, int px) {}
@@ -40,6 +48,8 @@ final class MapTextures {
         int shadows;
         /** Reads that failed although the file is there (a file in the moment of being replaced); after a few the tile counts as empty. */
         int failedReads;
+        /** The file an overview image was made of (the website's version changes give a new path). */
+        Path source;
         long lastUsed;
     }
 
@@ -146,6 +156,69 @@ final class MapTextures {
         }
         trim(Minecraft.getInstance());
         return e.id;
+    }
+
+    /**
+     * The website's overview image of a shared map tile (512 blocks), drawn smoothly. Shown while the tile itself is still
+     * being built, so zooming in never shows a bare gray square. {@code needed}: whether it is worth decoding now (far out,
+     * or the tile is not ready); a cached image is returned either way.
+     */
+    static Identifier overview(String layer, int rx, int rz, boolean needed) {
+        Key key = new Key(layer, rx, rz, -1, 0);
+        Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
+        e.lastUsed = ++clock;
+        Path file = SharedMap.overview(layer, rx, rz);
+        if (file == null) return e.id;
+        if (needed && !e.loading && (e.id == null || !file.equals(e.source))) {
+            e.loading = true;
+            int gen = generation;
+            Minecraft mc = Minecraft.getInstance();
+            pool().submit(() -> {
+                try {
+                    if (gen != generation) return;
+                    int[] image = overviewImage(file);
+                    mc.execute(() -> uploadOverview(mc, key, e, image, file, gen));
+                } catch (RuntimeException ex) {
+                    HighResMapClient.LOG.warn("Could not read map overview", ex);
+                } finally {
+                    mc.execute(() -> e.loading = false);
+                }
+            });
+        }
+        trim(Minecraft.getInstance());
+        return e.id;
+    }
+
+    /** The overview file as {@link #OVERVIEW} × {@link #OVERVIEW} ARGB pixels, smoothly scaled down like a browser does. */
+    private static int[] overviewImage(Path file) {
+        BufferedImage src;
+        try {
+            src = ImageIO.read(file.toFile());
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        if (src == null) throw new IllegalArgumentException("Not an image: " + file);
+        BufferedImage small = new BufferedImage(OVERVIEW, OVERVIEW, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = small.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(src, 0, 0, OVERVIEW, OVERVIEW, null);
+        g.dispose();
+        return small.getRGB(0, 0, OVERVIEW, OVERVIEW, null, 0, OVERVIEW);
+    }
+
+    private static void uploadOverview(Minecraft mc, Key key, Entry e, int[] argb, Path file, int gen) {
+        if (gen != generation) return;
+        if (e.texture != null) {
+            e.texture.update(argb);
+        } else {
+            String name = "overview/" + MapStore.folderName(key.dimension()).toLowerCase(Locale.ROOT) + "_" + key.rx() + "_" + key.rz();
+            Identifier id = Identifier.fromNamespaceAndPath(HighResMapClient.MOD_ID, name);
+            e.texture = GpuImage.smooth(id, HighResMapClient.MOD_ID + " " + name, OVERVIEW, OVERVIEW, argb);
+            e.id = id;
+            e.size = OVERVIEW;
+        }
+        e.source = file;
+        e.failedReads = 0;
     }
 
     /** The piece {@code bx, bz} (in pieces of {@link #PIECE} blocks) with real block textures; {@code null} until it is drawn. */

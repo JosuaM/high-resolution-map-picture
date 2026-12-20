@@ -97,6 +97,18 @@ public final class SharedMap {
         return builds;
     }
 
+    /**
+     * The overview image of the website for a map tile of 512 blocks of the shared map ({@code layer} may end in
+     * {@link MapStore#SHARED}), or {@code null} while it is not there yet. For the map screen; may be called from any thread.
+     */
+    static Path overview(String layer, int rx, int rz) {
+        Session s = session;
+        if (s == null) return null;
+        String own = layer.endsWith(MapStore.SHARED) ? layer.substring(0, layer.length() - MapStore.SHARED.length()) : layer;
+        String dimension = dimensionFor(own);
+        return dimension == null ? null : s.overviews.get(dimension + "/" + rx + "_" + rz);
+    }
+
     static List<Player> players() {
         Session s = session;
         return s == null ? List.of() : s.players;
@@ -212,6 +224,10 @@ public final class SharedMap {
         /** dimension → "x_z" → version of the built-in tile. */
         private final Map<String, Map<String, Integer>> built = new HashMap<>();
         private final LinkedHashMap<Integer, SharedFormat.Part> parts = new LinkedHashMap<>();
+        /** Overview images of the website (one per map tile of 512 blocks): "dimension/rx_rz" → file on disk. */
+        private final Map<String, Path> overviews = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<String, String> overviewSeen = new HashMap<>();
+        private final Map<String, Long> overviewTried = new HashMap<>();
 
         Session(MapStore store, Line map, String basis, String blockList) {
             this.store = store;
@@ -268,6 +284,7 @@ public final class SharedMap {
             for (int rz = v.fromZ; rz <= v.toZ; rz++) for (int rx = v.fromX; rx <= v.toX; rx++) wanted.add(new int[] {rx, rz});
             double cx = (v.fromX + v.toX) / 2.0, cz = (v.fromZ + v.toZ) / 2.0;
             wanted.sort(Comparator.comparingDouble(r -> Math.hypot(r[0] - cx, r[1] - cz)));
+            for (int[] r : wanted) ensureOverview(dimension, r[0], r[1]);
             for (int[] r : wanted) {
                 if (build(v.layer, dimension, r[0], r[1])) return; // one per step, so what arrives meanwhile is not held up
             }
@@ -328,6 +345,52 @@ public final class SharedMap {
             if (!dims.has(dimension)) return "";
             JsonElement v = dims.getAsJsonObject(dimension).getAsJsonObject("t").get(tx + "_" + tz);
             return v == null ? "" : v.getAsString().replaceAll("[^A-Za-z0-9]", "");
+        }
+
+        /** The version of the overview image of a map tile of 512 blocks, or {@code null} if there is none. Worker thread. */
+        private String overviewHash(String dimension, int rx, int rz) {
+            try {
+                JsonObject dims = index.getAsJsonObject("dims");
+                if (!dims.has(dimension)) return null;
+                JsonElement v = dims.getAsJsonObject(dimension).getAsJsonObject("u").get(rx + "_" + rz);
+                return v == null ? "" : v.getAsString().replaceAll("[^A-Za-z0-9]", "");
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+
+        /**
+         * Makes sure the overview image of a map tile is on disk and known to {@link #overviews}; asks for it once if not.
+         * Like the other files of the website it does not count towards the daily limit.
+         */
+        private void ensureOverview(String dimension, int rx, int rz) throws IOException {
+            String hash = overviewHash(dimension, rx, rz);
+            String key = dimension + "/" + rx + "_" + rz;
+            if (hash == null || hash.isEmpty()) {
+                overviews.remove(key);
+                return;
+            }
+            if (!hash.equals(overviewSeen.get(key))) {
+                overviewSeen.put(key, hash);
+                overviews.remove(key); // a new version: the old picture is dropped until the new one is here
+            } else if (overviews.containsKey(key)) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            Long tried = overviewTried.get(key);
+            if (tried != null && now - tried < 2000) return;
+            overviewTried.put(key, now);
+            Path file = cache.resolve("overview/" + dimension + "/" + rx + "_" + rz + "." + hash + ".bin");
+            if (Files.isRegularFile(file)) {
+                overviews.put(key, file);
+                return;
+            }
+            if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return;
+            Long wait = failed.get(file);
+            if (wait != null && now < wait) return;
+            HttpRequest request = HttpRequest.newBuilder(URI.create(basis + "/" + dimension + "/u/" + rx + "_" + rz + ".webp?v=" + hash))
+                    .timeout(Duration.ofSeconds(20)).build();
+            fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
         }
 
         private int builtVersion(String dimension, int tx, int tz) {

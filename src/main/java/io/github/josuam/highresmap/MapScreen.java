@@ -11,6 +11,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -42,6 +43,8 @@ public final class MapScreen extends CompatScreen {
 
     private boolean draggingMap, draggingSelection;
     private List<int[]> regions = List.of();
+    /** Map tiles that hold shared-map data ("rx/rz"): only they get the website's overview image underneath. */
+    private Set<String> sharedRegions = Set.of();
     private String listedLayer = "";
     private long lastListing;
     private int listedBuilds;
@@ -169,7 +172,14 @@ public final class MapScreen extends CompatScreen {
         if (now - lastListing > 2000 || listedBuilds != SharedMap.builds() || !layer.equals(listedLayer)) {
             listedBuilds = SharedMap.builds();
             MapStore store = HighResMapClient.store();
-            if (store != null) regions = store.regions(layer);
+            if (store != null) {
+                regions = store.regions(layer);
+                sharedRegions = Set.of();
+                if (layer.endsWith(MapStore.SHARED)) {
+                    sharedRegions = new HashSet<>();
+                    for (int[] r : store.regions(MapStore.sharedLayer(HighResMapClient.viewedLayer()))) sharedRegions.add(r[0] + "/" + r[1]);
+                }
+            }
             lastListing = now;
             listedLayer = layer;
         }
@@ -190,6 +200,7 @@ public final class MapScreen extends CompatScreen {
         if (!dimension.equals(listedLayer)) tick();
 
         MapTextures.newFrame();
+        double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
         g.enableScissor(PANEL, 0, width, mapHeight);
         int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
         int n = Region.SIZE / lod;
@@ -201,14 +212,18 @@ public final class MapScreen extends CompatScreen {
             Identifier id = MapTextures.get(store, dimension, r[0], r[1], lod);
             int sx0 = (int) Math.round(blockToScreenX(x0)), sx1 = (int) Math.round(blockToScreenX(x0 + Region.SIZE));
             int sz0 = (int) Math.round(blockToScreenZ(z0)), sz1 = (int) Math.round(blockToScreenZ(z0 + Region.SIZE));
+            // The website's overview image underneath: no bare gray square while the tile itself is still being built.
+            Identifier over = sharedRegions.contains(r[0] + "/" + r[1])
+                    ? MapTextures.overview(dimension, r[0], r[1], pixels <= 2 || id == null) : null;
+            if (over != null) Compat.blit(g, over, sx0, sz0, sx1 - sx0, sz1 - sz0, MapTextures.OVERVIEW, MapTextures.OVERVIEW);
             if (id == null) {
-                g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
+                if (over == null) g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
                 continue;
             }
             Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, n, n);
         }
 
-        drawPieces(g, store, dimension, left, right, topEdge, bottomEdge);
+        drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
         if (Settings.ageView) drawAges(g, viewed, mapHeight);
         drawTarget(g, viewed, mapHeight);
 
@@ -269,11 +284,14 @@ public final class MapScreen extends CompatScreen {
                 Math.floorDiv((int) Math.floor(screenToBlockZ(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockZ(height - BAR)), Region.SIZE));
     }
 
-    /** Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures. */
-    private void drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge) {
-        double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
-        if (pixels < 6) return;
-        int px = pixels >= 12 ? 16 : 8, side = MapTextures.PIECE;
+    /**
+     * Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures.
+     * The shared map draws them much earlier (from about 1.5 screen pixels per block, like the website) and finer.
+     */
+    private void drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
+        boolean shared = layer.endsWith(MapStore.SHARED);
+        if (pixels < (shared ? 1.5 : 6)) return;
+        int px = shared ? sharedPx(pixels) : pixels >= 12 ? 16 : 8, side = MapTextures.PIECE;
         for (int bz = Math.floorDiv((int) Math.floor(topEdge), side); bz <= Math.floorDiv((int) Math.floor(bottomEdge), side); bz++) {
             for (int bx = Math.floorDiv((int) Math.floor(left), side); bx <= Math.floorDiv((int) Math.floor(right), side); bx++) {
                 Identifier id = MapTextures.detail(store, layer, bx, bz, px);
@@ -283,6 +301,11 @@ public final class MapScreen extends CompatScreen {
                 Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, side * px, side * px);
             }
         }
+    }
+
+    /** Texture pixels per block for the detailed pieces of the shared map: enough for the screen, not more. */
+    private static int sharedPx(double pixels) {
+        return pixels >= 24 ? 32 : pixels >= 12 ? 16 : pixels >= 6 ? 8 : pixels >= 3 ? 4 : 2;
     }
 
     /** The other players of the map who share where they are: their head and name. */

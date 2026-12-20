@@ -20,6 +20,11 @@ final class GpuImage implements AutoCloseable {
         update(argb);
     }
 
+    /** Same as the normal image: this version's textures have no filter choice (like every other texture here). */
+    static GpuImage smooth(Identifier id, String label, int width, int height, int[] argb) {
+        return new GpuImage(id, label, width, height, argb);
+    }
+
     void update(int[] argb) {
         NativeImage image = texture.getPixels();
         if (image == null) return;

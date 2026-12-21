@@ -3,8 +3,8 @@ plugins {
     id 'maven-publish'
 }
 
-// One source for several Minecraft versions: the default is minecraft_version, another one with -Pmc=26.3.
-// What differs between them lives in src/mc<version>/java.
+// The normal target is minecraft_version. What differs between Minecraft versions lives in src/mc<version>/java;
+// older versions are legacy and are not part of normal builds.
 def mc = (findProperty('mc') ?: project.minecraft_version).toString()
 def isMain = mc == project.minecraft_version
 def apiVersion = isMain ? project.fabric_api_version : project.property("fabric_api_version_${mc}")

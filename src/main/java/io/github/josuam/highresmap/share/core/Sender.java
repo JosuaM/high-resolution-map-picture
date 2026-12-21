@@ -19,11 +19,14 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -110,6 +113,12 @@ public final class Sender implements AutoCloseable {
     private volatile int refused;
     private int connections;
     private final LinkedBlockingQueue<String> toTell = new LinkedBlockingQueue<>();
+    /** "besitzer" or "team" while the map server lets this player manage the map, otherwise {@code null}. */
+    private volatile String rights;
+    /** Management commands on their way, and the ones the map server still has to answer (by their id). */
+    private final LinkedBlockingQueue<String> toManage = new LinkedBlockingQueue<>();
+    private final Map<Integer, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
+    private final AtomicInteger manageIds = new AtomicInteger();
     private final Pace pace = new Pace();
     private State last;
     /** When the current outage began; {@code -1} while the last try worked. */
@@ -174,6 +183,32 @@ public final class Sender implements AutoCloseable {
     /** Sends a message of the {@link Reconciler} to the map server. */
     public void tell(String message) {
         if (message != null && syncing != 0) toTell.add(message);
+    }
+
+    /** The right this player has on the map: "besitzer", "team" or {@code null}. */
+    public String rights() {
+        return rights;
+    }
+
+    /**
+     * Sends a management command ({@code was} as the map server documents it) over this connection. The answer completes
+     * the future; while this player may not manage the map it completes at once with {@code {fehler}}.
+     */
+    public CompletableFuture<JsonObject> manage(JsonObject command) {
+        if (command == null || rights == null) {
+            JsonObject refused = new JsonObject();
+            refused.addProperty("fehler", "kein Recht");
+            return CompletableFuture.completedFuture(refused);
+        }
+        int id = manageIds.incrementAndGet();
+        CompletableFuture<JsonObject> answer = new CompletableFuture<>();
+        pending.put(id, answer);
+        command.addProperty("id", id);
+        JsonObject wrap = new JsonObject();
+        wrap.add("verwalten", command);
+        toManage.add(wrap.toString());
+        answer.whenComplete((r, e) -> pending.remove(id));
+        return answer.orTimeout(20, TimeUnit.SECONDS);
     }
 
     /** How often a part may carry the surroundings, how many tokens must be free and how fast they refill (see {@link Pace#backgroundPace}). */
@@ -284,10 +319,16 @@ public final class Sender implements AutoCloseable {
             toTell.clear();
             JsonElement compares = welcome.get("abgleich");
             if (compares != null && compares.isJsonPrimitive() && compares.getAsBoolean()) syncing = ++connections;
+            JsonElement right = welcome.get("verwalten");
+            if (right != null && right.isJsonPrimitive() && right.getAsString().matches("besitzer|team")) rights = right.getAsString();
             send(socket, events, known);
         } finally {
             syncing = 0;
             placing = 0;
+            rights = null;
+            for (CompletableFuture<JsonObject> waiting : pending.values()) waiting.completeExceptionally(new IOException("connection closed"));
+            pending.clear();
+            toManage.clear();
             socket.abort();
         }
     }
@@ -314,6 +355,7 @@ public final class Sender implements AutoCloseable {
                 }
                 if (flying != null && now - sentAt > ACK_TIMEOUT_MS) throw new TimeoutException("no answer to a part");
                 for (String message; (message = toTell.poll()) != null;) say(socket, message);
+                for (String message; (message = toManage.poll()) != null;) say(socket, message);
                 if (now >= placeAt) {
                     String where = place.getAndSet(null);
                     if (where != null) {
@@ -332,6 +374,14 @@ public final class Sender implements AutoCloseable {
                 JsonObject answer = json(event);
                 if (answer.has("abgleich")) {
                     if (answer.get("abgleich").isJsonObject()) listener.sync(answer.getAsJsonObject("abgleich"));
+                    continue;
+                }
+                if (answer.has("verwaltet")) {
+                    if (answer.get("verwaltet").isJsonObject()) {
+                        JsonObject v = answer.getAsJsonObject("verwaltet");
+                        CompletableFuture<JsonObject> waiting = pending.remove(v.has("id") ? v.get("id").getAsInt() : 0);
+                        if (waiting != null) waiting.complete(v);
+                    }
                     continue;
                 }
                 if (flying == null) continue;

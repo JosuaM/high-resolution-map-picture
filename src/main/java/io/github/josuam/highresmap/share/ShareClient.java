@@ -922,6 +922,20 @@ public final class ShareClient {
         }
     }
 
+    /** The right this player has on the shared map: "besitzer", "team" or {@code null}. */
+    public static String rights() {
+        return sender == null ? null : sender.rights();
+    }
+
+    /**
+     * A management command for the map server, over the share connection ({@code was} as the server documents it).
+     * {@code null} while there is no connection or this player may not manage the map.
+     */
+    public static CompletableFuture<JsonObject> manage(JsonObject command) {
+        Sender s = sender;
+        return s == null || s.rights() == null ? null : s.manage(command);
+    }
+
     public static void versionCommand() {
         String installed = Diagnostics.version(HighResMapClient.MOD_ID);
         MutableComponent version = Component.translatable("high_resolution_map_picture.share.chat.version", installed);
@@ -994,7 +1008,7 @@ public final class ShareClient {
         return new Identity(mc.getUser().getProfileId(), mc.getUser().getName(), certificate);
     }
 
-    private static void say(Component message) {
+    static void say(Component message) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.chat", message));
     }

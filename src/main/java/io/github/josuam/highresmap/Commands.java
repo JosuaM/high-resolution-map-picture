@@ -7,7 +7,9 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.CommandNode;
+import java.util.function.Consumer;
 import io.github.josuam.highresmap.share.Diagnostics;
+import io.github.josuam.highresmap.share.Manage;
 import io.github.josuam.highresmap.share.ShareClient;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -32,6 +34,7 @@ final class Commands {
                         .then(leaf("picture", ctx -> help("picture")))
                         .then(leaf("area", ctx -> help("area")))
                         .then(leaf("share", ctx -> help("share")))
+                        .then(leaf("team", ctx -> help("team")))
                         .then(leaf("lobby", ctx -> help("lobby"))))
                 .then(leaf("version", ctx -> { ShareClient.versionCommand(); return 1; }))
                 .then(leaf("Version", ctx -> { ShareClient.versionCommand(); return 1; }))
@@ -95,9 +98,51 @@ final class Commands {
                         .then(leaf("on", ctx -> HighResMapClient.networkCommand(true)))
                         .then(leaf("off", ctx -> HighResMapClient.networkCommand(false)))
                         .then(other("all")))
+                .then(literal("team")
+                        .executes(ctx -> { Manage.stand(); return 1; })
+                        .then(player("add", Manage::add))
+                        .then(player("remove", Manage::remove))
+                        .then(player("ban", Manage::ban))
+                        .then(player("unban", Manage::unban))
+                        .then(player("revert", Manage::revert))
+                        .then(literal("hide").executes(ctx -> help("team"))
+                                .then(teamNumber("x1").then(teamNumber("z1").then(teamNumber("x2").then(ClientCommands.argument("z2", IntegerArgumentType.integer())
+                                        .executes(ctx -> hide(ctx, null))
+                                        .then(ClientCommands.argument("name", StringArgumentType.greedyString())
+                                                .executes(ctx -> hide(ctx, StringArgumentType.getString(ctx, "name")))))))))
+                        .then(literal("unhide").executes(ctx -> help("team"))
+                                .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
+                                        .executes(ctx -> { Manage.unhide(IntegerArgumentType.getInteger(ctx, "id")); return 1; })))
+                        .then(leaf("key", ctx -> { Manage.key(); return 1; }))
+                        .then(leaf("lobby", ctx -> { Manage.lobby(); return 1; }))
+                        .then(literal("worlds").executes(ctx -> help("team"))
+                                .then(ClientCommands.argument("json", StringArgumentType.greedyString())
+                                        .executes(ctx -> { Manage.worlds(StringArgumentType.getString(ctx, "json")); return 1; })))
+                        .then(other("team")))
                 .then(leaf("settings", ctx -> open("settings")))
                 // Last, so that everything above wins: anything else gets the overview instead of going to the server.
                 .then(other("all"));
+    }
+
+    private static int hide(CommandContext<FabricClientCommandSource> ctx, String name) {
+        Manage.hide(IntegerArgumentType.getInteger(ctx, "x1"), IntegerArgumentType.getInteger(ctx, "z1"),
+                IntegerArgumentType.getInteger(ctx, "x2"), IntegerArgumentType.getInteger(ctx, "z2"), name);
+        return 1;
+    }
+
+    /** A {@code /map team} command that names a player; the online players are suggested. */
+    private static LiteralArgumentBuilder<FabricClientCommandSource> player(String name, Consumer<String> run) {
+        return literal(name).executes(ctx -> help("team"))
+                .then(ClientCommands.argument("player", StringArgumentType.word())
+                        .suggests((ctx, builder) -> {
+                            var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+                            if (connection != null) connection.getOnlinePlayers().forEach(p -> builder.suggest(p.getProfile().name()));
+                            return builder.buildFuture();
+                        })
+                        .executes(ctx -> {
+                            run.accept(StringArgumentType.getString(ctx, "player"));
+                            return 1;
+                        }));
     }
 
     private static LiteralArgumentBuilder<FabricClientCommandSource> render() {
@@ -147,6 +192,11 @@ final class Commands {
     /** A number that is not the last one: stopping here shows the help. */
     private static RequiredArgumentBuilder<FabricClientCommandSource, Integer> number(String name) {
         return ClientCommands.argument(name, IntegerArgumentType.integer()).executes(ctx -> help("picture"));
+    }
+
+    /** The same for {@code /map team hide}: stopping here shows the team help. */
+    private static RequiredArgumentBuilder<FabricClientCommandSource, Integer> teamNumber(String name) {
+        return ClientCommands.argument(name, IntegerArgumentType.integer()).executes(ctx -> help("team"));
     }
 
     /** Catches whatever nothing else understands. */

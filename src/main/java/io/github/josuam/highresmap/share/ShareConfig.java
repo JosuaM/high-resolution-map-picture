@@ -23,9 +23,7 @@ public final class ShareConfig {
     public static String line = "";
     public static boolean enabled;
     /** Whether others see on the map where you are ({@code /map position}). */
-    public static boolean position = true;
-    /** Whether you have been told once that your position is public. */
-    static boolean positionTold;
+    public static boolean position;
     /**
      * The map server's last answers about worlds and areas, one per map: a JSON object of map id to the raw answer.
      * Kept as one string so the file format stays a simple properties file.
@@ -113,8 +111,8 @@ public final class ShareConfig {
         }
         line = p.getProperty("line", "");
         enabled = Boolean.parseBoolean(p.getProperty("enabled", "false"));
-        position = Boolean.parseBoolean(p.getProperty("position", "true"));
-        positionTold = Boolean.parseBoolean(p.getProperty("positionTold"));
+        position = Boolean.parseBoolean(p.getProperty("position", "false"))
+                && Boolean.parseBoolean(p.getProperty("positionTold", "true"));
         worlds = p.getProperty("worlds", "");
         maps = p.getProperty("maps", "");
         try {
@@ -145,7 +143,6 @@ public final class ShareConfig {
         p.setProperty("line", line);
         p.setProperty("enabled", String.valueOf(enabled));
         p.setProperty("position", String.valueOf(position));
-        p.setProperty("positionTold", String.valueOf(positionTold));
         p.setProperty("worlds", worlds);
         p.setProperty("maps", maps);
         p.setProperty("mapsAt", String.valueOf(mapsAt));

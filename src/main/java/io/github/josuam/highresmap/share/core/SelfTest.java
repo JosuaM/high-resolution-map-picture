@@ -106,6 +106,7 @@ public final class SelfTest {
         check(Maps.parse("{\"karten\":[]}") != null && Maps.parse("{\"karten\":\"x\"}") == null && Maps.parse("nonsense") == null && Maps.parse("") == null, "an empty list is an answer, nonsense is not");
         Line line = Line.parse("https://maps.example.org/s26/#k");
         check(line.maps().toString().equals("https://maps.example.org/karten"), "where the maps are asked for");
+        check(line.action("fehlerbericht").toString().equals("https://maps.example.org/s26/fehlerbericht"), "Diagnoseadresse ohne Schlüssel");
         Line other = line.forMap("event");
         check(other.map().equals("event") && other.key().equals("k") && other.host().equals(line.host())
                 && other.socket().toString().equals("wss://maps.example.org/event/senden")
@@ -117,6 +118,15 @@ public final class SelfTest {
                 + "{\"name\":\"Any\",\"kennung\":\"\",\"adressen\":[\"example.net\"],\"gebiete\":[]}]}");
         Worlds event = Worlds.parse("{\"welten\":[{\"name\":\"Event\",\"kennung\":\"7|8|9|10|11,12\",\"adressen\":[\"example.net\"],\"gebiete\":[]}]}");
         Map<String, Worlds> byId = Map.of("s26", main, "event", event);
+        String lobby = "63|-64|384|111,315|surf:space_lobby";
+        Worlds castCrafter = Worlds.parse("""
+                {"welten":[{"name":"CastCrafter","kennung":"","adressen":["castcrafter.de"],"gebiete":[]}],
+                 "lobbys":{"castcrafter.de":"63|-64|384|111,315|surf:space_lobby"}}""");
+        Map<String, Worlds> castCrafterMaps = Map.of("s26", castCrafter);
+        check(castCrafter.isLobby("play.castcrafter.de:25565", lobby), "Die Lobby gilt auf Unteradressen des Servers");
+        check(!castCrafter.isLobby("fremdcastcrafter.de", lobby), "Eine fremde Adresse hat keine CastCrafter-Lobby");
+        check(Maps.find(maps.list(), castCrafterMaps, "castcrafter.de", lobby) == null, "Die Lobby hat auch bei einer Server-Freigabe Vorrang");
+        check(Maps.find(maps.list(), castCrafterMaps, "castcrafter.de", "63|-64|384|0,0") != null, "Die Spielwelt bleibt freigegeben");
         List<Maps.Entry> order = List.of(new Maps.Entry("s26", "Survival"), new Maps.Entry("event", "Event"));
         check(Maps.find(order, byId, "example.net", "7|8|9|10|11,12").map().equals("event"), "exact of the second map beats the wildcard of the first");
         check(Maps.find(order, byId, "example.net", "1|2|3|4|5,6").map().equals("s26"), "exact of the first map");

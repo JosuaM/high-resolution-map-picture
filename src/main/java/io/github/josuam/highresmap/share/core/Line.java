@@ -43,6 +43,10 @@ public record Line(URI socket, String host, String map, String key) {
         return URI.create((socket.getScheme().equals("wss") ? "https://" : "http://") + host + "/" + map + "/welten");
     }
 
+    public URI action(String path) {
+        return worlds().resolve(path);
+    }
+
     /** Where the map server lists its maps, publicly: {@code https://<host>/karten}. */
     public URI maps() {
         return URI.create((socket.getScheme().equals("wss") ? "https://" : "http://") + host + "/karten");

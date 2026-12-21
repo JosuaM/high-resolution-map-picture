@@ -385,7 +385,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
             var dispatcher = net.fabricmc.fabric.api.client.command.v2.ClientCommands.getActiveDispatcher();
             for (String command : new String[] {"map nonsense", "map share", "map share maybe", "map position", "map picture nonsense",
                     "map picture render", "map picture render 1 2", "map picture render 1 2 3", "map area gaps", "map area height",
-                    "map area height Cave", "map area height Cave 5", "map area age", "map view", "map help", "map render 1 2 3 4"}) {
+                    "map area height Cave", "map area height Cave 5", "map area age", "map view", "map help", "map render 1 2 3 4",
+                    "map version", "Map Version", "Map help", "map maps", "map report", "map lobby"}) {
                 try {
                     dispatcher.execute(command, source);
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
@@ -454,7 +455,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 throw new AssertionError(e);
             }
         });
-        ctx.waitTicks(160);
+        ctx.waitFor(mc -> HighResMapClient.lastExport != null || HighResMapClient.renderFailed, 1200);
         Path image = HighResMapClient.lastExport;
         if (image == null || !image.getFileName().toString().contains("__overworld__")) problems.add("/map render drew the wrong layer: " + image);
         ctx.runOnClient(mc -> {

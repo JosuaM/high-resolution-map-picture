@@ -7,6 +7,7 @@ import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.ShareClient;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -94,7 +95,8 @@ public final class HighResMapClient implements ClientModInitializer {
 
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(Commands.map()));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+                dispatcher.register(Commands.alias(dispatcher.register(Commands.map()))));
     }
 
     public static MapStore store() { return store; }
@@ -327,6 +329,7 @@ public final class HighResMapClient implements ClientModInitializer {
                 store = new MapStore(dataRoot().resolve(key), MAX_TILES_IN_MEMORY);
             } catch (IOException e) {
                 LOG.error("Map folder is not usable", e);
+                Diagnostics.note("MAP_STORAGE");
                 store = null;
                 scanner = null;
                 failedKey = key;
@@ -602,7 +605,6 @@ public final class HighResMapClient implements ClientModInitializer {
         renderProgress = 0;
         renderStarted = System.currentTimeMillis();
         renderStatus = Component.translatable("high_resolution_map_picture.status.starting");
-        chat(Component.translatable("high_resolution_map_picture.msg.drawing", request.pixelWidth(), request.pixelHeight()));
         Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-image").start(() -> {
             try {
                 s.saveAll();
@@ -615,12 +617,12 @@ public final class HighResMapClient implements ClientModInitializer {
                 renderStatus = Component.translatable("high_resolution_map_picture.status.done", result.image().getFileName().toString(),
                         result.pixelWidth(), result.pixelHeight(), megabytes(result.bytes()));
                 chat(Component.translatable("high_resolution_map_picture.msg.done", result.pixelWidth(), result.pixelHeight(),
-                        megabytes(result.bytes()), result.image().toString()));
-                if ((long) result.pixelWidth() * result.pixelHeight() > Previews.HUGE_PIXELS) chat(Component.translatable("high_resolution_map_picture.msg.huge"));
+                        megabytes(result.bytes()), result.image().getFileName().toString()));
             } catch (ImageRenderer.CancelledException ex) {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.cancelled");
             } catch (Exception | OutOfMemoryError ex) {
+                Diagnostics.note("RENDER_FAILED");
                 Component reason = ex instanceof OutOfMemoryError
                         ? Component.translatable("high_resolution_map_picture.problem.out_of_memory")
                         : Component.literal(String.valueOf(ex.getMessage()));

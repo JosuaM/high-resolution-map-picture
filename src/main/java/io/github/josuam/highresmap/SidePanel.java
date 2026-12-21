@@ -5,6 +5,7 @@ import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.ShareClient;
 import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.ShareScreen;
@@ -64,6 +65,7 @@ final class SidePanel {
     private boolean mapPickOpen;
     private String newName = "", coords = "", coordsOfSelection = "", heightFrom = "", heightTo = "", line = "";
     private Component problem;
+    private Component reportStatus;
     /** Looking these up reads folders, so not on every rebuild and tick: Xaero's maps once per visit, the layers once a second. */
     private List<XaeroImport.XaeroMap> xaeroMaps;
     private List<String> listedLayers = List.of();
@@ -152,6 +154,12 @@ final class SidePanel {
         divider();
         heading("high_resolution_map_picture.panel.group_live");
         entry("share", "high_resolution_map_picture.panel.share", Section.SHARE, () -> ShareClient.working() ? GOOD : ShareConfig.enabled ? 0xFFE0D0A0 : 0xFF506070);
+        button("report", "alert", "high_resolution_map_picture.diagnostics.button",
+                () -> Diagnostics.report(message -> { reportStatus = message; screen.rebuild(); }, true), null);
+        if (reportStatus != null) {
+            paragraph(reportStatus::getString, () -> reportStatus.getStyle().getColor() == null
+                    ? WHITE : 0xFF000000 | reportStatus.getStyle().getColor().getValue(), 3);
+        }
         fixed.add(icon("settings", WIDTH - PAD - 20, height - FOOTER + 2, "settings", "high_resolution_map_picture.panel.settings", () -> show(Section.SETTINGS)));
         fixed.add(icon("close", WIDTH - PAD - 42, height - FOOTER + 2, "clear", "high_resolution_map_picture.panel.close", screen::onClose));
     }

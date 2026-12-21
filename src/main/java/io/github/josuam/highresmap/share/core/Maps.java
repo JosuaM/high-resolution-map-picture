@@ -65,6 +65,10 @@ public record Maps(List<Entry> list) {
     public static Found find(List<Entry> maps, Map<String, Worlds> worldsByMap, String address, String id) {
         for (Entry e : maps) {
             Worlds w = worldsByMap.get(e.id());
+            if (w != null && w.isLobby(address, id)) return null;
+        }
+        for (Entry e : maps) {
+            Worlds w = worldsByMap.get(e.id());
             Worlds.World hit = w == null ? null : w.findExact(address, id);
             if (hit != null) return new Found(e.id(), hit);
         }

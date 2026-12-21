@@ -12,15 +12,21 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 /**
  * Which worlds a map takes blocks from, and in which areas. Only the owner of the map decides that: the mod asks the map
  * server and sends nothing from anywhere else.
  */
-public record Worlds(List<World> list) {
+public record Worlds(List<World> list, Map<String, String> lobbies) {
+    public Worlds(List<World> list) {
+        this(list, Map.of());
+    }
+
     /**
      * A part of a world. {@code yMin} and {@code yMax} (both or neither, inclusive): the owner of the map wants a cross-section here
      * instead of the surface, for example for a base inside a cave. The mod then looks only from {@code yMax} down to {@code yMin}
@@ -116,6 +122,15 @@ public record Worlds(List<World> list) {
         return false;
     }
 
+    public boolean isLobby(String address, String id) {
+        if (address == null || id == null) return false;
+        String here = bare(address), best = "";
+        for (String allowed : lobbies.keySet()) {
+            if (allowed.length() > best.length() && (here.equals(allowed) || here.endsWith("." + allowed))) best = allowed;
+        }
+        return id.equals(lobbies.get(best));
+    }
+
     public String addresses() {
         List<String> all = new ArrayList<>();
         for (World w : list) for (String a : w.addresses) if (!all.contains(a)) all.add(a);
@@ -130,8 +145,15 @@ public record Worlds(List<World> list) {
     public static Worlds parse(String text) {
         if (text == null || text.isBlank()) return null;
         try {
-            JsonElement worlds = JsonParser.parseString(text).getAsJsonObject().get("welten");
-            if (worlds == null || !worlds.isJsonArray()) return null;
+            JsonObject answer = JsonParser.parseString(text).getAsJsonObject();
+            JsonElement worlds = answer.get("welten");
+            Map<String, String> lobbies = new HashMap<>();
+            if (answer.has("lobbys") && answer.get("lobbys").isJsonObject()) {
+                for (var entry : answer.getAsJsonObject("lobbys").entrySet()) {
+                    lobbies.put(bare(entry.getKey()), entry.getValue().getAsString());
+                }
+            }
+            if (worlds == null || !worlds.isJsonArray()) return lobbies.isEmpty() ? null : new Worlds(List.of(), Map.copyOf(lobbies));
             List<World> list = new ArrayList<>();
             for (JsonElement element : worlds.getAsJsonArray()) {
                 JsonObject w = element.getAsJsonObject();
@@ -154,7 +176,7 @@ public record Worlds(List<World> list) {
                 }
                 list.add(new World(w.get("name").getAsString(), w.get("kennung").getAsString(), List.copyOf(addresses), List.copyOf(areas)));
             }
-            return new Worlds(List.copyOf(list));
+            return new Worlds(List.copyOf(list), Map.copyOf(lobbies));
         } catch (RuntimeException e) {
             return null;
         }

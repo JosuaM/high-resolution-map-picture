@@ -1,0 +1,151 @@
+package io.github.josuam.highresmap.share;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.Settings;
+import io.github.josuam.highresmap.share.core.Line;
+import io.github.josuam.highresmap.share.core.Sender;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+
+public final class Diagnostics {
+    private static final String HOST = "karte.cc-insel.de";
+    private static final String TEXT = "high_resolution_map_picture.diagnostics.";
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private static final Deque<String> EVENTS = new ArrayDeque<>();
+    private static boolean sending;
+    private static long nextReport;
+
+    private Diagnostics() {}
+
+    public static String version(String mod) {
+        return FabricLoader.getInstance().getModContainer(mod)
+                .map(container -> container.getMetadata().getVersion().getFriendlyString()).orElse("?");
+    }
+
+    public static synchronized void note(String event) {
+        if (event.equals(EVENTS.peekLast())) return;
+        if (EVENTS.size() == 12) EVENTS.removeFirst();
+        EVENTS.addLast(event);
+    }
+
+    private static synchronized JsonObject reportData() {
+        JsonObject data = new JsonObject();
+        data.addProperty("mod", version(HighResMapClient.MOD_ID));
+        data.addProperty("minecraft", version("minecraft"));
+        data.addProperty("fabric", version("fabricloader"));
+        data.addProperty("protokoll", Sender.PROTOCOL);
+        data.addProperty("aktiv", Settings.enabled);
+        data.addProperty("teilen", ShareConfig.enabled);
+        data.addProperty("weltBekannt", ShareClient.currentWorld() != null);
+        data.addProperty("spalten", ShareClient.waiting());
+        data.addProperty("chunks", ShareClient.chunksWaiting());
+        var state = ShareClient.state();
+        data.addProperty("stand", state == null ? "NONE" : state.name());
+        JsonArray events = new JsonArray();
+        EVENTS.forEach(events::add);
+        data.add("ereignisse", events);
+        return data;
+    }
+
+    public static void report() {
+        report(Diagnostics::chat, false);
+    }
+
+    public static void report(Consumer<Component> result, boolean showProgress) {
+        Line line = Line.parse(ShareConfig.line);
+        if (!official(line)) {
+            result.accept(message("no_line", false));
+            return;
+        }
+        if (sending || nextReport != 0 && System.nanoTime() < nextReport) {
+            result.accept(message("wait", false));
+            return;
+        }
+        sending = true;
+        if (showProgress) result.accept(Component.translatable(TEXT + "sending"));
+        Minecraft mc = Minecraft.getInstance();
+        var connection = mc.getConnection();
+        post(line, "fehlerbericht", line.key(), reportData()).thenAccept(status -> mc.execute(() -> {
+            sending = false;
+            if (status == 201 || status == 429) nextReport = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            if (mc.getConnection() == connection) result.accept(switch (status) {
+                case 201 -> message("sent", true);
+                case 401 -> message("no_line", false);
+                case 429 -> message("wait", false);
+                default -> message("failed", false);
+            });
+        }));
+    }
+
+    public static void setLobby(String map) {
+        Line line = Line.parse(ShareConfig.line);
+        if (!official(line) || map != null && !map.matches("[a-z0-9]{1,24}")) {
+            chat(message("no_line", false));
+            return;
+        }
+        String key = System.getenv("HRMP_ADMIN_KEY");
+        if (key == null || !key.matches("[A-Za-z0-9_-]{32,512}")) {
+            chat(message("admin", false));
+            return;
+        }
+        String address = ShareClient.currentServer(), world = ShareClient.currentWorld();
+        Minecraft mc = Minecraft.getInstance();
+        if (address == null || world == null || mc.level.dimension() == net.minecraft.world.level.Level.NETHER
+                || mc.level.dimension() == net.minecraft.world.level.Level.END) {
+            chat(message("no_world", false));
+            return;
+        }
+        JsonObject data = new JsonObject();
+        data.addProperty("adresse", address);
+        data.addProperty("kennung", world);
+        var connection = mc.getConnection();
+        post(line.forMap(map), "lobby", key, data).thenAccept(status -> mc.execute(() -> {
+            if (mc.getConnection() != connection) return;
+            if (status == 200) ShareClient.reloadMaps();
+            chat(switch (status) {
+                case 200 -> message("lobby_set", true);
+                case 400 -> message("no_world", false);
+                case 401 -> message("admin", false);
+                default -> message("failed", false);
+            });
+        }));
+    }
+
+    private static boolean official(Line line) {
+        return line != null && line.host().equals(HOST) && line.socket().getScheme().equals("wss");
+    }
+
+    private static CompletableFuture<Integer> post(Line line, String action, String key, JsonObject data) {
+        try {
+            HttpRequest request = HttpRequest.newBuilder(line.action(action)).timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + key).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(data.toString())).build();
+            return HTTP.sendAsync(request, HttpResponse.BodyHandlers.discarding())
+                    .handle((response, error) -> response == null ? 0 : response.statusCode());
+        } catch (IllegalArgumentException e) {
+            return CompletableFuture.completedFuture(401);
+        }
+    }
+
+    private static Component message(String name, boolean success) {
+        return Component.translatable(TEXT + name).withStyle(success ? ChatFormatting.GREEN : ChatFormatting.RED);
+    }
+
+    private static void chat(Component message) {
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.chat", message));
+    }
+}

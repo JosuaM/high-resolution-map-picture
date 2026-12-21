@@ -18,11 +18,13 @@ import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -35,15 +37,16 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.ClickEvent;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.Level;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.entity.player.ProfileKeyPair;
+import net.minecraft.world.level.Level;
 
 /** Sharing: blocks that change on the surface go live to a shared web map. Off until a line of a map server is pasted. */
 public final class ShareClient {
@@ -52,14 +55,10 @@ public final class ShareClient {
     private static Sender.State state;
     private static int sentColumns;
     private static long lastMillis = -1;
-    private static boolean toldUnreachable;
-    /** "Connected" was already said for this sender: a silent reconnect does not say it again. */
-    private static boolean connectedSaid;
-    private static String toldRelease = "";
-    /** A lobby is often only passed through: the hint about another world comes after staying there, and once per game start. */
-    private static final int OTHER_WORLD_TICKS = 300;
-    private static int otherWorldTicks;
-    private static boolean toldOtherWorld;
+    private static Release release;
+    private static Connection joined;
+    private static long joinDeadline;
+    private static final Set<String> freshWorlds = new HashSet<>();
     /** How long a world is looked at before it is recognised: the spawn point arrives a moment after the world. */
     private static final int RECOGNISE_TICKS = 40;
     private static WeakReference<ClientLevel> entered = new WeakReference<>(null);
@@ -101,14 +100,14 @@ public final class ShareClient {
     private static long listsAt;
     /** {@code /map karte neu}: tell the result once everything asked for has answered. */
     private static boolean reportLists;
+    private static boolean reportMaps;
     /** Maps whose worlds could not be asked this round, for the report. */
     private static int listFailures;
     /** The world of the map the connection sends from, {@code null} while there is no connection. */
     private static Worlds.World sharing;
     /** The map {@link #sharing} belongs to. */
     private static String sharingMap = "";
-    /** The "world belongs to map X" hint was already given for this world and map. */
-    private static String toldMap = "";
+    private static String sharingWorld;
     /** The map server refused this address and world although its list allowed them: wait for a new list. */
     private static boolean refusedHere;
 
@@ -217,8 +216,21 @@ public final class ShareClient {
             }
         });
         // A proxy can move you to another server without you leaving: what was recognised before says nothing about it.
-        ClientPlayConnectionEvents.JOIN.register((handler, packets, client) -> client.execute(ShareClient::forgetWorld));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(ShareClient::forgetWorld));
+        ClientPlayConnectionEvents.JOIN.register((handler, packets, client) -> client.execute(() -> {
+            forgetWorld();
+            if (joined == handler.getConnection()) return;
+            joined = handler.getConnection();
+            release = null;
+            freshWorlds.clear();
+            askAt = 0;
+            joinDeadline = Settings.enabled && ShareConfig.enabled ? System.nanoTime() + TimeUnit.SECONDS.toNanos(20) : 0;
+        }));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
+            forgetWorld();
+            joined = null;
+            joinDeadline = 0;
+            reportLists = reportMaps = false;
+        }));
     }
 
     /** Opens the window with the line of the map server, on the next tick. */
@@ -260,8 +272,7 @@ public final class ShareClient {
         ShareConfig.enabled = false;
         ShareConfig.clearRemote();
         ShareConfig.lastWorld = "";
-        ShareConfig.position = true;
-        ShareConfig.positionTold = false;
+        ShareConfig.position = false;
         ShareConfig.save();
         worldsByMap.clear();
         maps = null;
@@ -276,7 +287,6 @@ public final class ShareClient {
                 HighResMapClient.LOG.warn("Could not remove the waiting columns", e);
             }
         });
-        say(Component.translatable("high_resolution_map_picture.share.chat.reset"));
     }
 
     /** {@code /map world info}: what the owner of a map needs to add this world to it. */
@@ -295,18 +305,20 @@ public final class ShareClient {
     /** Ends the connection and asks the map server again. Called when the player connects or disconnects. */
     public static void restart() {
         stop();
-        if (askingMaps != null) askingMaps.cancel(false);
+        var oldMaps = askingMaps;
         askingMaps = null;
-        for (CompletableFuture<Worlds.Answer> asking : askingWorlds.values()) asking.cancel(false);
+        if (oldMaps != null) oldMaps.cancel(false);
+        var oldWorlds = List.copyOf(askingWorlds.values());
         askingWorlds.clear();
+        oldWorlds.forEach(request -> request.cancel(false));
         loadRemote();
         askAt = 0;
         askProblem = null;
         askProblems.clear();
         relevantState = null;
         refusedHere = false;
-        toldMap = "";
-        reportLists = false;
+        freshWorlds.clear();
+        reportLists = reportMaps = false;
         listFailures = 0;
     }
 
@@ -431,9 +443,11 @@ public final class ShareClient {
             Line known = line == null && Settings.view ? Line.parse(ShareConfig.line) : line;
             if (known != null && address != null) askLists(known);
             if (line == null || address == null) {
+                if (line == null) joinDeadline = 0;
                 if (sender != null) stop();
                 return;
             }
+            joinStatus(address);
             // Just arrived in another level (back from the Nether, for example) and not recognised yet: the connection stays,
             // only nothing new is noticed until it is clear that this is still the same world.
             if (sender != null && world == null && enteredTicks < RECOGNISE_TICKS) {
@@ -444,20 +458,9 @@ public final class ShareClient {
             Worlds.World here = found == null ? null : found.world();
             if (here == null) {
                 if (sender != null) stop();
-                boolean elsewhere = world != null && addressKnown(address);
-                if (!elsewhere) otherWorldTicks = 0;
-                else if (!toldOtherWorld && ++otherWorldTicks >= OTHER_WORLD_TICKS) {
-                    toldOtherWorld = true;
-                    say(Component.translatable("high_resolution_map_picture.share.status.other_world"));
-                }
                 return;
             }
-            otherWorldTicks = 0;
-            if (!found.map().equals(line.map()) && !toldMap.equals(world + "|" + found.map())) {
-                toldMap = world + "|" + found.map();
-                say(Component.translatable("high_resolution_map_picture.share.chat.other_map", mapName(found.map())));
-            }
-            if (sender != null && (!here.equals(sharing) || !found.map().equals(sharingMap))) stop();
+            if (sender != null && (!here.equals(sharing) || !found.map().equals(sharingMap) || !Objects.equals(world, sharingWorld))) stop();
             if (sender == null) start(line.forMap(found.map()), address, here, found.map());
             remember(mc, address);
             ChangeWatcher.resume();
@@ -471,9 +474,35 @@ public final class ShareClient {
             }
         } catch (RuntimeException e) {
             HighResMapClient.LOG.error("Map sharing stopped", e);
+            Diagnostics.note("SHARE_STOPPED");
+            joinStatus(false);
             stop();
             ShareConfig.enabled = false;
         }
+    }
+
+    private static void joinStatus(String address) {
+        if (joinDeadline == 0) return;
+        boolean lobby = freshWorlds.stream().anyMatch(id -> isLobby(id, address));
+        if (lobby || state == Sender.State.CONNECTED && Objects.equals(world, sharingWorld) && freshWorlds.contains(sharingMap)) {
+            joinStatus(true);
+        } else if (System.nanoTime() >= joinDeadline ||
+                world != null && askingMaps == null && askingWorlds.isEmpty() && resolve(address) == null) {
+            joinStatus(false);
+        }
+    }
+
+    private static void joinStatus(boolean connected) {
+        if (joinDeadline == 0) return;
+        joinDeadline = 0;
+        var player = Minecraft.getInstance().player;
+        if (player != null) player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.join." + connected)
+                .withStyle(connected ? ChatFormatting.GREEN : ChatFormatting.RED));
+    }
+
+    private static boolean isLobby(String map, String address) {
+        Worlds w = worldsByMap.get(map);
+        return w != null && w.isLobby(address, world);
     }
 
     /** Every two seconds: tells the map server where you are, if it changed. Only inside the areas, and only if you allow it. */
@@ -514,7 +543,6 @@ public final class ShareClient {
     /** {@code /map position on|off}: takes effect at once. */
     public static void showPosition(boolean on) {
         ShareConfig.position = on;
-        ShareConfig.positionTold = true;
         ShareConfig.save();
         placeTicks = PLACE_TICKS;
     }
@@ -618,23 +646,29 @@ public final class ShareClient {
     private static void refreshLists(Line line, boolean force) {
         if (line == null) return;
         if (force || askingMaps == null) {
-            if (askingMaps != null) askingMaps.cancel(false);
+            var old = askingMaps;
             askingMaps = Maps.ask(line);
+            if (old != null) old.cancel(false);
+            askWorlds(line, force, Set.of());
             askMaps(line, askingMaps);
+        } else {
+            askWorlds(line, force, Set.of());
         }
-        askWorlds(line, force);
     }
 
     /** Asks {@code /welten} for every known map that has no ask pending (or all of them, with {@code force}). */
-    private static void askWorlds(Line line, boolean force) {
+    private static void askWorlds(Line line, boolean force, Set<String> skip) {
+        Map<String, CompletableFuture<Worlds.Answer>> started = new LinkedHashMap<>();
         for (Maps.Entry e : mapList()) {
+            if (skip.contains(e.id())) continue;
             CompletableFuture<Worlds.Answer> old = askingWorlds.get(e.id());
             if (old != null && !force) continue;
-            if (old != null) old.cancel(false);
             CompletableFuture<Worlds.Answer> asking = Worlds.ask(line.forMap(e.id()));
             askingWorlds.put(e.id(), asking);
-            askWorld(e.id(), asking);
+            if (old != null) old.cancel(false);
+            started.put(e.id(), asking);
         }
+        started.forEach(ShareClient::askWorld);
     }
 
     private static void askMaps(Line line, CompletableFuture<Maps.Answer> asking) {
@@ -653,6 +687,8 @@ public final class ShareClient {
                 listsDone();
                 return;
             }
+            Set<String> known = new HashSet<>();
+            for (Maps.Entry e : mapList()) known.add(e.id());
             Maps fresh = Maps.parse(answer.body());
             maps = fresh;
             if (!answer.body().equals(ShareConfig.maps)) {
@@ -661,7 +697,7 @@ public final class ShareClient {
                 ShareConfig.save();
             }
             // New maps on the list need their worlds asked for, too.
-            askWorlds(line, false);
+            askWorlds(line, false, known);
             listsDone();
         }));
     }
@@ -671,6 +707,7 @@ public final class ShareClient {
             if (askingWorlds.get(id) != asking) return;
             askingWorlds.remove(id);
             if (answer == null) {
+                freshWorlds.remove(id);
                 listFailures++;
                 listsDone();
                 return;
@@ -679,9 +716,11 @@ public final class ShareClient {
             askProblem = answer.problem();
             if (answer.problem() != null) listFailures++;
             if (answer.body() == null) {
+                freshWorlds.remove(id);
                 listsDone();
                 return;
             }
+            freshWorlds.add(id);
             String before = ShareConfig.worldsFor(id);
             Worlds fresh = Worlds.parse(answer.body());
             if (!Objects.equals(fresh, worldsByMap.get(id))) refusedHere = false;
@@ -695,14 +734,9 @@ public final class ShareClient {
         }));
     }
 
-    /**
-     * Remembers what the map server said about one map and tells about a wrong key or address once per map and change —
-     * but only for the map that is shown here: another map of the server can have another key and still work fine.
-     */
     private static void problem(String map, Sender.State problem) {
         Sender.State before = problem == null ? askProblems.remove(map) : askProblems.put(map, problem);
-        if (problem == null || problem == before) return;
-        if ((problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS) && map.equals(relevantMap())) say(text(problem));
+        if (problem != null && problem != before) Diagnostics.note(problem.name());
     }
 
     /** The map whose problems matter right now: the one shown (picked or the world's own), else the map of the line. */
@@ -727,6 +761,10 @@ public final class ShareClient {
     private static void listsDone() {
         if (askingMaps != null || !askingWorlds.isEmpty()) return;
         listsAt = System.currentTimeMillis();
+        if (reportMaps) {
+            reportMaps = false;
+            showWritableMaps();
+        }
         if (!reportLists) return;
         reportLists = false;
         say(Component.translatable("high_resolution_map_picture.share.chat.maps_refreshed", mapList().size(), worldsByMap.size(), listFailures));
@@ -744,20 +782,34 @@ public final class ShareClient {
         refreshLists(line, true);
     }
 
-    /** {@code /map karte}: the maps of the server and which one this world belongs to. */
+    static void reloadMaps() {
+        refreshLists(Line.parse(ShareConfig.line), true);
+    }
+
     public static void mapsCommand() {
         Line line = Line.parse(ShareConfig.line);
         if (line == null) {
             say(Component.translatable("high_resolution_map_picture.share.problem.no_line"));
             return;
         }
+        reportMaps = true;
+        refreshLists(line, true);
+    }
+
+    private static void showWritableMaps() {
         List<String> names = new ArrayList<>();
-        for (Maps.Entry e : mapList()) names.add(e.name().equals(e.id()) ? e.id() : e.name() + " (" + e.id() + ")");
+        for (Maps.Entry e : mapList()) {
+            Worlds w = worldsByMap.get(e.id());
+            if (freshWorlds.contains(e.id()) && w != null && w.list().stream().anyMatch(x -> !x.areas().isEmpty())) {
+                names.add(e.name().equals(e.id()) ? e.id() : e.name() + " (" + e.id() + ")");
+            }
+        }
         String address = currentServer();
         Maps.Found found = address == null || world == null ? null : resolve(address);
         String here = found == null ? null : found.map();
-        say(Component.translatable("high_resolution_map_picture.share.chat.maps", String.join(", ", names),
-                here == null ? "-" : mapName(here)));
+        say(names.isEmpty() ? Component.translatable("high_resolution_map_picture.share.chat.no_writable_maps")
+                : Component.translatable("high_resolution_map_picture.share.chat.writable_maps", String.join(", ", names),
+                        here == null || !freshWorlds.contains(here) ? "–" : mapName(here)));
     }
 
     /** The maps for the panel's picker. */
@@ -786,18 +838,17 @@ public final class ShareClient {
         state = null;
         sentColumns = 0;
         lastMillis = -1;
-        toldUnreachable = false;
-        connectedSaid = false;
         outbox.clear();
         sharing = here;
         sharingMap = map;
+        sharingWorld = world;
         restoreBacklog(map, here);
         keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
         Sender[] self = new Sender[1];
-        self[0] = new Sender(line, address, here.id(), outbox, ShareClient::identity, new Sender.Listener() {
+        self[0] = new Sender(line, address, sharingWorld, outbox, ShareClient::identity, new Sender.Listener() {
             @Override
             public void state(Sender.State now, String detail) {
-                Minecraft.getInstance().execute(() -> { if (sender == self[0]) changed(here, now, detail); });
+                Minecraft.getInstance().execute(() -> { if (sender == self[0]) changed(now, detail); });
             }
 
             @Override
@@ -806,7 +857,6 @@ public final class ShareClient {
                 Minecraft.getInstance().execute(() -> {
                     if (sender != self[0]) return;
                     if (millis >= 0) {
-                        if (lastMillis < 0) say(Component.translatable("high_resolution_map_picture.share.chat.first", millis));
                         lastMillis = millis;
                     }
                     sentColumns += columns;
@@ -815,7 +865,7 @@ public final class ShareClient {
 
             @Override
             public void release(Release newest) {
-                Minecraft.getInstance().execute(() -> { if (sender == self[0]) offer(newest); });
+                Minecraft.getInstance().execute(() -> { if (sender == self[0]) release = newest; });
             }
 
             @Override
@@ -842,35 +892,19 @@ public final class ShareClient {
         sender = null;
         sharing = null;
         sharingMap = "";
+        sharingWorld = null;
         state = null;
         ChangeWatcher.watch(null, null);
         MapSync.reset();
         outbox.clear();
     }
 
-    private static void changed(Worlds.World here, Sender.State now, String detail) {
+    private static void changed(Sender.State now, String detail) {
         state = now;
+        Diagnostics.note(now.name());
         HighResMapClient.LOG.info("Map sharing: {} ({})", now, detail);
         switch (now) {
-            case CONNECTING -> {}
-            case CONNECTED -> {
-                boolean wasTold = toldUnreachable;
-                toldUnreachable = false;
-                if (!connectedSaid || wasTold) say(Component.translatable("high_resolution_map_picture.share.chat.connected", here.areaNames()));
-                connectedSaid = true;
-                // Told once, clearly: others can see where you are, and how to stop that.
-                if (ShareConfig.position && !ShareConfig.positionTold && sender != null && sender.placing() != 0) {
-                    ShareConfig.positionTold = true;
-                    ShareConfig.save();
-                    say(Component.translatable("high_resolution_map_picture.share.chat.position_notice"));
-                }
-            }
-            case UNREACHABLE -> {
-                if (!toldUnreachable) say(text(now));
-                toldUnreachable = true;
-            }
-            // Over later, or worth another look at it: the sender keeps trying, so keep collecting.
-            case MAP_FULL, REFUSED_DATA, NO_CERTIFICATE, CERTIFICATE_EXPIRED, TOO_MANY -> say(text(now));
+            case CONNECTING, CONNECTED, UNREACHABLE, MAP_FULL, REFUSED_DATA, NO_CERTIFICATE, CERTIFICATE_EXPIRED, TOO_MANY -> {}
             case AREAS_CHANGED -> {
                 stop();
                 askAt = 0;
@@ -884,24 +918,21 @@ public final class ShareClient {
                 // Trying again would not help: nothing more is collected until the player connects again. What already waits
                 // stays and is put aside, for a newer mod or another line.
                 ChangeWatcher.watch(null, null);
-                say(text(now));
             }
         }
     }
 
-    /** Tells about a newer version of the mod, once per version and game start. */
-    private static void offer(Release newest) {
-        String installed = FabricLoader.getInstance().getModContainer(HighResMapClient.MOD_ID)
-                .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("");
-        if (!newest.newerThan(installed) || newest.version().equals(toldRelease)) return;
-        toldRelease = newest.version();
-        if (newest.link() == null) {
-            say(Component.translatable("high_resolution_map_picture.share.chat.update", newest.version()));
-            return;
+    public static void versionCommand() {
+        String installed = Diagnostics.version(HighResMapClient.MOD_ID);
+        MutableComponent version = Component.translatable("high_resolution_map_picture.share.chat.version", installed);
+        if (release != null && release.newerThan(installed)) {
+            MutableComponent update = Component.translatable("high_resolution_map_picture.share.chat.version_update", release.version());
+            if (release.link() != null) {
+                update.withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.OpenUrl(release.link())));
+            }
+            version.append(" · ").append(update);
         }
-        MutableComponent link = Component.translatable("high_resolution_map_picture.share.chat.update.link")
-                .withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.OpenUrl(newest.link())));
-        say(Component.translatable("high_resolution_map_picture.share.chat.update.with_link", newest.version(), link));
+        say(version);
     }
 
     private static Component text(Sender.State state) {
@@ -923,6 +954,7 @@ public final class ShareClient {
             return Component.translatable("high_resolution_map_picture.share.status.other_server", allAddresses());
         }
         if (world == null) return Component.translatable("high_resolution_map_picture.share.problem.no_world");
+        if (mapList().stream().anyMatch(e -> isLobby(e.id(), address))) return Component.translatable("high_resolution_map_picture.share.status.lobby");
         Maps.Found found = resolve(address);
         if (refusedHere || found == null) return Component.translatable("high_resolution_map_picture.share.status.other_world");
         Sender.State now = state;

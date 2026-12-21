@@ -14,7 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -34,7 +33,6 @@ final class WorldGuard {
     /** The folder name of the map of this world; {@code null} while the world is being looked at. */
     private static String map;
     private static Probe probe;
-    private static boolean announce;
     /** A server nothing is known about: the world is taken at once, its fingerprint is noted as soon as it is complete. */
     private static int noteIn;
 
@@ -53,7 +51,6 @@ final class WorldGuard {
         entered = new WeakReference<>(level);
         active = true;
         probe = null;
-        announce = false;
         noteIn = 0;
         map = null;
         worlds = null;
@@ -76,7 +73,6 @@ final class WorldGuard {
         map = found;
         probe = null;
         noteIn = 0;
-        announce = !pinned && found.startsWith(Worlds.OTHER);
         try {
             worlds.assign(fingerprint(level), found, pinned);
         } catch (IOException e) {
@@ -92,12 +88,11 @@ final class WorldGuard {
         map = null;
         worlds = null;
         server = "";
-        announce = false;
         noteIn = 0;
         entered = new WeakReference<>(null);
     }
 
-    /** Called every tick: looks at the world that was just entered, and says so when it gets a map of its own. */
+    /** Prüft die Welt, die gerade betreten wurde. */
     static synchronized void tick(Minecraft mc, ClientLevel level) {
         if (!active || mc.player == null || entered.get() != level) return;
         if (noteIn > 0 && --noteIn == 0) settle(level, map, false);
@@ -105,10 +100,6 @@ final class WorldGuard {
             String print = fingerprint(level);
             String found = probe.look(mc, level, print);
             if (found != null) settle(level, found, worlds.pinned(print));
-        }
-        if (announce && map != null) {
-            announce = false;
-            HighResMapClient.chat(Component.translatable("high_resolution_map_picture.msg.prefixed", Component.translatable("high_resolution_map_picture.msg.other_world")));
         }
     }
 

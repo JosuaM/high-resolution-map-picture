@@ -8,7 +8,8 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 ## What leaves your computer
 
 - **Nothing** until you enter a line with `/map connect` or in the mod's share screen.
-- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID, and **your position, which everyone who opens the web map can see**. Turn that off with `/map position off`.
+- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. If you enable `/map position on`, everyone who opens the web map can see your position.
+- **Only if you choose to report an issue:** The Insel map server receives technical diagnostics (versions, status codes, and counters), not your chat, game logs, name, position or credentials in the report.
 - **While the map in the game is open** and a line is set, it loads the map's data like a browser would (from the map server and its website). Nothing is loaded while the map is closed. There is a fixed limit of requests per day.
 - The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
 - The line contains a key. Do not pass it on.
@@ -32,8 +33,11 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map share on`/`off` | sharing |
 | `/map position on`/`off` | whether others see where you are |
 | `/map status` | whether sharing is running, and if not, why |
-| `/map karte` | the maps of the map server and which one this world belongs to |
-| `/map karte neu` | fetch the list of maps and their worlds again |
+| `/map maps` | list the reachable maps you can contribute to |
+| `/map maps refresh` | fetch the list of maps and their worlds again |
+| `/map version` | show the installed mod version and an available update |
+| `/map report` | send a diagnostic report to the Insel map server |
+| `/map lobby set [map]` | mark the current world as the lobby (Insel admin key only) |
 | `/map reset` | forget the line and start the mod afresh |
 | `/map picture` | the image settings; `settings`, `gallery`, `folder`, `render x1 z1 x2 z2 [px]` |
 | `/map area` | your areas; `gaps on [area]`/`off`, `height <area> <from> <to>`/`off`, `age on`/`off` |

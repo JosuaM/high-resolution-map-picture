@@ -6,6 +6,8 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.tree.CommandNode;
+import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.ShareClient;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -19,10 +21,30 @@ import net.minecraft.network.chat.Component;
 final class Commands {
     private Commands() {}
 
+    static LiteralArgumentBuilder<FabricClientCommandSource> alias(CommandNode<FabricClientCommandSource> target) {
+        return literal("Map").executes(ctx -> open("menu")).redirect(target);
+    }
+
     static LiteralArgumentBuilder<FabricClientCommandSource> map() {
         return ClientCommands.literal("map")
                 .executes(ctx -> open("menu"))
-                .then(group("help", "all"))
+                .then(group("help", "all")
+                        .then(leaf("picture", ctx -> help("picture")))
+                        .then(leaf("area", ctx -> help("area")))
+                        .then(leaf("share", ctx -> help("share")))
+                        .then(leaf("lobby", ctx -> help("lobby"))))
+                .then(leaf("version", ctx -> { ShareClient.versionCommand(); return 1; }))
+                .then(leaf("Version", ctx -> { ShareClient.versionCommand(); return 1; }))
+                .then(leaf("report", ctx -> { Diagnostics.report(); return 1; }))
+                .then(literal("maps")
+                        .executes(ctx -> { ShareClient.mapsCommand(); return 1; })
+                        .then(leaf("refresh", ctx -> { ShareClient.refreshCommand(); return 1; })))
+                .then(literal("lobby").executes(ctx -> help("lobby"))
+                        .then(literal("set").executes(ctx -> { Diagnostics.setLobby(null); return 1; })
+                                .then(ClientCommands.argument("map", StringArgumentType.word()).executes(ctx -> {
+                                    Diagnostics.setLobby(StringArgumentType.getString(ctx, "map"));
+                                    return 1;
+                                }))))
                 .then(leaf("on", ctx -> { HighResMapClient.setEnabled(true); return 1; }))
                 .then(leaf("off", ctx -> { HighResMapClient.setEnabled(false); return 1; }))
                 .then(literal("connect")

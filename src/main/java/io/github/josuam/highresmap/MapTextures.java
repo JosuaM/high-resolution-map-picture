@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.imageio.ImageIO;
@@ -22,13 +23,16 @@ import net.minecraft.resources.Identifier;
 
 /**
  * The images of the map: one texture per map tile (one pixel per block, or coarser when zoomed out) and, zoomed in, small
- * pieces with the real block textures. Computed in the background, uploaded on the game thread. Together they hold at most
+ * pieces with the real block textures. Computed in the background on several threads at once, uploaded on the game thread
+ * in small portions so neither opening the map nor the game itself ever stutters. Together they hold at most
  * {@link #MAX_PIXELS} pixels.
  */
 final class MapTextures {
     private static final long MAX_PIXELS = 32L << 20;
     /** Side of a small detailed piece in blocks. High-resolution pieces cover fewer blocks, so one texture stays at most about 1024 × 1024 pixels. */
     private static final int PIECE = 32;
+    /** Computing threads: the tiles of a view no longer wait for each other. */
+    private static final int THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 4));
 
     /** Blocks of one detailed piece for this texture resolution (powers of two, so pieces always lie inside one map tile). */
     static int pieceBlocks(int px) {
@@ -41,6 +45,9 @@ final class MapTextures {
 
     /** {@code px} 0: a whole map tile; otherwise the piece {@code rx, rz} with {@code px} pixels per block. */
     private record Key(String dimension, int rx, int rz, int lod, int px) {}
+
+    /** A texture that can be drawn: its id and its real side length in pixels (for the texture coordinates). */
+    record Tex(Identifier id, int size) {}
 
     private static final class Entry {
         Identifier id;
@@ -63,26 +70,45 @@ final class MapTextures {
     }
 
     private static final Map<Key, Entry> ENTRIES = new HashMap<>();
-    private static ExecutorService pool;
+    private static ExecutorService pool, warmPool;
+    /** Uploads waiting for the game thread: what is looked at right now first, the warmed tiles behind it. */
+    private static final ConcurrentLinkedQueue<Runnable> UPLOADS = new ConcurrentLinkedQueue<>(), UPLOADS_WARM = new ConcurrentLinkedQueue<>();
     private static long clock;
     /** Value of {@link #clock} at the start of the frame being drawn and of the one before; what was used since is never thrown out. */
     private static long thisFrame, previousFrame;
     private static int generation;
-    /** Draws the detailed pieces; only touched on the thread of {@link #pool}. */
-    private static ImageRenderer.Piece piece;
-    private static MapStore pieceStore;
+
+    /** The detailed pieces of one computing thread; a new one when the world (and with it the store) changes. */
+    private static final class PieceHolder {
+        ImageRenderer.Piece piece;
+        MapStore store;
+    }
+    private static final ThreadLocal<PieceHolder> PIECES = ThreadLocal.withInitial(PieceHolder::new);
 
     private MapTextures() {}
 
     private static synchronized ExecutorService pool() {
         if (pool == null) {
-            pool = Executors.newSingleThreadExecutor(r -> {
+            pool = Executors.newFixedThreadPool(THREADS, r -> {
                 Thread t = new Thread(r, "hrmp-images");
                 t.setDaemon(true);
                 return t;
             });
         }
         return pool;
+    }
+
+    /** One slow thread for the tiles kept ready around the player: it never holds up what is on screen right now. */
+    private static synchronized ExecutorService warmPool() {
+        if (warmPool == null) {
+            warmPool = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "hrmp-images-warm");
+                t.setDaemon(true);
+                t.setPriority(Thread.MIN_PRIORITY);
+                return t;
+            });
+        }
+        return warmPool;
     }
 
     /**
@@ -110,7 +136,8 @@ final class MapTextures {
             generation++;
             for (Entry e : ENTRIES.values()) release(mc, e);
             ENTRIES.clear();
-            if (pool != null) pool.submit(() -> { piece = null; pieceStore = null; });
+            UPLOADS.clear();
+            UPLOADS_WARM.clear();
         });
     }
 
@@ -121,51 +148,113 @@ final class MapTextures {
     }
 
     /**
-     * Called by the map screen before it draws a frame. Without it, a view with more than {@link #MAX_TEXTURES} tiles (a large map
-     * zoomed out) would throw out the tiles it has just drawn, and every frame would compute them again.
+     * Called by the map screen before it draws a frame. Without it, a view with more than {@link #MAX_PIXELS} pixels of tiles
+     * (a large map zoomed out) would throw out the tiles it has just drawn, and every frame would compute them again.
      */
     static void newFrame() {
         previousFrame = thisFrame;
         thisFrame = clock;
     }
 
-    /** Returns the texture, or {@code null} while it is still being computed. Call on the game thread only. */
-    static Identifier get(MapStore store, String dimension, int rx, int rz, int lod) {
+    /**
+     * Runs waiting uploads on the game thread, at most {@code most} of them: few while playing (the map is kept ready in
+     * the background without a single stutter), many per frame while the map is open. Also tidies the cache, once per call.
+     */
+    static void pump(int most) {
+        for (int i = 0; i < most; i++) {
+            Runnable r = UPLOADS.poll();
+            if (r == null) r = UPLOADS_WARM.poll();
+            if (r == null) break;
+            try {
+                r.run();
+            } catch (RuntimeException e) {
+                HighResMapClient.LOG.warn("Could not upload map image", e);
+            }
+        }
+        trim(Minecraft.getInstance());
+    }
+
+    /** The texture of a map tile, or one of the same tile in another resolution while this one is still being computed. Call on the game thread only. */
+    static Tex get(MapStore store, String dimension, int rx, int rz, int lod) {
         Key key = new Key(dimension, rx, rz, lod, 0);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
-        int current = store.cachedVersion(dimension, rx, rz);
-        if (e.empty && current >= 0) e.empty = false; // the tile exists by now
-        boolean outdated = current >= 0 && current != e.version;
-        if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
-            e.loading = true;
-            e.stale = false;
+        if (prepare(store, key, e)) {
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
-            pool().submit(() -> {
-                try {
-                    // Read without the lock of the store: the recording on the game tick must not wait for a file.
-                    Region region = store.readRegion(dimension, rx, rz);
-                    if (region == null) {
-                        // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
-                        boolean there = store.tileFileExists(dimension, rx, rz);
-                        mc.execute(() -> { if (!there || ++e.failedReads >= 3) e.empty = true; });
-                        return;
-                    }
-                    int version = region.version;
-                    int[] full = Overview.colors(region, store.palette);
-                    int[] image = lod == 1 ? full : Overview.downscaled(full, lod);
-                    int size = Region.SIZE / lod;
-                    mc.execute(() -> upload(mc, key, e, image, size, version, gen));
-                } catch (RuntimeException ex) {
-                    HighResMapClient.LOG.warn("Could not compute map image", ex);
-                } finally {
-                    mc.execute(() -> e.loading = false);
-                }
-            });
+            pool().submit(() -> computeTile(mc, store, key, e, gen, false));
         }
-        trim(Minecraft.getInstance());
-        return e.id;
+        if (e.id != null) return new Tex(e.id, e.size);
+        // Nothing of this resolution yet: the same tile coarser or finer is far better than a gray square while zooming.
+        for (int other = 1; other <= 16; other <<= 2) {
+            if (other == lod) continue;
+            Entry f = ENTRIES.get(new Key(dimension, rx, rz, other, 0));
+            if (f != null && f.id != null) {
+                f.lastUsed = ++clock;
+                return new Tex(f.id, f.size);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Keeps the texture of a map tile ready without anyone looking at it: the map lies open in a moment and everything is
+     * already there. Computed on the slow warm-up thread, uploaded spread over many ticks. Game thread.
+     */
+    static void warm(MapStore store, String dimension, int rx, int rz, int lod) {
+        Key key = new Key(dimension, rx, rz, lod, 0);
+        Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
+        e.lastUsed = ++clock;
+        if (prepare(store, key, e)) {
+            int gen = generation;
+            Minecraft mc = Minecraft.getInstance();
+            warmPool().submit(() -> computeTile(mc, store, key, e, gen, true));
+        }
+    }
+
+    /**
+     * Whether the entry has to be (re)computed; if so {@link Entry#loading} is set and the caller submits the task.
+     * Game thread.
+     */
+    private static boolean prepare(MapStore store, Key key, Entry e) {
+        int current = store.cachedVersion(key.dimension(), key.rx(), key.rz());
+        if (e.empty && current >= 0) e.empty = false; // the tile exists by now
+        boolean outdated = current >= 0 && current != e.version;
+        if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return false;
+        e.loading = true;
+        e.stale = false;
+        return true;
+    }
+
+    /** Reads the tile and draws its image, on one of the computing threads; the upload itself waits for the game thread. */
+    private static void computeTile(Minecraft mc, MapStore store, Key key, Entry e, int gen, boolean warm) {
+        try {
+            if (gen != generation) {
+                mc.execute(() -> e.loading = false);
+                return;
+            }
+            // Read without the lock of the store: the recording on the game tick must not wait for a file.
+            Region region = store.readRegion(key.dimension(), key.rx(), key.rz());
+            if (region == null) {
+                // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
+                boolean there = store.tileFileExists(key.dimension(), key.rx(), key.rz());
+                mc.execute(() -> {
+                    if (!there || ++e.failedReads >= 3) e.empty = true;
+                    e.loading = false;
+                });
+                return;
+            }
+            int version = region.version;
+            int[] image = Overview.colors(region, store.palette, key.lod());
+            int size = Region.SIZE / key.lod();
+            (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
+                upload(mc, key, e, image, size, version, gen);
+                e.loading = false;
+            });
+        } catch (RuntimeException ex) {
+            HighResMapClient.LOG.warn("Could not compute map image", ex);
+            mc.execute(() -> e.loading = false);
+        }
     }
 
     /**
@@ -187,16 +276,17 @@ final class MapTextures {
                 try {
                     if (gen != generation) return;
                     int[] image = overviewImage(file);
-                    mc.execute(() -> uploadOverview(mc, key, e, image, file, gen));
+                    UPLOADS.add(() -> {
+                        uploadOverview(mc, key, e, image, file, gen);
+                        e.loading = false;
+                    });
                 } catch (RuntimeException ex) {
                     HighResMapClient.LOG.warn("Could not read map overview", ex);
                     e.retryAt = System.currentTimeMillis() + 10_000;
-                } finally {
                     mc.execute(() -> e.loading = false);
                 }
             });
         }
-        trim(Minecraft.getInstance());
         return e.id;
     }
 
@@ -251,26 +341,31 @@ final class MapTextures {
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {
                 try {
-                    if (gen != generation) return;
-                    int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
-                    if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
-                        mc.execute(() -> { e.empty = true; e.version = version; });
+                    if (gen != generation) {
+                        mc.execute(() -> e.loading = false);
                         return;
                     }
-                    if (piece == null || pieceStore != store) {
-                        piece = new ImageRenderer.Piece(store);
-                        pieceStore = store;
+                    int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
+                    if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
+                        mc.execute(() -> { e.empty = true; e.version = version; e.loading = false; });
+                        return;
                     }
-                    int[] image = piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength);
-                    mc.execute(() -> upload(mc, key, e, image, side * px, version, gen));
+                    PieceHolder holder = PIECES.get();
+                    if (holder.piece == null || holder.store != store) {
+                        holder.piece = new ImageRenderer.Piece(store);
+                        holder.store = store;
+                    }
+                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength);
+                    UPLOADS.add(() -> {
+                        upload(mc, key, e, image, side * px, version, gen);
+                        e.loading = false;
+                    });
                 } catch (RuntimeException ex) {
                     HighResMapClient.LOG.warn("Could not draw map detail", ex);
-                } finally {
                     mc.execute(() -> e.loading = false);
                 }
             });
         }
-        trim(Minecraft.getInstance());
         return e.id;
     }
 

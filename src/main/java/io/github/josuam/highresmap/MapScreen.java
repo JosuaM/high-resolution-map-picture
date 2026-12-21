@@ -50,6 +50,8 @@ public final class MapScreen extends CompatScreen {
     private String listedLayer = "";
     private long lastListing;
     private int listedBuilds;
+    /** A folder search for the tiles is already running in the background. */
+    private boolean listingRunning;
     private final SidePanel panel = new SidePanel(this);
     /** Who the heads of the other players belong to; their skin is looked up once. */
     private final Map<String, ResolvableProfile> profiles = new HashMap<>();
@@ -218,19 +220,30 @@ public final class MapScreen extends CompatScreen {
         liveWorld = ShareClient.currentMapWorld();
         long now = System.currentTimeMillis();
         String layer = SharedMap.shown(HighResMapClient.viewedLayer());
-        if (now - lastListing > 2000 || listedBuilds != SharedMap.builds() || !layer.equals(listedLayer)) {
+        if ((now - lastListing > 2000 || listedBuilds != SharedMap.builds() || !layer.equals(listedLayer)) && !listingRunning) {
             listedBuilds = SharedMap.builds();
-            MapStore store = HighResMapClient.store();
-            if (store != null) {
-                regions = store.regions(layer);
-                sharedRegions = Set.of();
-                if (layer.endsWith(MapStore.SHARED)) {
-                    sharedRegions = new HashSet<>();
-                    for (int[] r : store.regions(MapStore.sharedLayer(HighResMapClient.viewedLayer()))) sharedRegions.add(r[0] + "/" + r[1]);
-                }
-            }
             lastListing = now;
             listedLayer = layer;
+            MapStore store = HighResMapClient.store();
+            if (store != null) {
+                // The folder search reads the disk and no longer belongs on the game thread: it stuttered the open map.
+                listingRunning = true;
+                String own = HighResMapClient.viewedLayer();
+                Guide.WORKER.submit(() -> {
+                    List<int[]> list = store.regions(layer);
+                    Set<String> shared = Set.of();
+                    if (layer.endsWith(MapStore.SHARED)) {
+                        shared = new HashSet<>();
+                        for (int[] r : store.regions(MapStore.sharedLayer(own))) shared.add(r[0] + "/" + r[1]);
+                    }
+                    Set<String> found = shared;
+                    Minecraft.getInstance().execute(() -> {
+                        regions = list;
+                        sharedRegions = found;
+                        listingRunning = false;
+                    });
+                });
+            }
         }
     }
 
@@ -251,27 +264,27 @@ public final class MapScreen extends CompatScreen {
         if (!dimension.equals(listedLayer)) tick();
 
         MapTextures.newFrame();
+        MapTextures.pump(3);
         double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
         g.enableScissor(0, 0, width, height);
         int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
-        int n = Region.SIZE / lod;
         double left = screenToBlockX(0), right = screenToBlockX(width);
         double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(height);
         for (int[] r : regions) {
             double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
             if (x0 > right || x0 + Region.SIZE < left || z0 > bottomEdge || z0 + Region.SIZE < topEdge) continue;
-            Identifier id = MapTextures.get(store, dimension, r[0], r[1], lod);
+            MapTextures.Tex tex = MapTextures.get(store, dimension, r[0], r[1], lod);
             int sx0 = (int) Math.round(blockToScreenX(x0)), sx1 = (int) Math.round(blockToScreenX(x0 + Region.SIZE));
             int sz0 = (int) Math.round(blockToScreenZ(z0)), sz1 = (int) Math.round(blockToScreenZ(z0 + Region.SIZE));
             // The website's overview image underneath: no bare gray square while the tile itself is still being built.
             Identifier over = sharedRegions.contains(r[0] + "/" + r[1])
-                    ? MapTextures.overview(dimension, r[0], r[1], pixels <= 2 || id == null) : null;
+                    ? MapTextures.overview(dimension, r[0], r[1], pixels <= 2 || tex == null) : null;
             if (over != null) Compat.blit(g, over, sx0, sz0, sx1 - sx0, sz1 - sz0, MapTextures.OVERVIEW, MapTextures.OVERVIEW);
-            if (id == null) {
+            if (tex == null) {
                 if (over == null) g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
                 continue;
             }
-            Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, n, n);
+            Compat.blit(g, tex.id(), sx0, sz0, sx1 - sx0, sz1 - sz0, tex.size(), tex.size());
         }
 
         drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
@@ -360,8 +373,8 @@ public final class MapScreen extends CompatScreen {
         int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
         int x1 = Math.floorDiv((int) Math.floor(left), side), x2 = Math.floorDiv((int) Math.floor(right), side);
         int z1 = Math.floorDiv((int) Math.floor(topEdge), side), z2 = Math.floorDiv((int) Math.floor(bottomEdge), side);
-        // Far out the one-pixel tiles are the right picture already; hundreds of small textures would only cost the game.
-        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 256) return;
+        // Far out the one-pixel tiles are the right picture already; thousands of small textures would only cost the game.
+        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 1024) return;
         for (int bz = z1; bz <= z2; bz++) {
             for (int bx = x1; bx <= x2; bx++) {
                 Identifier id = MapTextures.detail(store, layer, bx, bz, px);

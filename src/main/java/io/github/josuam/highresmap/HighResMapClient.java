@@ -5,6 +5,7 @@ import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
+import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
 import io.github.josuam.highresmap.share.Diagnostics;
@@ -301,6 +302,14 @@ public final class HighResMapClient implements ClientModInitializer {
         ClientLevel level = mc.level;
         boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view;
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
+        if (shared && !(mc.gui.screen() instanceof MapScreen)) {
+            // The shared map keeps itself up to date around you while the map is closed: the line stays open, changes
+            // arrive live, and the tiles around you are already built when the map opens. While the map is open it says
+            // itself what it is looking at.
+            int rx = Math.floorDiv((int) Math.floor(mc.player.getX()), Region.SIZE);
+            int rz = Math.floorDiv((int) Math.floor(mc.player.getZ()), Region.SIZE);
+            SharedMap.look(viewedLayer(), rx - 1, rx + 1, rz - 1, rz + 1);
+        }
         if (level == null || mc.player == null || !Settings.enabled || !Settings.view) return;
         WorldGuard.tick(mc, level);
         if (!prepare(mc, level)) return;
@@ -311,7 +320,20 @@ public final class HighResMapClient implements ClientModInitializer {
             ChunkTimes t = times;
             Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(() -> { s.saveAll(); t.save(); });
         }
+        MapTextures.pump(2);
+        if (ticks % 40 == 0) warmAround(mc);
         Guide.tick(mc);
+    }
+
+    /** Keeps the images of the map tiles around you ready, so the open map is fully drawn right away. Game thread. */
+    private static void warmAround(Minecraft mc) {
+        if (store == null || mc.player == null) return;
+        String layer = SharedMap.shown(viewedLayer());
+        int rx = Math.floorDiv((int) Math.floor(mc.player.getX()), Region.SIZE);
+        int rz = Math.floorDiv((int) Math.floor(mc.player.getZ()), Region.SIZE);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) MapTextures.warm(store, layer, rx + dx, rz + dz, 1);
+        }
     }
 
     private static FileChannel mapLock;

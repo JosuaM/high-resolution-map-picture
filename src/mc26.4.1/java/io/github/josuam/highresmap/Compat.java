@@ -6,7 +6,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 
-/** What differs between the supported Minecraft versions (here: 26.4). */
+/** What differs between the supported Minecraft versions (here: 26.4.1). */
 final class Compat {
     private Compat() {}
 

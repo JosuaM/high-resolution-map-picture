@@ -4,7 +4,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** Minecraft 26.4: the mouse position comes with the graphics object. */
+/** Minecraft 26.4.1: the mouse position comes with the graphics object. */
 public abstract class CompatScreen extends Screen {
     protected CompatScreen(Component title) {
         super(title);

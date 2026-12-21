@@ -8,7 +8,7 @@ import net.minecraft.client.renderer.texture.ExternalTextureProvider;
 import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 
-/** A registered texture made of ARGB pixels (Minecraft 26.4). Game thread only. */
+/** A registered texture made of ARGB pixels (Minecraft 26.4.1). Game thread only. */
 final class GpuImage implements AutoCloseable {
     final Identifier id;
     private final int width, height;

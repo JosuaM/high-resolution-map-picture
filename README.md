@@ -77,7 +77,7 @@ The jar of the newest version is in [`download/`](download/), together with `fas
 
 ## Requirements
 
-Minecraft Java 26.4 (Fabric Loader 0.20.0 or newer) or 26.3 (Fabric Loader 0.19.5 or newer), Fabric API and Java 25. Client only: there is nothing to install on the Minecraft server.
+Minecraft Java 26.4.1 (Fabric Loader 0.20.0 or newer) or 26.3 (Fabric Loader 0.19.5 or newer), Fabric API and Java 25. Client only: there is nothing to install on the Minecraft server.
 
 ## Building
 

@@ -235,14 +235,26 @@
  },
  {
   "version": "0.13.0",
+  "minecraft": "26.3",
+  "datum": "2026-12-21",
+  "sha256": "31399ab018df4d681a52a0d71d00bed2de87b846438819079bc618c3ff572438"
+ },
+ {
+  "version": "0.13.0",
   "minecraft": "26.4",
   "datum": "2026-12-21",
   "sha256": "85efe0646255ec13addbfc1f049cb2e398a4267ebe20bf1cb486eedcc337e9be"
  },
  {
-  "version": "0.13.0",
+  "version": "0.13.1",
+  "minecraft": "26.4.1",
+  "datum": "2026-12-21",
+  "sha256": "5831eb06492a2a5d126dbf6adbfd2b5e96ada8c54a535783295c778251e506f9"
+ },
+ {
+  "version": "0.13.1",
   "minecraft": "26.3",
   "datum": "2026-12-21",
-  "sha256": "31399ab018df4d681a52a0d71d00bed2de87b846438819079bc618c3ff572438"
+  "sha256": "f9594a2f650518c04a07f055e5d5a6109dc64c2f75c91333f492f5bcc64238a6"
  }
 ]

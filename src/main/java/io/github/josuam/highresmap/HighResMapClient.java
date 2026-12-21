@@ -8,6 +8,7 @@ import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.Activity;
 import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.ShareClient;
 import java.io.IOException;
@@ -285,6 +286,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static void tick(Minecraft mc) {
+        Activity.tick(mc);
         KeyMemory.watch(openKey);
         while (openKey.consumeClick()) {
             if (mc.level != null && mc.gui.screen() == null) openMap("menu");

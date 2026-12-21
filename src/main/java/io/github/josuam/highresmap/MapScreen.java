@@ -431,7 +431,7 @@ public final class MapScreen extends CompatScreen {
             int x = (int) Math.round(blockToScreenX(other.x() + 0.5)), z = (int) Math.round(blockToScreenZ(other.z() + 0.5));
             if (x < -20 || x > width + 20 || z < -20 || z > height + 20) continue;
             g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);
-            g.fill(x - 6, z - 6, x + 6, z + 6, 0xFF40E060);
+            g.fill(x - 6, z - 6, x + 6, z + 6, other.afk() ? 0xFFD9A23A : 0xFF40E060);
             // Online on your server: the skin the game already has. Otherwise it is looked up by the name.
             var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(other.name());
             if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x - 5, z - 5, 10);

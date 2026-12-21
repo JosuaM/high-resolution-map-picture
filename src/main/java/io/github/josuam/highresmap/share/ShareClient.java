@@ -522,11 +522,12 @@ public final class ShareClient {
         String dimension = ChangeWatcher.dimension(mc.level);
         int x = mc.player.getBlockX(), z = mc.player.getBlockZ();
         boolean shown = ShareConfig.position && here.areaAt(dimension, x, z) != null;
-        String now = shown ? dimension + " " + x + " " + z : "";
+        boolean afk = Activity.afk();
+        String now = shown ? dimension + " " + x + " " + z + " " + afk : "";
         if (now.equals(placed)) return;
         placed = now;
-        if (shown) sender.place(dimension, x, z);
-        else sender.place(null, null, null);
+        if (shown) sender.place(dimension, x, z, afk);
+        else sender.place(null, null, null, afk);
     }
 
     /** The chosen tempo of the surroundings, on the outbox and on the running sender. */

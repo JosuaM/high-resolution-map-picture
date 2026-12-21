@@ -64,8 +64,8 @@ public final class SharedMap {
     private static final long INDEX_MS = 10 * 60_000, IDLE_MS = 10_000, PING_MS = 50_000, FAILED_MS = 30_000;
     private static final int LAUB = 0x59AE30;
 
-    /** A player of the map and where they are. */
-    public record Player(String name, String dimension, int x, int z) {}
+    /** A player of the map, where they are and whether their client reports them as afk. */
+    public record Player(String name, String dimension, int x, int z, boolean afk) {}
 
     private record View(String layer, int fromX, int toX, int fromZ, int toZ, long at) {}
 
@@ -752,7 +752,8 @@ public final class SharedMap {
                 List<Player> list = new ArrayList<>();
                 for (JsonElement element : m.getAsJsonArray("orte")) {
                     JsonArray p = element.getAsJsonArray();
-                    list.add(new Player(p.get(0).getAsString(), p.get(1).getAsString(), p.get(2).getAsInt(), p.get(3).getAsInt()));
+                    boolean afk = p.size() >= 5 && p.get(4).getAsBoolean();
+                    list.add(new Player(p.get(0).getAsString(), p.get(1).getAsString(), p.get(2).getAsInt(), p.get(3).getAsInt(), afk));
                 }
                 players = List.copyOf(list);
             }

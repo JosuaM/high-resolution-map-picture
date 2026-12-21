@@ -170,9 +170,9 @@ public final class Sender implements AutoCloseable {
     }
 
     /** Where you are now ({@code null}: do not show me). Replaces what has not gone out yet. */
-    public void place(String dimension, Integer x, Integer z) {
+    public void place(String dimension, Integer x, Integer z, boolean afk) {
         if (placing == 0) return;
-        place.set(dimension == null ? "{\"ort\":null}" : "{\"ort\":{\"d\":\"" + dimension + "\",\"x\":" + x + ",\"z\":" + z + "}}");
+        place.set(dimension == null ? "{\"ort\":null}" : "{\"ort\":{\"d\":\"" + dimension + "\",\"x\":" + x + ",\"z\":" + z + ",\"afk\":" + afk + "}}");
     }
 
     /** How many parts the map server has refused for good. */

@@ -181,7 +181,7 @@
   "high_resolution_map_picture.panel.surface": "Wieder Oberfläche",
   "high_resolution_map_picture.panel.layers": "Ebene",
   "high_resolution_map_picture.panel.age": "Alter anzeigen",
-  "high_resolution_map_picture.panel.position": "Standort öffentlich zeigen",
+  "high_resolution_map_picture.panel.position": "Standort öffentlich",
   "high_resolution_map_picture.panel.tempo": "Tempo: %s",
   "high_resolution_map_picture.panel.tempo.0": "Ausgewogen",
   "high_resolution_map_picture.panel.tempo.1": "Schnell",

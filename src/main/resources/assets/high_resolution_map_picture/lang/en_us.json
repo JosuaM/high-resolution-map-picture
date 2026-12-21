@@ -181,7 +181,7 @@
   "high_resolution_map_picture.panel.surface": "Surface again",
   "high_resolution_map_picture.panel.layers": "Layer",
   "high_resolution_map_picture.panel.age": "Show age",
-  "high_resolution_map_picture.panel.position": "Show my position publicly",
+  "high_resolution_map_picture.panel.position": "Public position",
   "high_resolution_map_picture.panel.tempo": "Tempo: %s",
   "high_resolution_map_picture.panel.tempo.0": "Balanced",
   "high_resolution_map_picture.panel.tempo.1": "Fast",

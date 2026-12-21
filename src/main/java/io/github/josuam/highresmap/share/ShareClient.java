@@ -15,6 +15,7 @@ import io.github.josuam.highresmap.Settings;
 import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -218,6 +219,7 @@ public final class ShareClient {
         // A proxy can move you to another server without you leaving: what was recognised before says nothing about it.
         ClientPlayConnectionEvents.JOIN.register((handler, packets, client) -> client.execute(() -> {
             forgetWorld();
+            Discovery.reset();
             if (joined == handler.getConnection()) return;
             joined = handler.getConnection();
             release = null;
@@ -227,6 +229,7 @@ public final class ShareClient {
         }));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
             forgetWorld();
+            Discovery.reset();
             joined = null;
             joinDeadline = 0;
             reportLists = reportMaps = false;
@@ -357,6 +360,15 @@ public final class ShareClient {
     }
 
     /**
+     * The numeric address the game is really connected to, read from the existing connection only. Nothing is resolved
+     * for this and nothing is sent to the Minecraft server. {@code null} while there is no connected multiplayer socket.
+     */
+    public static String currentServerIp() {
+        if (joined == null || !(joined.getRemoteAddress() instanceof InetSocketAddress address) || address.getAddress() == null) return null;
+        return address.getAddress().getHostAddress().toLowerCase(Locale.ROOT);
+    }
+
+    /**
      * What the world behind the server address is recognised by: a lobby or an event world has another spawn point, other
      * heights or another name. In the Nether and the End it stays the one you came from. {@code null} while it is not known.
      */
@@ -440,6 +452,7 @@ public final class ShareClient {
             relevantState = relevantProblem();
             Line line = ShareConfig.enabled ? Line.parse(ShareConfig.line) : null;
             String address = mc.player == null ? null : currentServer();
+            if (address != null && ShareConfig.line.isBlank()) Discovery.tick(address);
             // The map in the game needs the answer of the map server too, even while you do not share yourself.
             Line known = line == null && Settings.view ? Line.parse(ShareConfig.line) : line;
             if (known != null && address != null) askLists(known);
@@ -1012,8 +1025,8 @@ public final class ShareClient {
         return ShareConfig.enabled && state == Sender.State.CONNECTED && areaHere() != null;
     }
 
-    /** Called on the sender's thread when a connection asks who you are. */
-    private static Identity identity() {
+    /** Called on a background thread when a connection or the automatic join asks who you are. */
+    static Identity identity() {
         Minecraft mc = Minecraft.getInstance();
         Identity.Certificate certificate = null;
         try {

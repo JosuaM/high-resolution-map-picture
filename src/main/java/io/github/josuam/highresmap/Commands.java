@@ -12,6 +12,7 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import java.util.List;
 import java.util.function.Consumer;
 import io.github.josuam.highresmap.share.Diagnostics;
+import io.github.josuam.highresmap.share.Discovery;
 import io.github.josuam.highresmap.share.Manage;
 import io.github.josuam.highresmap.share.ShareClient;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
@@ -40,6 +41,11 @@ final class Commands {
                         .executes(ctx -> { ShareClient.openScreen(); return 1; })
                         .then(ClientCommands.argument("line", StringArgumentType.greedyString())
                                 .executes(ctx -> HighResMapClient.shareCommand(StringArgumentType.getString(ctx, "line")))))
+                .then(literal("join")
+                        .executes(ctx -> help("all"))
+                        .then(ClientCommands.argument("host", StringArgumentType.word())
+                                .then(ClientCommands.argument("map", StringArgumentType.word())
+                                        .executes(ctx -> Discovery.join(StringArgumentType.getString(ctx, "host"), StringArgumentType.getString(ctx, "map"))))))
                 .then(leaf("status", ctx -> { HighResMapClient.chat(HighResMapClient.prefixed(ShareClient.status())); return 1; }))
                 .then(literal("maps")
                         .executes(ctx -> { ShareClient.mapsCommand(); return 1; })
@@ -72,6 +78,9 @@ final class Commands {
                                 .then(ClientCommands.argument("id", IntegerArgumentType.integer(1))
                                         .executes(ctx -> { Manage.unhide(IntegerArgumentType.getInteger(ctx, "id")); return 1; })))
                         .then(leaf("key", ctx -> { Manage.key(); return 1; }))
+                        .then(literal("discover").executes(ctx -> help("team"))
+                                .then(leaf("on", ctx -> { Manage.discover(true); return 1; }))
+                                .then(leaf("off", ctx -> { Manage.discover(false); return 1; })))
                         .then(leaf("lobby", ctx -> { Manage.lobby(); return 1; }))
                         .then(literal("worlds").executes(ctx -> help("team"))
                                 .then(ClientCommands.argument("json", StringArgumentType.greedyString())

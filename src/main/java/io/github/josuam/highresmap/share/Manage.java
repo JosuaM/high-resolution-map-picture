@@ -119,6 +119,22 @@ public final class Manage {
         send(c, "worlds_done");
     }
 
+    /** Allows or stops automatic discovery for the world the owner is in, with the address the game is really connected to. */
+    public static void discover(boolean on) {
+        String address = ShareClient.currentServer(), world = ShareClient.currentWorld();
+        if (address == null || world == null) {
+            noWorld();
+            return;
+        }
+        JsonObject c = cmd("entdecken");
+        c.addProperty("adresse", address);
+        c.addProperty("kennung", world);
+        c.addProperty("an", on);
+        String ip = ShareClient.currentServerIp();
+        if (ip != null) c.addProperty("ip", ip);
+        send(c, on ? "discover_on" : "discover_off");
+    }
+
     /** A new member key: the old line stops working, the new one is said only to the sender. */
     public static void key() {
         send(cmd("schluessel"), "");

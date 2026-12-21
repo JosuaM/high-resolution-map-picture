@@ -95,6 +95,8 @@ public final class ShareClient {
     private static Sender.State askProblem;
     /** What the map server last said about each map ("" = the map list itself). A problem of a map you do not use stays quiet. */
     private static final Map<String, Sender.State> askProblems = new LinkedHashMap<>();
+    /** The problem of the map that matters here, refreshed every tick on the game thread (also read by tests off it). */
+    private static volatile Sender.State relevantState;
     /** When the lists were last complete, for the pause between fetches on entering a world. */
     private static long listsAt;
     /** {@code /map karte neu}: tell the result once everything asked for has answered. */
@@ -301,6 +303,7 @@ public final class ShareClient {
         askAt = 0;
         askProblem = null;
         askProblems.clear();
+        relevantState = null;
         refusedHere = false;
         toldMap = "";
         reportLists = false;
@@ -385,7 +388,7 @@ public final class ShareClient {
 
     /** What the connection is doing, {@code null} while there is none (also used by tests). */
     public static Sender.State state() {
-        if (state == null && ShareConfig.enabled && relevantProblem() == Sender.State.WRONG_KEY) return Sender.State.WRONG_KEY;
+        if (state == null && ShareConfig.enabled && relevantState == Sender.State.WRONG_KEY) return Sender.State.WRONG_KEY;
         return state;
     }
 
@@ -421,6 +424,7 @@ public final class ShareClient {
                 return;
             }
             recognise(mc);
+            relevantState = relevantProblem();
             Line line = ShareConfig.enabled ? Line.parse(ShareConfig.line) : null;
             String address = mc.player == null ? null : currentServer();
             // The map in the game needs the answer of the map server too, even while you do not share yourself.
@@ -908,13 +912,11 @@ public final class ShareClient {
     public static Component status() {
         if (!ShareConfig.enabled) return Component.translatable("high_resolution_map_picture.share.status.off");
         if (worldsByMap.isEmpty()) {
-            Sender.State problem = relevantProblem();
-            if (problem != null) return text(problem);
+            if (relevantState != null) return text(relevantState);
             if (!ShareConfig.worldsAll().isEmpty()) return Component.translatable("high_resolution_map_picture.share.status.no_areas");
             return Component.translatable(currentServer() == null ? "high_resolution_map_picture.share.status.no_server" : "high_resolution_map_picture.share.state.connecting");
         }
-        Sender.State problem = relevantProblem();
-        if (problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS) return text(problem);
+        if (relevantState == Sender.State.WRONG_KEY || relevantState == Sender.State.WRONG_ADDRESS) return text(relevantState);
         String address = currentServer();
         if (address == null) return Component.translatable("high_resolution_map_picture.share.status.no_server");
         if (!addressKnown(address)) {

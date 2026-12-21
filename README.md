@@ -7,11 +7,14 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 
 ## What leaves your computer
 
-- **Nothing** until you enter a line with `/map connect` or in the mod's share screen.
-- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Your position is public on the web map too; the mod warns you once, and `/map position off` switches that off.
+- **No map data** until you enter a line with `/map connect`, use the mod's share screen, or explicitly click a discovered connection offer.
+- **Automatic connection offers:** while you have no connection line, joining a multiplayer server can make the mod download the public discovery index of this mod project and the public directories listed there. These requests contain no Minecraft name, UUID or key; as with every network connection, the contacted servers can of course see your internet address. The mod only reads the Minecraft server name and the remote address of the already existing connection. It does not resolve or contact the Minecraft server for this and sends no packet to it. Name and UUID are compared only inside your game with public member fingerprints. A fitting connection is only offered in chat; nothing connects automatically.
+- **Only after you click such an offer**, the mod proves your Minecraft account to the map server with Mojang's player certificate and receives a personal connection line if the server confirms that you are a member.
+- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Your position is public on the web map too; the mod warns you once, and `/map position off` switches that off. With the position, the client-side AFK state is shown: after three minutes without input or head movement the mod sends only that one true/false state, never which keys or buttons were used.
 - **Only if you choose to report an issue:** The Insel map server receives technical diagnostics (versions, status codes, and counters), not your chat, game logs, name, position or credentials in the report.
-- **While the map in the game is open** and a line is set, it loads the map's data like a browser would (from the map server and its website). Nothing is loaded while the map is closed. There is a fixed limit of requests per day.
+- **While the map in the game is enabled** and a line is set, it loads the map's data like a browser would (from the map server and its website), also in the background so that the area around you is current when you open the map. There is a fixed limit of requests per day.
 - The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
+- The mod is observational only: it never moves the player, clicks, changes the inventory or otherwise plays for you, and it sends no gameplay packets to the Minecraft server.
 - The line contains a key. Do not pass it on.
 
 ## Usage
@@ -30,6 +33,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map help` | all commands |
 | `/map on`/`off` | the whole mod: off records, shows and sends nothing |
 | `/map connect [line]` | open the connection screen, or enter the line of a map and start sharing |
+| `/map join <host> <map>` | the command behind a discovered connection offer; asks for a personal line only after this explicit action |
 | `/map status` | whether sharing is running, and if not, why |
 | `/map maps` | list the reachable maps you can contribute to |
 | `/map maps refresh` | fetch the list of maps and their worlds again |
@@ -39,7 +43,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map report` | send a diagnostic report to the Insel map server |
 | `/map reset` | forget the line and start the mod afresh |
 
-Everything with rectangles, pictures, heights, gaps, layers and the network display is in the panel instead of commands. `/map team …` for managing a map is only suggested and run while the connected map server recognises you as its owner or a team member. An incomplete or unknown command is answered by the mod with the matching help.
+Everything with rectangles, pictures, heights, gaps, layers and the network display is in the panel instead of commands. `/map team …` for managing a map is only suggested and run while the connected map server recognises you as its owner or a team member; `/map team discover on` allows members to find the current world automatically and `/map team discover off` stops that again. An incomplete or unknown command is answered by the mod with the matching help.
 
 ## What it records
 

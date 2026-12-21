@@ -4,9 +4,10 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.share.core.DiscoveryCore;
 import io.github.josuam.highresmap.share.core.Identity;
 import io.github.josuam.highresmap.share.core.Line;
+import io.github.josuam.highresmap.share.core.Sender;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -14,8 +15,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -118,7 +117,7 @@ public final class Discovery {
                 if (offer != null) return offer;
             }
             return null;
-        } catch (IOException | InterruptedException | NoSuchAlgorithmException | RuntimeException e) {
+        } catch (IOException | InterruptedException | RuntimeException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
             return null;
         } finally {
@@ -126,9 +125,10 @@ public final class Discovery {
         }
     }
 
-    private static Offer findOn(HttpClient http, Server s, Request request) throws IOException, InterruptedException, NoSuchAlgorithmException {
+    private static Offer findOn(HttpClient http, Server s, Request request) throws IOException, InterruptedException {
         JsonObject answer = json(fetch(http, s.directory(), MOST_BYTES).body());
-        JsonElement karten = answer == null ? null : answer.get("karten");
+        if (!DiscoveryCore.protocol(answer, Sender.PROTOCOL)) return null;
+        JsonElement karten = answer.get("karten");
         if (karten == null || !karten.isJsonArray()) return null;
         for (JsonElement element : karten.getAsJsonArray()) {
             if (!element.isJsonObject()) continue;
@@ -146,29 +146,16 @@ public final class Discovery {
         if (list == null || !list.isJsonArray()) return false;
         for (JsonElement element : list.getAsJsonArray()) {
             if (!element.isJsonPrimitive()) continue;
-            String candidate = bare(element.getAsString());
+            String candidate = DiscoveryCore.bare(element.getAsString());
             if (candidate.isEmpty()) continue;
-            if (!ips && hostMatches(request.address(), candidate)) return true;
-            if (ips && request.ip() != null && request.ip().equals(candidate)) return true;
+            if (!ips && DiscoveryCore.hostMatches(request.address(), candidate)) return true;
+            if (ips && request.ip() != null && DiscoveryCore.bare(request.ip()).equals(candidate)) return true;
         }
         return false;
     }
 
-    private static boolean hostMatches(String host, String candidate) {
-        host = bare(host);
-        return isIp(candidate) ? host.equals(candidate) : host.equals(candidate) || host.endsWith("." + candidate);
-    }
-
-    private static boolean member(JsonElement list, Request request) throws NoSuchAlgorithmException {
-        if (list == null || !list.isJsonArray()) return false;
-        String uuid = "u:" + sha256(request.uuid());
-        String name = "n:" + sha256(request.name().toLowerCase(Locale.ROOT));
-        for (JsonElement element : list.getAsJsonArray()) {
-            if (!element.isJsonPrimitive()) continue;
-            String fingerprint = element.getAsString();
-            if (fingerprint.equals(uuid) || fingerprint.equals(name)) return true;
-        }
-        return false;
+    private static boolean member(JsonElement list, Request request) {
+        return DiscoveryCore.member(list, request.uuid(), request.name());
     }
 
     private static void offer(Offer offer) {
@@ -180,6 +167,10 @@ public final class Discovery {
 
     /** {@code /map join <host> <map>} behind the clickable offer: asks for a personal line and stores it only after success. */
     public static int join(String authority, String map) {
+        if (!ShareConfig.line.isBlank()) {
+            ShareClient.say(Component.translatable("high_resolution_map_picture.discover.already").withStyle(ChatFormatting.RED));
+            return 0;
+        }
         if (!authority.matches("[A-Za-z0-9.-]{1,120}(?::[0-9]{1,5})?") || !map.matches("[a-z0-9]{1,24}")) {
             ShareClient.say(Component.translatable("high_resolution_map_picture.discover.failed").withStyle(ChatFormatting.RED));
             return 0;
@@ -194,6 +185,10 @@ public final class Discovery {
             try {
                 String line = fetchLine(authority, map);
                 Minecraft.getInstance().execute(() -> {
+                    if (!ShareConfig.line.isBlank()) {
+                        ShareClient.say(Component.translatable("high_resolution_map_picture.discover.already").withStyle(ChatFormatting.RED));
+                        return;
+                    }
                     Component problem = ShareClient.share(true, line);
                     ShareClient.say(problem != null ? problem
                             : Component.translatable("high_resolution_map_picture.msg.share_on").withStyle(ChatFormatting.GREEN));
@@ -237,7 +232,7 @@ public final class Discovery {
             if (joined.status() != 200 || body == null || !body.has("zeile")) throw new IOException("join refused");
             String line = body.get("zeile").getAsString();
             Line parsed = Line.parse(line);
-            if (parsed == null || !parsed.host().equals(authority) || !parsed.map().equals(map)) throw new IOException("bad line");
+            if (parsed == null || !parsed.host().equals(proof.host()) || !parsed.map().equals(map)) throw new IOException("bad line");
             return line;
         } finally {
             http.shutdown();
@@ -296,24 +291,6 @@ public final class Discovery {
     private static String text(JsonObject object, String field) {
         JsonElement element = object.get(field);
         return element != null && element.isJsonPrimitive() ? element.getAsString() : "";
-    }
-
-    private static String bare(String address) {
-        String bare = address == null ? "" : address.trim().toLowerCase(Locale.ROOT);
-        if (bare.endsWith(":25565")) bare = bare.substring(0, bare.length() - 6);
-        while (bare.endsWith(".")) bare = bare.substring(0, bare.length() - 1);
-        return bare;
-    }
-
-    private static boolean isIp(String text) {
-        return text.matches("\\d{1,3}(?:\\.\\d{1,3}){3}") || text.matches("[0-9a-f:]{2,64}") && text.contains(":");
-    }
-
-    private static String sha256(String text) throws NoSuchAlgorithmException {
-        byte[] digest = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-        StringBuilder out = new StringBuilder(digest.length * 2);
-        for (byte b : digest) out.append(String.format("%02x", b));
-        return out.toString();
     }
 
     private static class CertificateMissing extends Exception {}

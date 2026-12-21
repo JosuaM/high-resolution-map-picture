@@ -39,6 +39,7 @@ public final class SelfTest {
 
     public static void main(String[] args) throws Exception {
         line();
+        discovery();
         part();
         outbox();
         identity();
@@ -154,6 +155,25 @@ public final class SelfTest {
                 "https://maps.example.org/s26/#", "maps.example.org/s26/#k", "https://user@maps.example.org/s26/#k", "https://maps.example.org/s26/?a=1#k", "hello", "", null}) {
             check(Line.parse(bad) == null, "refused: " + bad);
         }
+    }
+
+    private static void discovery() {
+        System.out.println("automatic connection discovery");
+        check(DiscoveryCore.bare(" Play.CastCrafter.de.:25570 ").equals("play.castcrafter.de"), "server address without case, port and trailing dots");
+        check(DiscoveryCore.hostMatches("play.castcrafter.de", "castcrafter.de"), "a subdomain belongs to the public server address");
+        check(!DiscoveryCore.hostMatches("fremdcastcrafter.de", "castcrafter.de"), "only real subdomains, not names that merely end alike");
+        check(DiscoveryCore.hostMatches("example.net:25570", "example.net"), "a port does not hide the server");
+        check(DiscoveryCore.hostMatches("85.155.227.68", "85.155.227.68"), "the really connected IP matches exactly");
+        check(!DiscoveryCore.hostMatches("85.155.227.69", "85.155.227.68") && !DiscoveryCore.hostMatches("1.85.155.227.68", "85.155.227.68"), "another IP does not");
+        String uuid = "00000000000000000000000000000001";
+        check(DiscoveryCore.sha256(uuid).equals("e0cca2965509df678c8064f5e0b9076016fa752f88a6c749768db83479450cc5"), "the same member fingerprint as the map server");
+        var members = JsonParser.parseString("[\"u:e0cca2965509df678c8064f5e0b9076016fa752f88a6c749768db83479450cc5\",\"n:ba9c736f19e7f60b7f6764adb0b7908c0a2b394e09b6c09863528c7f2bc86095\"]");
+        check(DiscoveryCore.member(members, uuid, "AndererName"), "member by UUID");
+        check(DiscoveryCore.member(members, "0123456789abcdef0123456789abcdef", "Probe"), "member by name, without case");
+        check(!DiscoveryCore.member(members, "0123456789abcdef0123456789abcdef", "Fremder"), "no member, no offer");
+        check(DiscoveryCore.protocol(JsonParser.parseString("{\"ab\":3,\"bis\":3}").getAsJsonObject(), Sender.PROTOCOL), "the directory speaks this protocol");
+        check(!DiscoveryCore.protocol(JsonParser.parseString("{\"ab\":4,\"bis\":4}").getAsJsonObject(), Sender.PROTOCOL)
+                && !DiscoveryCore.protocol(JsonParser.parseString("{}").getAsJsonObject(), Sender.PROTOCOL), "another or missing protocol means no offer");
     }
 
     private static String sentTex(List<Outbox.Item> items, Map<String, Integer> known) throws IOException {

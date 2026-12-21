@@ -21,7 +21,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
 public final class Diagnostics {
-    private static final String HOST = "karte.cc-insel.de";
+    private static final String HOST = "api.cc-insel.de";
     private static final String TEXT = "high_resolution_map_picture.diagnostics.";
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private static final Deque<String> EVENTS = new ArrayDeque<>();

@@ -53,6 +53,8 @@ public final class ShareClient {
     private static int sentColumns;
     private static long lastMillis = -1;
     private static boolean toldUnreachable;
+    /** "Connected" was already said for this sender: a silent reconnect does not say it again. */
+    private static boolean connectedSaid;
     private static String toldRelease = "";
     /** A lobby is often only passed through: the hint about another world comes after staying there, and once per game start. */
     private static final int OTHER_WORLD_TICKS = 300;
@@ -91,6 +93,8 @@ public final class ShareClient {
     /** When to ask the map server next. 0: right away, so every game start asks once. */
     private static long askAt;
     private static Sender.State askProblem;
+    /** What the map server last said about each map ("" = the map list itself). A problem of a map you do not use stays quiet. */
+    private static final Map<String, Sender.State> askProblems = new LinkedHashMap<>();
     /** When the lists were last complete, for the pause between fetches on entering a world. */
     private static long listsAt;
     /** {@code /map karte neu}: tell the result once everything asked for has answered. */
@@ -296,6 +300,7 @@ public final class ShareClient {
         loadRemote();
         askAt = 0;
         askProblem = null;
+        askProblems.clear();
         refusedHere = false;
         toldMap = "";
         reportLists = false;
@@ -380,7 +385,7 @@ public final class ShareClient {
 
     /** What the connection is doing, {@code null} while there is none (also used by tests). */
     public static Sender.State state() {
-        if (state == null && ShareConfig.enabled && askProblem == Sender.State.WRONG_KEY) return askProblem;
+        if (state == null && ShareConfig.enabled && relevantProblem() == Sender.State.WRONG_KEY) return Sender.State.WRONG_KEY;
         return state;
     }
 
@@ -533,27 +538,22 @@ public final class ShareClient {
     /** The map the shared map in the game would show here, {@code null} if none applies. */
     private static String shownMap(String address) {
         if (worldsByMap.isEmpty()) return null;
+        // A picked map is shown even where the world belongs to another one; sending keeps to the world's own map.
+        String pick = ShareConfig.mapPick;
+        if (!pick.isEmpty() && mapList().stream().anyMatch(e -> e.id().equals(pick))) return pick;
         if (world == null) return viewMap(address);
         Maps.Found found = resolve(address);
         return found == null ? null : found.map();
     }
 
-    /** The maps a player can pick in the panel: all of them, or only the picked one if it still exists. */
-    private static List<Maps.Entry> pickable() {
-        List<Maps.Entry> all = mapList();
-        String pick = ShareConfig.mapPick;
-        if (pick.isEmpty() || all.stream().noneMatch(e -> e.id().equals(pick))) return all;
-        return all.stream().filter(e -> e.id().equals(pick)).toList();
-    }
-
     /** Which map this world belongs to, over all known maps: exact fingerprint before wildcard. */
     private static Maps.Found resolve(String address) {
-        return Maps.find(pickable(), worldsByMap, address, world);
+        return Maps.find(mapList(), worldsByMap, address, world);
     }
 
     /** Whether any known map takes blocks from this server address. */
     private static boolean addressKnown(String address) {
-        for (Maps.Entry e : pickable()) {
+        for (Maps.Entry e : mapList()) {
             Worlds w = worldsByMap.get(e.id());
             if (w != null && w.knowsAddress(address)) return true;
         }
@@ -563,7 +563,7 @@ public final class ShareClient {
     /** The addresses all known maps take blocks from, for the "wrong server" hint. */
     private static String allAddresses() {
         List<String> all = new ArrayList<>();
-        for (Maps.Entry e : pickable()) {
+        for (Maps.Entry e : mapList()) {
             Worlds w = worldsByMap.get(e.id());
             if (w == null) continue;
             for (Worlds.World wld : w.list()) for (String a : wld.addresses()) if (!all.contains(a)) all.add(a);
@@ -573,7 +573,7 @@ public final class ShareClient {
 
     /** While the world is not recognised yet: the first map (in order) that knows this server address. */
     private static String viewMap(String address) {
-        for (Maps.Entry e : pickable()) {
+        for (Maps.Entry e : mapList()) {
             Worlds w = worldsByMap.get(e.id());
             if (w != null && w.knowsAddress(address)) return e.id();
         }
@@ -642,7 +642,7 @@ public final class ShareClient {
                 listsDone();
                 return;
             }
-            problem(answer.problem());
+            problem("", answer.problem());
             askProblem = answer.problem();
             if (answer.problem() != null) listFailures++;
             if (answer.body() == null) {
@@ -671,7 +671,7 @@ public final class ShareClient {
                 listsDone();
                 return;
             }
-            problem(answer.problem());
+            problem(id, answer.problem());
             askProblem = answer.problem();
             if (answer.problem() != null) listFailures++;
             if (answer.body() == null) {
@@ -691,9 +691,32 @@ public final class ShareClient {
         }));
     }
 
-    /** Tells about a wrong key or address once per change, like the single-map version did. */
-    private static void problem(Sender.State problem) {
-        if (problem != askProblem && (problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS)) say(text(problem));
+    /**
+     * Remembers what the map server said about one map and tells about a wrong key or address once per map and change —
+     * but only for the map that is shown here: another map of the server can have another key and still work fine.
+     */
+    private static void problem(String map, Sender.State problem) {
+        Sender.State before = problem == null ? askProblems.remove(map) : askProblems.put(map, problem);
+        if (problem == null || problem == before) return;
+        if ((problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS) && map.equals(relevantMap())) say(text(problem));
+    }
+
+    /** The map whose problems matter right now: the one shown (picked or the world's own), else the map of the line. */
+    private static String relevantMap() {
+        String address = currentServer();
+        if (address != null) {
+            String shown = shownMap(address);
+            if (shown != null) return shown;
+        }
+        Line line = Line.parse(ShareConfig.line);
+        return line == null ? "" : line.map();
+    }
+
+    /** The last problem of the map that matters here, or of the map list if that map has none. */
+    private static Sender.State relevantProblem() {
+        String shown = relevantMap();
+        Sender.State p = shown.isEmpty() ? null : askProblems.get(shown);
+        return p != null ? p : askProblems.get("");
     }
 
     /** Called whenever an ask has answered: the lists are complete once nothing is pending any more. */
@@ -748,16 +771,11 @@ public final class ShareClient {
         return e != null ? e : new Maps.Entry(id, id);
     }
 
-    /** The panel's picker cycles: auto, then each map. */
-    public static void cycleMapPick() {
-        List<Maps.Entry> list = mapList();
-        if (list.isEmpty()) return;
-        List<String> order = new ArrayList<>();
-        order.add("");
-        for (Maps.Entry e : list) order.add(e.id());
-        int at = order.indexOf(ShareConfig.mapPick);
-        ShareConfig.mapPick = order.get(Math.floorMod(at + 1, order.size()));
+    /** The panel's picker: which map the shared map shows; empty means the world decides. */
+    public static void pickMap(String id) {
+        ShareConfig.mapPick = id;
         ShareConfig.save();
+        askAt = 0; // its worlds may not have been asked for yet
     }
 
     private static void start(Line line, String address, Worlds.World here, String map) {
@@ -765,6 +783,7 @@ public final class ShareClient {
         sentColumns = 0;
         lastMillis = -1;
         toldUnreachable = false;
+        connectedSaid = false;
         outbox.clear();
         sharing = here;
         sharingMap = map;
@@ -831,8 +850,10 @@ public final class ShareClient {
         switch (now) {
             case CONNECTING -> {}
             case CONNECTED -> {
+                boolean wasTold = toldUnreachable;
                 toldUnreachable = false;
-                say(Component.translatable("high_resolution_map_picture.share.chat.connected", here.areaNames()));
+                if (!connectedSaid || wasTold) say(Component.translatable("high_resolution_map_picture.share.chat.connected", here.areaNames()));
+                connectedSaid = true;
                 // Told once, clearly: others can see where you are, and how to stop that.
                 if (ShareConfig.position && !ShareConfig.positionTold && sender != null && sender.placing() != 0) {
                     ShareConfig.positionTold = true;
@@ -887,11 +908,13 @@ public final class ShareClient {
     public static Component status() {
         if (!ShareConfig.enabled) return Component.translatable("high_resolution_map_picture.share.status.off");
         if (worldsByMap.isEmpty()) {
-            if (askProblem != null) return text(askProblem);
+            Sender.State problem = relevantProblem();
+            if (problem != null) return text(problem);
             if (!ShareConfig.worldsAll().isEmpty()) return Component.translatable("high_resolution_map_picture.share.status.no_areas");
             return Component.translatable(currentServer() == null ? "high_resolution_map_picture.share.status.no_server" : "high_resolution_map_picture.share.state.connecting");
         }
-        if (askProblem == Sender.State.WRONG_KEY) return text(askProblem);
+        Sender.State problem = relevantProblem();
+        if (problem == Sender.State.WRONG_KEY || problem == Sender.State.WRONG_ADDRESS) return text(problem);
         String address = currentServer();
         if (address == null) return Component.translatable("high_resolution_map_picture.share.status.no_server");
         if (!addressKnown(address)) {

@@ -38,8 +38,15 @@ public final class MapStore {
     /** A layer with this ending is drawn from the own map with the shared map of the server laid on top. Never written. */
     public static final String SHARED = "+shared";
 
+    /**
+     * What stands between {@code shared_} and the layer name: map and world prefix of the shared map that is shown now,
+     * with a trailing {@code _}; empty for the map of the own line in its main world (the names it always had).
+     * Set by the shared map; another map or world prefix never writes into the same folders.
+     */
+    public static volatile String sharedTag = "";
+
     /** The layer in which the shared map of the server is kept, next to your own. */
-    public static String sharedLayer(String layer) { return "shared_" + folderName(layer); }
+    public static String sharedLayer(String layer) { return "shared_" + sharedTag + folderName(layer); }
 
     private static String own(String layer) { return layer.substring(0, layer.length() - SHARED.length()); }
 

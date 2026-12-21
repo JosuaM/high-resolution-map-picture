@@ -8,6 +8,8 @@ import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.SharedFormat;
 import io.github.josuam.highresmap.core.Textures;
+import io.github.josuam.highresmap.share.ShareClient;
+import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.core.Line;
 import io.github.josuam.highresmap.share.core.NetStats;
 import java.awt.image.BufferedImage;
@@ -84,6 +86,12 @@ public final class SharedMap {
         return null;
     }
 
+    /** The dimension name the map server uses for a layer of the shown map, world prefix included; {@code null} without a session. */
+    static String serverDimension(String layer) {
+        Session s = session;
+        return s == null ? null : s.serverDim(layer);
+    }
+
     /** The layer the map screen draws and exports: with the shared map on top, if there is one for this world. */
     static String shown(String layer) {
         return session != null && dimensionFor(layer) != null ? layer + MapStore.SHARED : layer;
@@ -105,7 +113,7 @@ public final class SharedMap {
         Session s = session;
         if (s == null) return null;
         String own = layer.endsWith(MapStore.SHARED) ? layer.substring(0, layer.length() - MapStore.SHARED.length()) : layer;
-        String dimension = dimensionFor(own);
+        String dimension = s.serverDim(own);
         return dimension == null ? null : s.overviews.get(dimension + "/" + rx + "_" + rz);
     }
 
@@ -140,27 +148,84 @@ public final class SharedMap {
         String[] sources = line == null || store == null ? null : sources(about);
         Session s = session;
         if (sources == null) {
-            if (s != null) { session = null; submit(s::end); }
+            if (s != null) { session = null; MapStore.sharedTag = ""; submit(s::end); }
             return;
         }
-        if (s == null || s.store != store || !s.map.equals(line) || !s.basis.equals(sources[0]) || !s.blockList.equals(sources[1])) {
+        if (s == null || s.store != store || !s.map.equals(line) || !s.basis.equals(sources[0]) || !s.blockList.equals(sources[1]) || !s.prefix.equals(sources[2])) {
             if (s != null) submit(s::end);
             problem = null;
-            session = new Session(store, line, sources[0], sources[1]);
+            session = new Session(store, line, sources[0], sources[1], sources[2]);
+            MapStore.sharedTag = tag(line, sources[2]);
             worker();
         }
+    }
+
+    /**
+     * What stands before the layer names of the shared map in the map folder: nothing for the map of the own line in its
+     * main world (the names it always had), otherwise map and world prefix, so two maps or two worlds never share a tile.
+     */
+    private static String tag(Line line, String prefix) {
+        Line own = Line.parse(ShareConfig.line);
+        boolean standard = own != null && own.map().equals(line.map()) && prefix.isEmpty();
+        return standard ? "" : MapStore.folderName(line.map()) + "_" + MapStore.folderName(prefix) + "_";
     }
 
     /** Where the website of the map keeps its data, from the answer of the map server; only encrypted addresses. */
     private static String[] sources(String about) {
         if (about == null || about.isEmpty()) return null;
         try {
-            JsonObject o = JsonParser.parseString(about).getAsJsonObject().getAsJsonObject("ansehen");
+            JsonObject root = JsonParser.parseString(about).getAsJsonObject();
+            JsonObject o = root.getAsJsonObject("ansehen");
             String basis = o.get("basis").getAsString(), blocks = o.get("bloecke").getAsString();
-            return safe(basis) && safe(blocks) && blocks.endsWith(".json") ? new String[] {basis.replaceAll("/+$", ""), blocks} : null;
+            return safe(basis) && safe(blocks) && blocks.endsWith(".json")
+                    ? new String[] {basis.replaceAll("/+$", ""), blocks, prefixOf(root)} : null;
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * The prefix of the world the shared map is for, as the map server names it ({@code ""} for the main map, also while the
+     * server does not say it yet): the world you are in if it is named, else the main world of the map, else the first that
+     * is behind your server address.
+     */
+    private static String prefixOf(JsonObject root) {
+        JsonElement welten = root.get("welten");
+        if (welten == null || !welten.isJsonArray()) return "";
+        String id = ShareClient.currentWorld(), address = ShareClient.currentServer();
+        JsonObject chosen = null, plain = null, first = null;
+        for (JsonElement e : welten.getAsJsonArray()) {
+            if (!e.isJsonObject()) continue;
+            JsonObject w = e.getAsJsonObject();
+            if (!onAddress(w, address)) continue;
+            if (first == null) first = w;
+            String kennung = text(w, "kennung");
+            if (id != null && !id.isEmpty() && id.equals(kennung)) { chosen = w; break; }
+            if (plain == null && text(w, "praefix").isEmpty()) plain = w;
+        }
+        JsonObject w = chosen != null ? chosen : plain != null ? plain : first;
+        return w == null ? "" : text(w, "praefix");
+    }
+
+    /** Whether a world of the answer may be behind this server address (same rule as the map server). */
+    private static boolean onAddress(JsonObject w, String address) {
+        JsonElement list = w.get("adressen");
+        if (address == null || list == null || !list.isJsonArray() || list.getAsJsonArray().isEmpty()) return true;
+        String here = bare(address);
+        for (JsonElement e : list.getAsJsonArray()) {
+            String allowed = bare(e.getAsString());
+            if (here.equals(allowed) || here.endsWith("." + allowed)) return true;
+        }
+        return false;
+    }
+
+    private static String bare(String address) {
+        return address.trim().toLowerCase(java.util.Locale.ROOT).replaceFirst(":\\d{1,5}$", "").replaceFirst("\\.+$", "");
+    }
+
+    private static String text(JsonObject object, String field) {
+        JsonElement value = object.get(field);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
     }
 
     private static boolean safe(String address) {
@@ -195,6 +260,8 @@ public final class SharedMap {
         private final MapStore store;
         private final Line map;
         private final String basis, blockList;
+        /** The world prefix of the map server ({@code ""} for the main map): its dimensions are {@code <prefix>_overworld} and so on. */
+        private final String prefix;
         private final Path cache;
         volatile View view;
         volatile List<Player> players = List.of();
@@ -209,6 +276,8 @@ public final class SharedMap {
         private final Map<Integer, SharedFormat.Named> named = new HashMap<>();
         /** Number of the atlas of the website → id of the palette of this map folder. */
         private final Map<Integer, Short> ids = new HashMap<>();
+        /** Before the block numbers of the website in the palette names: nothing for the map of the own line, else its label. */
+        private final String webPrefix;
         private final Map<Integer, Boolean> gray = new HashMap<>();
         /** Files on their way, by the place they will be kept at; and those that just could not be had. */
         private final Map<Path, CompletableFuture<HttpResponse<byte[]>>> fetching = new LinkedHashMap<>();
@@ -229,17 +298,31 @@ public final class SharedMap {
         private final Map<String, String> overviewSeen = new HashMap<>();
         private final Map<String, Long> overviewTried = new HashMap<>();
 
-        Session(MapStore store, Line map, String basis, String blockList) {
+        Session(MapStore store, Line map, String basis, String blockList, String prefix) {
             this.store = store;
             this.map = map;
             this.basis = basis;
             this.blockList = blockList;
+            this.prefix = prefix;
+            Line own = Line.parse(ShareConfig.line);
+            this.webPrefix = own != null && own.map().equals(map.map()) ? "" : MapStore.folderName(map.label()) + "/";
             this.cache = HighResMapClient.dataRoot().resolve("shared-cache").resolve(MapStore.folderName(map.label()));
             try (InputStream in = Files.newInputStream(store.root().resolve("shared.txt"))) {
                 done.load(in);
             } catch (IOException | IllegalArgumentException e) {
                 // Nothing fetched for this world yet.
             }
+        }
+
+        /** The dimension name the map server uses for a layer: with the world prefix, if the world has one. */
+        String serverDim(String layer) {
+            String base = dimensionFor(layer);
+            return base == null ? null : prefix.isEmpty() ? base : prefix + "_" + base;
+        }
+
+        /** Whether a server dimension is a nether (the ceiling is all that is wanted there). */
+        private static boolean isNether(String dimension) {
+            return dimension.equals("nether") || dimension.endsWith("_nether");
         }
 
         void safely(Task task) {
@@ -276,7 +359,7 @@ public final class SharedMap {
                 pingedAt = now;
                 socket.sendText("ping", true);
             }
-            String dimension = dimensionFor(v.layer);
+            String dimension = serverDim(v.layer);
             if (dimension == null) return;
             int wide = v.toX - v.fromX + 1, high = v.toZ - v.fromZ + 1;
             if ((long) wide * high > MOST_TILES_IN_VIEW) return;
@@ -451,7 +534,7 @@ public final class SharedMap {
             Region region = store.region(shared, rx, rz, true);
             short[] id = new short[3], height = new short[3];
             int[] colour = new int[3];
-            boolean roof = dimension.equals("nether");
+            boolean roof = isNether(dimension);
             for (int i = 0; i < 4; i++) {
                 SharedFormat.Tile t = tiles[i];
                 for (int z = 0; z < SharedFormat.SIDE; z++) {
@@ -492,7 +575,7 @@ public final class SharedMap {
                 int k = c.x().length;
                 for (int j = 0; j < k; j++) {
                     if (c.x()[j] >> 9 != rx || c.z()[j] >> 9 != rz) continue;
-                    column(c.id(), c.height(), c.colour(), j, k, dimension.equals("nether"), id, height, colour);
+                    column(c.id(), c.height(), c.colour(), j, k, isNether(dimension), id, height, colour);
                     region.set(Region.index(c.x()[j], c.z()[j]), id, height, colour);
                 }
             }
@@ -551,7 +634,7 @@ public final class SharedMap {
             String texture;
             if (place >= 0 && (place / cols + 1) * cell <= atlas.getHeight()) {
                 pixels = atlas.getRGB(place % cols * cell, place / cols * cell, cell, cell, null, 0, cell);
-                texture = "web/" + number;
+                texture = "web/" + webPrefix + number;
             } else {
                 // Not in any picture list: a plain surface in the colour the server named.
                 int rgb = 0x808080;
@@ -662,6 +745,7 @@ public final class SharedMap {
         }
 
         private void heard(String message) {
+            if (session != this) return;
             if (message.equals("pong")) return;
             JsonObject m = JsonParser.parseString(message).getAsJsonObject();
             if (m.has("orte")) {
@@ -698,7 +782,7 @@ public final class SharedMap {
         }
 
         private void changed(byte[] message) throws IOException {
-            if (message.length < 8 || index == null || blocks == null) return;
+            if (session != this || message.length < 8 || index == null || blocks == null) return;
             int nr = ByteBuffer.wrap(message).getInt();
             SharedFormat.Part part = SharedFormat.part(message, 4, message.length - 4);
             for (SharedFormat.Named n : part.named()) named.putIfAbsent(n.number(), n);
@@ -708,7 +792,7 @@ public final class SharedMap {
             Map<String, Object[]> touched = new HashMap<>();
             for (SharedFormat.Changes c : part.changes()) {
                 for (String layer : new String[] {"minecraft_overworld", "minecraft_the_nether_roof", "minecraft_the_end"}) {
-                    if (!c.dimension().equals(dimensionFor(layer))) continue;
+                    if (!c.dimension().equals(serverDim(layer))) continue;
                     String shared = MapStore.sharedLayer(layer);
                     for (int j = 0; j < c.x().length; j++) {
                         int rx = c.x()[j] >> 9, rz = c.z()[j] >> 9;

@@ -58,6 +58,11 @@ public final class Sender implements AutoCloseable {
     private static final long ACK_TIMEOUT_MS = 20_000;
     private static final long PING_MS = 50_000;
     private static final long FULL_PAUSE_MS = 600_000;
+    /**
+     * How long the map server may stay unreachable before it is told: the way there (and the server itself) drops a line
+     * now and then for a few seconds, and that is no reason to alarm anyone. Only the self test shortens it.
+     */
+    static long quietOutageMs = 15_000;
     /** At least this long before trying again after something that may well be over later (only the self test shortens it). */
     static long laterPauseMs = 30_000;
 
@@ -107,6 +112,8 @@ public final class Sender implements AutoCloseable {
     private final LinkedBlockingQueue<String> toTell = new LinkedBlockingQueue<>();
     private final Pace pace = new Pace();
     private State last;
+    /** When the current outage began; {@code -1} while the last try worked. */
+    private long downAt = -1;
 
     public Sender(Line line, String address, String world, Outbox outbox, Supplier<Identity> identity, Listener listener) {
         this.line = line;
@@ -182,6 +189,7 @@ public final class Sender implements AutoCloseable {
     private void report(State state, String detail) {
         if (!running || state == last) return;
         last = state;
+        if (state == State.CONNECTED) downAt = -1;
         listener.state(state, detail);
     }
 
@@ -199,7 +207,11 @@ public final class Sender implements AutoCloseable {
                     report(e.state, e.getMessage());
                     pause = Math.max(pause, laterPauseMs);
                 } catch (IOException | ExecutionException | TimeoutException | RuntimeException e) {
-                    report(State.UNREACHABLE, String.valueOf(e));
+                    // A short outage is only "connecting" again; a long one is told as unreachable, once.
+                    long now = System.currentTimeMillis();
+                    if (downAt < 0) downAt = now;
+                    if (now - downAt >= quietOutageMs) report(State.UNREACHABLE, String.valueOf(e));
+                    else report(State.CONNECTING, "again");
                 }
                 if (!running) return;
                 if (System.currentTimeMillis() - since > 60_000) pause = 2000;

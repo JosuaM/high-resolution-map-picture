@@ -60,6 +60,8 @@ final class SidePanel {
 
     /** The chosen area of the list (it shows its details), and what waits for a second click. */
     private String chosenArea, confirm = "";
+    /** Whether the list of maps to look at is open under its button. */
+    private boolean mapPickOpen;
     private String newName = "", coords = "", coordsOfSelection = "", heightFrom = "", heightTo = "", line = "";
     private Component problem;
     /** Looking these up reads folders, so not on every rebuild and tick: Xaero's maps once per visit, the layers once a second. */
@@ -83,6 +85,7 @@ final class SidePanel {
         section = next;
         scroll = 0;
         confirm = "";
+        mapPickOpen = false;
         problem = null;
         xaeroMaps = null;
         screen.rebuild();
@@ -417,6 +420,21 @@ final class SidePanel {
         }, f -> action.run(), false, null));
     }
 
+    /** One row of the open map picker: "" is the automatic choice, a map id picks that map. */
+    private void mapPickRow(String id, String name, boolean chosen) {
+        content.add(new Element("map_pick_" + id, PAD + 8, y, INNER - 8, ROW, (g, x, top, w, hovered) -> {
+            g.fill(x, top, x + w, top + ROW, chosen ? CHOSEN : hovered ? HOVER : FIELD);
+            center(g, font.plainSubstrByWidth(name, w - 8), x, top + 4, w, chosen ? WHITE : MUTED);
+        }, f -> {
+            mapPickOpen = false;
+            if (!ShareConfig.mapPick.equals(id)) {
+                ShareClient.pickMap(id);
+                screen.rebuild();
+            }
+        }, false, null));
+        y += ROW + GAP;
+    }
+
     private void heightSlider(String id, String key, IntSupplier shown, int least, int most, IntConsumer change) {
         int span = Math.max(1, most - least);
         slider(id, () -> text(key, shown.getAsInt()), (shown.getAsInt() - least) / (double) span, f -> change.accept(least + (int) Math.round(f * span)));
@@ -431,7 +449,11 @@ final class SidePanel {
             String pick = ShareConfig.mapPick;
             String chosen = pick.isEmpty() ? text("high_resolution_map_picture.panel.map_auto")
                     : maps.stream().filter(e -> e.id().equals(pick)).findFirst().map(Maps.Entry::name).orElse(pick);
-            button("map_pick", null, text("high_resolution_map_picture.panel.map", chosen), ShareClient::cycleMapPick, null);
+            button("map_pick", null, text("high_resolution_map_picture.panel.map", chosen), () -> mapPickOpen = !mapPickOpen, null);
+            if (mapPickOpen) {
+                mapPickRow("", text("high_resolution_map_picture.panel.map_auto"), pick.isEmpty());
+                for (Maps.Entry e : maps) mapPickRow(e.id(), e.name(), pick.equals(e.id()));
+            }
         }
         toggle("map", "high_resolution_map_picture.panel.map_on", () -> Settings.view, () -> {
             HighResMapClient.setView(false, false);

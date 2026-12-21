@@ -311,9 +311,10 @@ public final class MapScreen extends CompatScreen {
     /** The other players of the map who share where they are: their head and name. */
     private void drawOthers(GuiGraphicsExtractor g, String layer) {
         Minecraft mc = Minecraft.getInstance();
-        String dimension = Names.dimensionLabel(layer), me = mc.getUser().getName();
+        // The name the map server gives the dimension, with the world prefix if the world has one.
+        String dimension = SharedMap.serverDimension(layer), me = mc.getUser().getName();
         for (SharedMap.Player other : SharedMap.players()) {
-            if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
+            if (dimension == null || !other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
             int x = (int) Math.round(blockToScreenX(other.x() + 0.5)), z = (int) Math.round(blockToScreenZ(other.z() + 0.5));
             if (x < PANEL - 20 || x > width + 20 || z < -20 || z > height - BAR + 20) continue;
             g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);

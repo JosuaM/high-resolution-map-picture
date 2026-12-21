@@ -308,7 +308,7 @@ public class ShareClientTest implements FabricClientGameTest {
             ctx.waitTicks(10);
             ctx.getInput().pressKey(com.mojang.blaze3d.platform.InputConstants.KEY_RETURN);
             ctx.waitTicks(20);
-            expect(ShareConfig.line.isEmpty() && ShareConfig.worlds.isEmpty() && !ShareConfig.enabled, "/mapshare reset left something behind");
+            expect(ShareConfig.line.isEmpty() && ShareConfig.worlds.isEmpty() && !ShareConfig.enabled && ShareConfig.position, "/map reset left something behind, or the position stayed off");
             System.out.println("[MapShareTest] all good");
         } finally {
             // The line holds a key: it does not stay behind in the test's game folder.

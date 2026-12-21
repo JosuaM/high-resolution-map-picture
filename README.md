@@ -8,7 +8,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 ## What leaves your computer
 
 - **Nothing** until you enter a line with `/map connect` or in the mod's share screen.
-- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. If you enable `/map position on`, everyone who opens the web map can see your position.
+- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Your position is public on the web map too; the mod warns you once, and `/map position off` switches that off.
 - **Only if you choose to report an issue:** The Insel map server receives technical diagnostics (versions, status codes, and counters), not your chat, game logs, name, position or credentials in the report.
 - **While the map in the game is open** and a line is set, it loads the map's data like a browser would (from the map server and its website). Nothing is loaded while the map is closed. There is a fixed limit of requests per day.
 - The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.

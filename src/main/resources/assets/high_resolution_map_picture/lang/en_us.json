@@ -234,5 +234,6 @@
   "high_resolution_map_picture.share.team.key": "New member key – the old line stops working now: %s  %s",
   "high_resolution_map_picture.help.position": "/map position on/off – Show your position publicly.",
   "high_resolution_map_picture.help.all_team": "/map team – Manage the map (owner and team)",
-  "high_resolution_map_picture.help.all_admin": "/map lobby set [map] – Admin: set lobby"
+  "high_resolution_map_picture.help.all_admin": "/map lobby set [map] – Admin: set lobby",
+  "high_resolution_map_picture.share.join.true.position_off": "Map connected · position off (/map position on)"
 }

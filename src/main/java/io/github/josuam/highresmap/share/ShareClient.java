@@ -272,7 +272,8 @@ public final class ShareClient {
         ShareConfig.enabled = false;
         ShareConfig.clearRemote();
         ShareConfig.lastWorld = "";
-        ShareConfig.position = false;
+        ShareConfig.position = true;
+        ShareConfig.positionTold = false;
         ShareConfig.save();
         worldsByMap.clear();
         maps = null;
@@ -496,7 +497,9 @@ public final class ShareClient {
         if (joinDeadline == 0) return;
         joinDeadline = 0;
         var player = Minecraft.getInstance().player;
-        if (player != null) player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.join." + connected)
+        if (player == null) return;
+        player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.join." + connected
+                        + (connected && !ShareConfig.position ? ".position_off" : ""))
                 .withStyle(connected ? ChatFormatting.GREEN : ChatFormatting.RED));
     }
 
@@ -543,6 +546,7 @@ public final class ShareClient {
     /** {@code /map position on|off}: takes effect at once. */
     public static void showPosition(boolean on) {
         ShareConfig.position = on;
+        ShareConfig.positionTold = true;
         ShareConfig.save();
         placeTicks = PLACE_TICKS;
     }
@@ -907,12 +911,21 @@ public final class ShareClient {
         outbox.clear();
     }
 
+    private static void positionNotice() {
+        // Einmal deutlich sagen, wenn der Standort öffentlich ist; danach ist es eine bewusste, gespeicherte Wahl.
+        if (!ShareConfig.position || ShareConfig.positionTold || sender == null || sender.placing() == 0) return;
+        ShareConfig.positionTold = true;
+        ShareConfig.save();
+        say(Component.translatable("high_resolution_map_picture.share.chat.position_notice"));
+    }
+
     private static void changed(Sender.State now, String detail) {
         state = now;
         Diagnostics.note(now.name());
         HighResMapClient.LOG.info("Map sharing: {} ({})", now, detail);
         switch (now) {
-            case CONNECTING, CONNECTED, UNREACHABLE, MAP_FULL, REFUSED_DATA, NO_CERTIFICATE, CERTIFICATE_EXPIRED, TOO_MANY -> {}
+            case CONNECTED -> positionNotice();
+            case CONNECTING, UNREACHABLE, MAP_FULL, REFUSED_DATA, NO_CERTIFICATE, CERTIFICATE_EXPIRED, TOO_MANY -> {}
             case AREAS_CHANGED -> {
                 stop();
                 askAt = 0;

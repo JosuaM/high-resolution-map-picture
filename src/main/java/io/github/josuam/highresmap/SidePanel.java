@@ -29,16 +29,15 @@ import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
 /**
- * The panel on the left of the map. It always has the same size; only what is in it changes: the menu with its sections, or one
- * section with a way back. Flat rows with symbols instead of the large buttons of the game.
+ * One floating Minecraft-style window of the map screen, opened by the icons at the top. Your own areas are part of
+ * {@link Section#PICTURE}; the live areas of the server are part of {@link Section#SHARE}.
  */
 final class SidePanel {
-    enum Section { MENU, PICTURE, AREAS, VIEW, SHARE, SETTINGS }
+    enum Section { PICTURE, SHARE, SETTINGS }
 
-    static final int WIDTH = 144;
-    private static final int HEADER = 22, FOOTER = 22, ROW = 16, GAP = 2, PAD = 6, INNER = WIDTH - 2 * PAD, ENTRY = 20;
-    private static final int WHITE = 0xFFFFFFFF, MUTED = 0xFF9FB0C0, ACCENT = 0xFF40A0FF, GOOD = 0xFF80E090, BAD = 0xFFE0A0A0;
-    private static final int HOVER = 0x26FFFFFF, FIELD = 0x18FFFFFF, CHOSEN = 0x3340A0FF;
+    static final int WIDTH = 220;
+    private static final int MARGIN = 8, TOP = 34, HEADER = 24, ROW = 20, GAP = 3, PAD = 7, INNER = WIDTH - 2 * PAD;
+    private static final int WHITE = GuiStyle.WHITE, MUTED = GuiStyle.MUTED, GOOD = GuiStyle.GOOD, BAD = GuiStyle.BAD;
 
     @FunctionalInterface
     private interface Painter {
@@ -52,8 +51,8 @@ final class SidePanel {
 
     private final MapScreen screen;
     private final Font font = Minecraft.getInstance().font;
-    Section section = Section.MENU;
-    /** The elements that scroll, and those that always stay (header and footer). */
+    Section section;
+    /** The elements that scroll, and those that always stay (the close cross of the window). */
     private final List<Element> content = new ArrayList<>(), fixed = new ArrayList<>();
     private final List<Field> fields = new ArrayList<>();
     private int y, scroll, height;
@@ -66,10 +65,8 @@ final class SidePanel {
     private String newName = "", coords = "", coordsOfSelection = "", heightFrom = "", heightTo = "", line = "";
     private Component problem;
     private Component reportStatus;
-    /** Looking these up reads folders, so not on every rebuild and tick: Xaero's maps once per visit, the layers once a second. */
+    /** Looking this up reads folders, so not on every rebuild: Xaero's maps once per visit. */
     private List<XaeroImport.XaeroMap> xaeroMaps;
-    private List<String> listedLayers = List.of();
-    private int ticks;
     /**
      * Heights on the sliders that do not apply yet: they do when the slider is let go (or the section is left), because every
      * pair of heights the map sees gets a layer of its own.
@@ -118,62 +115,38 @@ final class SidePanel {
         return level != null && level.dimensionType().hasCeiling();
     }
 
+    private int left() {
+        return Math.max(4, screen.width - WIDTH - MARGIN);
+    }
+
+    private int x(int offset) {
+        return left() + offset;
+    }
+
+    private int viewHeight() {
+        return height - HEADER;
+    }
+
     /** Builds what belongs to the current section; called whenever the screen is (re)built. */
     void build(int screenHeight) {
-        height = screenHeight;
+        height = Math.max(120, screenHeight - TOP - MARGIN);
         content.clear();
         fixed.clear();
         fields.clear();
         dragged = null;
         y = 0;
+        if (section == null) return;
         switch (section) {
-            case MENU -> menu();
             case PICTURE -> picture();
-            case AREAS -> areas();
-            case VIEW -> view();
             case SHARE -> share();
             case SETTINGS -> settings();
         }
-        if (section != Section.MENU) {
-            fixed.add(icon("back", PAD - 2, 3, "back", "high_resolution_map_picture.panel.back", () -> show(Section.MENU)));
-        }
+        fixed.add(icon("panel_close", x(WIDTH - PAD - 20), TOP + 2, "clear", "high_resolution_map_picture.panel.close", () -> show(null)));
         scroll = Math.max(0, Math.min(scroll, y - viewHeight()));
         placeFields();
     }
 
-    private int viewHeight() {
-        return height - HEADER - (section == Section.MENU ? FOOTER : 0);
-    }
-
-    private void menu() {
-        heading("high_resolution_map_picture.panel.group_picture");
-        entry("image", "high_resolution_map_picture.panel.picture", Section.PICTURE, null);
-        entry("area", "high_resolution_map_picture.panel.areas", Section.AREAS, null);
-        entry("view", "high_resolution_map_picture.panel.view", Section.VIEW, null);
-        y += 2;
-        divider();
-        heading("high_resolution_map_picture.panel.group_live");
-        entry("share", "high_resolution_map_picture.panel.share", Section.SHARE, () -> ShareClient.working() ? GOOD : ShareConfig.enabled ? 0xFFE0D0A0 : 0xFF506070);
-        button("report", "alert", "high_resolution_map_picture.diagnostics.button",
-                () -> Diagnostics.report(message -> { reportStatus = message; screen.rebuild(); }, true), null);
-        if (reportStatus != null) {
-            paragraph(reportStatus::getString, () -> reportStatus.getStyle().getColor() == null
-                    ? WHITE : 0xFF000000 | reportStatus.getStyle().getColor().getValue(), 3);
-        }
-        fixed.add(icon("settings", WIDTH - PAD - 20, height - FOOTER + 2, "settings", "high_resolution_map_picture.panel.settings", () -> show(Section.SETTINGS)));
-        fixed.add(icon("close", WIDTH - PAD - 42, height - FOOTER + 2, "clear", "high_resolution_map_picture.panel.close", screen::onClose));
-    }
-
-    private void entry(String symbol, String key, Section target, IntSupplier dot) {
-        content.add(new Element(symbol, PAD, y, INNER, ENTRY, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + ENTRY, hovered ? HOVER : FIELD);
-            Icons.draw(g, symbol, x + 5, top + 4);
-            g.text(font, text(key), x + 23, top + 6, WHITE);
-            if (dot != null) g.fill(x + w - 21, top + 8, x + w - 17, top + 12, dot.getAsInt());
-            Icons.draw(g, "more", x + w - 14, top + 4);
-        }, at -> show(target), false, null));
-        y += ENTRY + GAP;
-    }
+    // ----- Picture and your own areas --------------------------------------------------------------------------------------
 
     private void picture() {
         textBox("high_resolution_map_picture.name", Settings.name, 60, text -> { Settings.name = text; Settings.save(); });
@@ -182,22 +155,25 @@ final class SidePanel {
                 Settings.shadowStrength / 100.0, f -> { Settings.shadowStrength = (int) Math.round(f * 20) * 5; Settings.save(); });
         slider("shadow_length", () -> text("high_resolution_map_picture.settings.shadow_length", String.format(Locale.ROOT, "%.2f", Settings.shadowLength / 100.0) + "×"),
                 (Settings.shadowLength - 10) / 390.0, f -> { Settings.shadowLength = 10 + (int) Math.round(f * 78) * 5; Settings.save(); });
-        paragraph(this::selectionText, () -> MUTED, 4);
-        button("visible", "visible", "high_resolution_map_picture.button.visible_area", screen::selectVisibleArea, null);
-        button("clear", "clear", "high_resolution_map_picture.button.clear", () -> { Settings.selection = null; Settings.save(); }, () -> Settings.selection != null);
-        // One place for both: starting, and stopping what runs.
-        content.add(new Element("render", PAD, y, INNER, ROW + 2, (g, x, top, w, hovered) -> {
+        paragraph(this::selectionText, () -> MUTED, 3);
+        content.add(new Element("render", x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
             boolean on = HighResMapClient.rendering || Settings.selection != null;
-            g.fill(x, top, x + w, top + ROW + 2, !on ? FIELD : hovered ? 0xFF2F86D8 : 0xFF2672BC);
+            GuiStyle.button(g, left, top, w, ROW, hovered, on);
             label(g, HighResMapClient.rendering ? "stop" : "render", text(HighResMapClient.rendering ? "high_resolution_map_picture.button.cancel" : "high_resolution_map_picture.button.render"),
-                    x, top + 1, w, on ? WHITE : 0xFF66727E);
+                    left, top, w, on ? WHITE : 0xFF606060);
         }, at -> {
             if (HighResMapClient.rendering) HighResMapClient.renderCancelled = true;
             else if (Settings.selection != null) HighResMapClient.startRender(screen.request());
         }, false, null));
-        y += ROW + 2 + GAP;
-        button("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(screen)), null);
-        button("folder", "folder", "high_resolution_map_picture.button.folder", HighResMapClient::openExportFolder, null);
+        y += ROW + GAP;
+        actionIcon("visible", "visible", "high_resolution_map_picture.button.visible_area", screen::selectVisibleArea, 0, 4);
+        actionIcon("clear", "clear", "high_resolution_map_picture.button.clear", () -> { Settings.selection = null; Settings.save(); }, 1, 4);
+        actionIcon("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(screen)), 2, 4);
+        actionIcon("folder", "folder", "high_resolution_map_picture.button.folder", HighResMapClient::openExportFolder, 3, 4);
+        y += ROW + GAP + 4;
+        divider();
+        heading("high_resolution_map_picture.panel.areas");
+        areas();
     }
 
     private String selectionText() {
@@ -210,12 +186,12 @@ final class SidePanel {
 
     private void stepper() {
         int top = y;
-        content.add(new Element("resolution", PAD, top, INNER, ROW, (g, x, at, w, hovered) -> {
-            g.fill(x, at, x + w, at + ROW, FIELD);
-            center(g, text("high_resolution_map_picture.panel.pixels", Settings.pixelsPerBlock), x, at + 4, w, WHITE);
+        content.add(new Element("resolution", x(PAD), top, INNER, ROW, (g, left, at, w, hovered) -> {
+            GuiStyle.inset(g, left, at, w, ROW, hovered, false);
+            center(g, text("high_resolution_map_picture.panel.pixels", Settings.pixelsPerBlock), left, at + 6, w, WHITE);
         }, null, false, null));
-        content.add(icon("less", PAD, top, "less", "high_resolution_map_picture.panel.less", () -> resolution(-1)));
-        content.add(icon("more", WIDTH - PAD - 20, top, "more", "high_resolution_map_picture.panel.more", () -> resolution(1)));
+        content.add(icon("less", x(PAD), top, "less", "high_resolution_map_picture.panel.less", () -> resolution(-1)));
+        content.add(icon("more", x(WIDTH - PAD - 20), top, "more", "high_resolution_map_picture.panel.more", () -> resolution(1)));
         y += ROW + GAP;
     }
 
@@ -263,10 +239,9 @@ final class SidePanel {
     private void area(Settings.Preset p) {
         boolean open = p.name().equals(chosenArea);
         int top = y;
-        content.add(new Element("area:" + p.name(), PAD, top, INNER - 42, ROW, (g, x, at, w, hovered) -> {
-            g.fill(x, at, x + w, at + ROW, open ? CHOSEN : hovered ? HOVER : FIELD);
-            if (open) g.fill(x, at, x + 2, at + ROW, ACCENT);
-            g.text(font, font.plainSubstrByWidth(p.name(), w - 10), x + 6, at + 4, WHITE);
+        content.add(new Element("area:" + p.name(), x(PAD), top, INNER - 44, ROW, (g, left, at, w, hovered) -> {
+            GuiStyle.inset(g, left, at, w, ROW, hovered, open);
+            g.text(font, font.plainSubstrByWidth(p.name(), w - 10), left + 6, at + 6, WHITE);
         }, at -> {
             chosenArea = p.name();
             heightFrom = p.sliced() ? p.yMin().toString() : "";
@@ -274,19 +249,21 @@ final class SidePanel {
             confirm = "";
             screen.usePreset(p);
         }, false, null));
-        content.add(new Element("target:" + p.name(), WIDTH - PAD - 40, top, 19, ROW, (g, x, at, w, hovered) -> {
+        content.add(new Element("target:" + p.name(), x(WIDTH - PAD - 42), top, 20, ROW, (g, left, at, w, hovered) -> {
             boolean on = Settings.target.equals(p.name());
-            g.fill(x, at, x + w, at + ROW, on ? 0xFFB02020 : hovered ? HOVER : FIELD);
-            Icons.draw(g, "target", x + 3, at + 2);
+            GuiStyle.button(g, left, at, w, ROW, hovered || on, true);
+            if (on) g.outline(left, at, w, ROW, 0xFFFFE040);
+            Icons.draw(g, "target", left + 4, at + 4);
         }, at -> {
             Settings.target = Settings.target.equals(p.name()) ? "" : p.name();
             Settings.save();
             Guide.reset();
         }, false, "high_resolution_map_picture.areas.target"));
         String key = "delete:" + p.name();
-        content.add(new Element(key, WIDTH - PAD - 19, top, 19, ROW, (g, x, at, w, hovered) -> {
-            g.fill(x, at, x + w, at + ROW, confirm.equals(key) ? 0xFFB02020 : hovered ? HOVER : FIELD);
-            Icons.draw(g, confirm.equals(key) ? "check" : "delete", x + 3, at + 2);
+        content.add(new Element(key, x(WIDTH - PAD - 20), top, 20, ROW, (g, left, at, w, hovered) -> {
+            GuiStyle.button(g, left, at, w, ROW, hovered || confirm.equals(key), true);
+            if (confirm.equals(key)) g.outline(left, at, w, ROW, 0xFFFF6060);
+            Icons.draw(g, confirm.equals(key) ? "check" : "delete", left + 4, at + 4);
         }, at -> {
             // The second click deletes, so one slip does not lose an area.
             if (!confirm.equals(key)) { confirm = key; return; }
@@ -305,9 +282,10 @@ final class SidePanel {
         if (p.layer().contains("nether")) return;
         // A cross-section between two heights instead of the surface (a base in a cave).
         int fieldsAt = y;
-        fields.add(new Field(box("high_resolution_map_picture.panel.from", heightFrom, 5, PAD, (INNER - 24) / 2, t -> heightFrom = t), fieldsAt));
-        fields.add(new Field(box("high_resolution_map_picture.panel.to", heightTo, 5, PAD + (INNER - 24) / 2 + 2, (INNER - 24) / 2, t -> heightTo = t), fieldsAt));
-        content.add(icon("height", WIDTH - PAD - 20, fieldsAt, "check", "high_resolution_map_picture.panel.height_set", () -> height(p)));
+        int half = (INNER - 24) / 2;
+        fields.add(new Field(box("high_resolution_map_picture.panel.from", heightFrom, 5, x(PAD), half, t -> heightFrom = t), fieldsAt));
+        fields.add(new Field(box("high_resolution_map_picture.panel.to", heightTo, 5, x(PAD + half + 2), half, t -> heightTo = t), fieldsAt));
+        content.add(icon("height", x(WIDTH - PAD - 20), fieldsAt, "check", "high_resolution_map_picture.panel.height_set", () -> height(p)));
         y += ROW + GAP;
         if (p.sliced()) {
             button("surface", "reset", "high_resolution_map_picture.panel.surface", () -> {
@@ -377,79 +355,10 @@ final class SidePanel {
         screen.rebuild();
     }
 
-    private void view() {
-        boolean ceiling = ceiling();
-        // Where you are: the roof or what is below it; without a ceiling the surface or a slice between two heights.
-        boolean lower = ceiling ? !Settings.netherRoof : Settings.slice;
-        half("upper", PAD, ceiling ? "high_resolution_map_picture.panel.roof" : "high_resolution_map_picture.panel.surface_view",
-                ceiling ? Settings.netherRoof : !Settings.slice, () -> choose(ceiling, false));
-        half("lower", PAD + INNER / 2 + 1, ceiling ? "high_resolution_map_picture.panel.below" : "high_resolution_map_picture.panel.slice",
-                lower, () -> choose(ceiling, true));
-        y += ROW + GAP;
-        if (lower) {
-            var level = Minecraft.getInstance().level;
-            int bottom = ceiling || level == null ? 0 : level.getMinY();
-            int top = ceiling || level == null ? 127 : level.getMinY() + level.getHeight() - 1;
-            heightSlider("nether_y", "high_resolution_map_picture.panel.height_to", () -> pendingTo != null ? pendingTo : ceiling ? Settings.netherY : Settings.sliceTo,
-                    bottom + 5, top, v -> pendingTo = v);
-            heightSlider("height_from", "high_resolution_map_picture.panel.height_from", () -> pendingFrom != null ? pendingFrom : ceiling ? Settings.netherFrom : Settings.sliceFrom,
-                    bottom, top - 1, v -> pendingFrom = v);
-        }
-        y += 4;
-        heading("high_resolution_map_picture.panel.layers");
-        listedLayers = HighResMapClient.layers();
-        for (String layer : listedLayers) {
-            content.add(new Element("layer:" + layer, PAD, y, INNER, ROW, (g, x, at, w, hovered) -> {
-                boolean on = layer.equals(HighResMapClient.viewedLayer());
-                g.fill(x, at, x + w, at + ROW, on ? CHOSEN : hovered ? HOVER : FIELD);
-                if (on) g.fill(x, at, x + 2, at + ROW, ACCENT);
-                g.text(font, font.plainSubstrByWidth(Names.label(layer), w - 10), x + 6, at + 4, WHITE);
-            }, at -> screen.showLayer(layer), false, null));
-            y += ROW + 2;
-        }
-        y += 4;
-        toggle("age", "high_resolution_map_picture.panel.age", () -> Settings.ageView, () -> { Settings.ageView = !Settings.ageView; Settings.save(); });
-    }
-
-    private void choose(boolean ceiling, boolean lower) {
-        if (ceiling) Settings.netherRoof = !lower;
-        else Settings.slice = lower;
-        Settings.save();
-        HighResMapClient.pickedLayer = null;
-        screen.rebuild();
-    }
-
-    /** One of two buttons next to each other, the chosen one marked. */
-    private void half(String id, int x, String key, boolean chosen, Runnable action) {
-        content.add(new Element(id, x, y, INNER / 2 - 1, ROW, (g, at, top, w, hovered) -> {
-            g.fill(at, top, at + w, top + ROW, chosen ? CHOSEN : hovered ? HOVER : FIELD);
-            if (chosen) g.fill(at, top + ROW - 2, at + w, top + ROW, ACCENT);
-            center(g, font.plainSubstrByWidth(text(key), w - 4), at, top + 4, w, chosen ? WHITE : MUTED);
-        }, f -> action.run(), false, null));
-    }
-
-    /** One row of the open map picker: "" is the automatic choice, a map id picks that map. */
-    private void mapPickRow(String id, String name, boolean chosen) {
-        content.add(new Element("map_pick_" + id, PAD + 8, y, INNER - 8, ROW, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + ROW, chosen ? CHOSEN : hovered ? HOVER : FIELD);
-            center(g, font.plainSubstrByWidth(name, w - 8), x, top + 4, w, chosen ? WHITE : MUTED);
-        }, f -> {
-            mapPickOpen = false;
-            if (!ShareConfig.mapPick.equals(id)) {
-                ShareClient.pickMap(id);
-                screen.rebuild();
-            }
-        }, false, null));
-        y += ROW + GAP;
-    }
-
-    private void heightSlider(String id, String key, IntSupplier shown, int least, int most, IntConsumer change) {
-        int span = Math.max(1, most - least);
-        slider(id, () -> text(key, shown.getAsInt()), (shown.getAsInt() - least) / (double) span, f -> change.accept(least + (int) Math.round(f * span)));
-    }
+    // ----- Live areas and sharing ------------------------------------------------------------------------------------------
 
     private void share() {
-        paragraph(() -> (problem != null ? problem : ShareClient.status()).getString(), () -> problem != null ? BAD : ShareClient.working() ? GOOD : 0xFFE0D0A0, 6);
+        paragraph(() -> (problem != null ? problem : ShareClient.status()).getString(), () -> problem != null ? BAD : ShareClient.working() ? GOOD : 0xFFE0D0A0, 5);
         Maps.Entry active = ShareClient.activeMap();
         if (active != null) note(text("high_resolution_map_picture.panel.map", active.name()));
         List<Maps.Entry> maps = ShareClient.maps();
@@ -474,24 +383,29 @@ final class SidePanel {
             }, "high_resolution_map_picture.panel.own_world_tip");
         }
         y += 2;
+        divider();
+        heading("high_resolution_map_picture.panel.server_areas");
+        liveAreas();
+        divider();
         Line saved = Line.parse(ShareConfig.line);
-        EditBox field = box("high_resolution_map_picture.share.field", line, 512, PAD, INNER, t -> line = t);
+        EditBox field = box("high_resolution_map_picture.share.field", line, 512, x(PAD), INNER, t -> line = t);
         ShareScreen.hideKey(field);
         field.setHint(saved == null ? Component.translatable("high_resolution_map_picture.share.field.empty")
                 : Component.translatable("high_resolution_map_picture.share.field.saved", saved.label()));
         fields.add(new Field(field, y));
         y += ROW + GAP;
-        content.add(new Element("connect", PAD, y, INNER, ROW + 2, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + ROW + 2, ShareConfig.enabled ? hovered ? HOVER : FIELD : hovered ? 0xFF2F86D8 : 0xFF2672BC);
-            label(g, ShareConfig.enabled ? "clear" : "share", text(ShareConfig.enabled ? "high_resolution_map_picture.share.on" : "high_resolution_map_picture.share.off"), x, top + 1, w, WHITE);
+        content.add(new Element("connect", x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
+            GuiStyle.button(g, left, top, w, ROW, hovered, true);
+            label(g, ShareConfig.enabled ? "clear" : "share", text(ShareConfig.enabled ? "high_resolution_map_picture.share.on" : "high_resolution_map_picture.share.off"), left, top, w, WHITE);
         }, at -> {
             problem = ShareClient.share(!ShareConfig.enabled, line.isBlank() ? null : line);
             if (problem == null && ShareConfig.enabled) line = "";
             screen.rebuild();
         }, false, null));
-        y += ROW + 2 + GAP;
-        toggle("position", "high_resolution_map_picture.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position));
-        button("tempo", null, text("high_resolution_map_picture.panel.tempo", text("high_resolution_map_picture.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null);
+        y += ROW + GAP;
+        halfToggle("position", "high_resolution_map_picture.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position), false);
+        halfButton("tempo", null, text("high_resolution_map_picture.panel.tempo", text("high_resolution_map_picture.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null, true);
+        y += ROW + GAP;
         note(text("high_resolution_map_picture.panel.share_hint"));
         confirmed("reset_share", "reset", "high_resolution_map_picture.panel.reset_share", () -> {
             line = "";
@@ -499,12 +413,74 @@ final class SidePanel {
         });
     }
 
+    /** The areas the map server has given for this world. Clicking one centres the map on it. */
+    private void liveAreas() {
+        io.github.josuam.highresmap.share.core.Worlds.World world = ShareClient.currentMapWorld();
+        if (world == null || world.areas().isEmpty()) {
+            note(text("high_resolution_map_picture.panel.no_server_areas"));
+            return;
+        }
+        for (io.github.josuam.highresmap.share.core.Worlds.Area area : world.areas()) {
+            String name = (area.name().isEmpty() ? area.dimension() : area.name()) + " · " + area.dimension();
+            content.add(new Element("live_area:" + area.name() + ":" + area.x1() + ":" + area.z1(), x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
+                GuiStyle.inset(g, left, top, w, ROW, hovered, false);
+                g.text(font, font.plainSubstrByWidth(name, w - 12), left + 6, top + 6, hovered ? WHITE : MUTED);
+            }, at -> screen.useLiveArea(area), false, "high_resolution_map_picture.panel.live_area_tip"));
+            y += ROW + 2;
+        }
+    }
+
+    /** One row of the open map picker: "" is the automatic choice, a map id picks that map. */
+    private void mapPickRow(String id, String name, boolean chosen) {
+        content.add(new Element("map_pick_" + id, x(PAD + 8), y, INNER - 8, ROW, (g, left, top, w, hovered) -> {
+            GuiStyle.inset(g, left, top, w, ROW, hovered, chosen);
+            center(g, font.plainSubstrByWidth(name, w - 8), left, top + 6, w, chosen ? WHITE : MUTED);
+        }, f -> {
+            mapPickOpen = false;
+            if (!ShareConfig.mapPick.equals(id)) {
+                ShareClient.pickMap(id);
+                screen.rebuild();
+            }
+        }, false, null));
+        y += ROW + GAP;
+    }
+
+    // ----- Settings, including the height layers ----------------------------------------------------------------------------
+
     private void settings() {
         toggle("hud", "high_resolution_map_picture.panel.hud", () -> Settings.hud, () -> { Settings.hud = !Settings.hud; Settings.save(); },
                 "high_resolution_map_picture.panel.hud_tip");
         toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); },
                 "high_resolution_map_picture.panel.network_tip");
-        y += 6;
+        y += 4;
+        divider();
+        heading("high_resolution_map_picture.panel.layers");
+        boolean ceiling = ceiling();
+        // Where you are: the roof or what is below it; without a ceiling the surface or a slice between two heights.
+        boolean lower = ceiling ? !Settings.netherRoof : Settings.slice;
+        half("upper", x(PAD), ceiling ? "high_resolution_map_picture.panel.roof" : "high_resolution_map_picture.panel.surface_view",
+                ceiling ? Settings.netherRoof : !Settings.slice, () -> choose(ceiling, false));
+        half("lower", x(PAD + INNER / 2 + 1), ceiling ? "high_resolution_map_picture.panel.below" : "high_resolution_map_picture.panel.slice",
+                lower, () -> choose(ceiling, true));
+        y += ROW + GAP;
+        if (lower) {
+            var level = Minecraft.getInstance().level;
+            int bottom = ceiling || level == null ? 0 : level.getMinY();
+            int top = ceiling || level == null ? 127 : level.getMinY() + level.getHeight() - 1;
+            heightSlider("nether_y", "high_resolution_map_picture.panel.height_to", () -> pendingTo != null ? pendingTo : ceiling ? Settings.netherY : Settings.sliceTo,
+                    bottom + 5, top, v -> pendingTo = v);
+            heightSlider("height_from", "high_resolution_map_picture.panel.height_from", () -> pendingFrom != null ? pendingFrom : ceiling ? Settings.netherFrom : Settings.sliceFrom,
+                    bottom, top - 1, v -> pendingFrom = v);
+        }
+        toggle("age", "high_resolution_map_picture.panel.age", () -> Settings.ageView, () -> { Settings.ageView = !Settings.ageView; Settings.save(); });
+        y += 4;
+        divider();
+        button("report", "alert", "high_resolution_map_picture.diagnostics.button",
+                () -> Diagnostics.report(message -> { reportStatus = message; screen.rebuild(); }, true), null);
+        if (reportStatus != null) {
+            paragraph(reportStatus::getString, () -> reportStatus.getStyle().getColor() == null
+                    ? WHITE : 0xFF000000 | reportStatus.getStyle().getColor().getValue(), 3);
+        }
         button("defaults", "reset", "high_resolution_map_picture.panel.defaults", () -> {
             Settings.resetToDefaults();
             pendingFrom = pendingTo = null;
@@ -516,16 +492,37 @@ final class SidePanel {
         });
     }
 
-    // ----- The building blocks ---------------------------------------------------------------------------------------------
+    private void choose(boolean ceiling, boolean lower) {
+        if (ceiling) Settings.netherRoof = !lower;
+        else Settings.slice = lower;
+        Settings.save();
+        HighResMapClient.pickedLayer = null;
+        screen.rebuild();
+    }
+
+    /** One of two buttons next to each other, the chosen one marked. */
+    private void half(String id, int x, String key, boolean chosen, Runnable action) {
+        content.add(new Element(id, x, y, INNER / 2 - 1, ROW, (g, left, top, w, hovered) -> {
+            GuiStyle.button(g, left, top, w, ROW, hovered || chosen, true);
+            center(g, font.plainSubstrByWidth(text(key), w - 4), left, top + 6, w, chosen ? GuiStyle.ACCENT : WHITE);
+        }, f -> action.run(), false, null));
+    }
+
+    private void heightSlider(String id, String key, IntSupplier shown, int least, int most, IntConsumer change) {
+        int span = Math.max(1, most - least);
+        slider(id, () -> text(key, shown.getAsInt()), (shown.getAsInt() - least) / (double) span, f -> change.accept(least + (int) Math.round(f * span)));
+    }
+
+    // ----- The building blocks ----------------------------------------------------------------------------------------------
 
     private void heading(String key) {
-        content.add(new Element(key, PAD, y, INNER, 10, (g, x, top, w, hovered) -> g.text(font, text(key), x, top + 1, MUTED), null, false, null));
+        content.add(new Element(key, x(PAD), y, INNER, 10, (g, left, top, w, hovered) -> g.text(font, text(key), left, top + 1, MUTED), null, false, null));
         y += 12;
     }
 
-    /** A thin line between the groups of the menu. */
+    /** A thin line between the groups. */
     private void divider() {
-        content.add(new Element("divider", PAD, y + 1, INNER, 5, (g, x, top, w, hovered) -> g.fill(x, top + 2, x + w, top + 3, 0xFF30404F), null, false, null));
+        content.add(new Element("divider", x(PAD), y + 1, INNER, 5, (g, left, top, w, hovered) -> g.fill(left, top + 2, left + w, top + 3, 0xFF707070), null, false, null));
         y += 7;
     }
 
@@ -536,19 +533,19 @@ final class SidePanel {
 
     /** Text of up to {@code lines} lines that may change while the panel is open; the room for all of them is kept. */
     private void paragraph(Supplier<String> words, IntSupplier color, int lines) {
-        content.add(new Element("text", PAD, y, INNER, lines * 10, (g, x, top, w, hovered) -> {
+        content.add(new Element("text", x(PAD), y, INNER, lines * 10, (g, left, top, w, hovered) -> {
             List<String> rows = wrap(words.get(), w);
-            for (int i = 0; i < Math.min(lines, rows.size()); i++) g.text(font, rows.get(i), x, top + 1 + i * 10, color.getAsInt());
+            for (int i = 0; i < Math.min(lines, rows.size()); i++) g.text(font, rows.get(i), left, top + 1 + i * 10, color.getAsInt());
         }, null, false, null));
         y += lines * 10 + GAP;
     }
 
     private void button(String id, String symbol, String key, Runnable action, BooleanSupplier active) {
         boolean translated = key.startsWith(HighResMapClient.MOD_ID + ".");
-        content.add(new Element(id, PAD, y, INNER, ROW, (g, x, top, w, hovered) -> {
+        content.add(new Element(id, x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
             boolean on = active == null || active.getAsBoolean();
-            g.fill(x, top, x + w, top + ROW, on && hovered ? HOVER : FIELD);
-            label(g, symbol, translated ? text(key) : key, x, top, w, on ? WHITE : 0xFF66727E);
+            GuiStyle.button(g, left, top, w, ROW, hovered, on);
+            label(g, symbol, translated ? text(key) : key, left, top, w, on ? WHITE : 0xFF606060);
         }, at -> { if (active == null || active.getAsBoolean()) action.run(); }, false, null));
         y += ROW + GAP;
     }
@@ -557,12 +554,33 @@ final class SidePanel {
         button(id, symbol, label, action, null);
     }
 
+    /** One half-width button; the caller advances {@code y} after a pair. */
+    private void halfButton(String id, String symbol, String keyOrLabel, Runnable action, BooleanSupplier active, boolean right) {
+        boolean translated = keyOrLabel.startsWith(HighResMapClient.MOD_ID + ".");
+        int w = INNER / 2 - 2;
+        int x = x(right ? PAD + INNER / 2 + 2 : PAD);
+        int top = y;
+        content.add(new Element(id, x, top, w, ROW, (g, left, at, ww, hovered) -> {
+            boolean on = active == null || active.getAsBoolean();
+            GuiStyle.button(g, left, at, ww, ROW, hovered, on);
+            label(g, symbol, translated ? text(keyOrLabel) : keyOrLabel, left, at, ww, on ? WHITE : 0xFF606060);
+        }, at -> { if (active == null || active.getAsBoolean()) action.run(); }, false, null));
+    }
+
+    /** One small square icon button in an evenly spread row. */
+    private void actionIcon(String id, String symbol, String tip, Runnable action, int index, int count) {
+        int step = count <= 1 ? 0 : (INNER - 20) / (count - 1);
+        content.add(new Element(id, x(PAD + index * step), y, 20, ROW, (g, left, top, w, hovered) ->
+                GuiStyle.iconButton(g, left, top, symbol, hovered, false), at -> action.run(), false, tip));
+    }
+
     /** A button that asks for a second click before it does something you cannot take back with one. */
     private void confirmed(String id, String symbol, String key, Runnable action) {
-        content.add(new Element(id, PAD, y, INNER, ROW, (g, x, top, w, hovered) -> {
+        content.add(new Element(id, x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
             boolean asked = confirm.equals(id);
-            g.fill(x, top, x + w, top + ROW, asked ? 0xFFB02020 : hovered ? HOVER : FIELD);
-            label(g, symbol, text(asked ? "high_resolution_map_picture.panel.sure" : key), x, top, w, WHITE);
+            GuiStyle.button(g, left, top, w, ROW, hovered || asked, true);
+            if (asked) g.outline(left, top, w, ROW, 0xFFFF6060);
+            label(g, symbol, text(asked ? "high_resolution_map_picture.panel.sure" : key), left, top, w, WHITE);
         }, at -> {
             if (!confirm.equals(id)) { confirm = id; return; }
             confirm = "";
@@ -576,36 +594,51 @@ final class SidePanel {
     }
 
     private void toggle(String id, String key, BooleanSupplier on, Runnable action, String tip) {
-        content.add(new Element(id, PAD, y, INNER, ROW, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + ROW, hovered ? HOVER : FIELD);
-            g.text(font, font.plainSubstrByWidth(text(key), w - 34), x + 6, top + 4, WHITE);
+        content.add(new Element(id, x(PAD), y, INNER, ROW, (g, left, top, w, hovered) -> {
+            GuiStyle.button(g, left, top, w, ROW, hovered, true);
+            g.text(font, font.plainSubstrByWidth(text(key), w - 38), left + 7, top + 6, WHITE);
             boolean is = on.getAsBoolean();
-            int sx = x + w - 24;
-            g.fill(sx, top + 4, sx + 18, top + 12, is ? 0xFF2672BC : 0xFF3A454F);
-            g.fill(is ? sx + 11 : sx + 1, top + 5, is ? sx + 17 : sx + 7, top + 11, WHITE);
+            int sx = left + w - 27;
+            g.fill(sx, top + 6, sx + 18, top + 14, is ? 0xFF3FA43F : 0xFF303030);
+            g.outline(sx, top + 6, 18, 8, 0xFF101010);
         }, at -> action.run(), false, tip));
         y += ROW + GAP;
     }
 
+    /** One half-width toggle; the caller advances {@code y} after a pair. */
+    private void halfToggle(String id, String key, BooleanSupplier on, Runnable action, boolean right) {
+        int w = INNER / 2 - 2;
+        int left = x(right ? PAD + INNER / 2 + 2 : PAD);
+        content.add(new Element(id, left, y, w, ROW, (g, lx, top, ww, hovered) -> {
+            GuiStyle.button(g, lx, top, ww, ROW, hovered, true);
+            center(g, font.plainSubstrByWidth(text(key), ww - 28), lx, top + 6, ww, WHITE);
+            boolean is = on.getAsBoolean();
+            int sx = lx + ww - 22;
+            g.fill(sx, top + 6, sx + 14, top + 14, is ? 0xFF3FA43F : 0xFF303030);
+            g.outline(sx, top + 6, 14, 8, 0xFF101010);
+        }, at -> action.run(), false, null));
+    }
+
     private void slider(String id, Supplier<String> words, double start, DoubleConsumer change) {
         double[] value = {Math.max(0, Math.min(1, start))};
-        content.add(new Element(id, PAD, y, INNER, ROW + 4, (g, x, top, w, hovered) -> {
-            g.fill(x, top, x + w, top + ROW + 4, hovered ? HOVER : FIELD);
-            g.text(font, font.plainSubstrByWidth(words.get(), w - 10), x + 6, top + 3, WHITE);
-            g.fill(x + 6, top + 14, x + w - 6, top + 16, 0xFF3A454F);
-            int knob = x + 6 + (int) Math.round(value[0] * (w - 12));
-            g.fill(x + 6, top + 14, knob, top + 16, ACCENT);
-            g.fill(knob - 2, top + 11, knob + 2, top + 19, WHITE);
+        content.add(new Element(id, x(PAD), y, INNER, ROW + 2, (g, left, top, w, hovered) -> {
+            GuiStyle.inset(g, left, top, w, ROW + 2, hovered, false);
+            g.text(font, font.plainSubstrByWidth(words.get(), w - 10), left + 6, top + 3, WHITE);
+            g.fill(left + 6, top + 16, left + w - 6, top + 18, 0xFF303030);
+            int knob = left + 6 + (int) Math.round(value[0] * (w - 12));
+            g.fill(left + 6, top + 16, knob, top + 18, 0xFF707070);
+            g.fill(knob - 2, top + 13, knob + 2, top + 21, WHITE);
+            g.outline(knob - 2, top + 13, 4, 8, 0xFF303030);
         }, at -> {
             // The pointer counts on the track, which starts a little inside.
             value[0] = Math.max(0, Math.min(1, (at * INNER - 6) / (INNER - 12)));
             change.accept(value[0]);
         }, true, null));
-        y += ROW + 4 + GAP;
+        y += ROW + 2 + GAP;
     }
 
     private void textBox(String hintKey, String value, int most, Consumer<String> changed) {
-        fields.add(new Field(box(hintKey, value, most, PAD, INNER, changed), y));
+        fields.add(new Field(box(hintKey, value, most, x(PAD), INNER, changed), y));
         y += ROW + GAP;
     }
 
@@ -620,19 +653,18 @@ final class SidePanel {
     }
 
     private Element icon(String id, int x, int top, String symbol, String tip, Runnable action) {
-        return new Element(id, x, top, 20, ROW, (g, at, ay, w, hovered) -> {
-            g.fill(at, ay, at + w, ay + ROW, hovered ? HOVER : 0);
-            Icons.draw(g, symbol, at + 4, ay + 2);
+        return new Element(id, x, top, 20, ROW, (g, left, ay, w, hovered) -> {
+            GuiStyle.iconButton(g, left, ay, symbol, hovered, false);
         }, f -> action.run(), false, tip);
     }
 
     private void label(GuiGraphicsExtractor g, String symbol, String words, int x, int top, int w, int color) {
         if (symbol == null) {
-            center(g, font.plainSubstrByWidth(words, w - 8), x, top + 4, w, color);
+            center(g, font.plainSubstrByWidth(words, w - 8), x, top + 6, w, color);
             return;
         }
-        Icons.draw(g, symbol, x + 5, top + 2);
-        g.text(font, font.plainSubstrByWidth(words, w - 26), x + 22, top + 4, color);
+        Icons.draw(g, symbol, x + 5, top + 4);
+        g.text(font, font.plainSubstrByWidth(words, w - 28), x + 22, top + 6, color);
     }
 
     private void center(GuiGraphicsExtractor g, String words, int x, int top, int w, int color) {
@@ -659,44 +691,39 @@ final class SidePanel {
         return rows;
     }
 
-    // ----- Drawing and input -----------------------------------------------------------------------------------------------
+    // ----- Drawing and input ------------------------------------------------------------------------------------------------
 
     private void placeFields() {
         for (Field f : fields) {
-            int top = HEADER + f.y() - scroll;
+            int top = TOP + HEADER + f.y() - scroll;
             f.box().setY(top);
-            f.box().setVisible(top >= HEADER - 2 && top + ROW <= HEADER + viewHeight() + 2);
+            f.box().setVisible(section != null && top >= TOP + HEADER - 2 && top + ROW <= TOP + HEADER + viewHeight() + 2);
         }
     }
 
     void tick() {
-        if (section == Section.AREAS && fillCoords()) screen.rebuild();
-        // A new layer (first steps in another dimension) gets its row.
-        // Not while a slider is held: rebuilding would let go of it.
-        if (section == Section.VIEW && dragged == null && ++ticks % 20 == 0 && !listedLayers.equals(HighResMapClient.layers())) screen.rebuild();
+        if (section == Section.PICTURE && fillCoords()) screen.rebuild();
     }
 
     /** The background and everything of the panel except the text fields, which the screen draws afterwards. */
     void draw(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        g.fill(0, 0, WIDTH, height, 0xF4101820);
-        g.fill(WIDTH - 1, 0, WIDTH, height, 0xFF30404F);
+        if (section == null) return;
+        int left = left();
+        GuiStyle.panel(g, left, TOP, WIDTH, height);
         String title = text(switch (section) {
-            case MENU -> "high_resolution_map_picture.panel.title";
             case PICTURE -> "high_resolution_map_picture.panel.picture";
-            case AREAS -> "high_resolution_map_picture.panel.areas";
-            case VIEW -> "high_resolution_map_picture.panel.view";
             case SHARE -> "high_resolution_map_picture.panel.share";
             case SETTINGS -> "high_resolution_map_picture.panel.settings";
         });
-        g.text(font, title, section == Section.MENU ? PAD + 2 : PAD + 22, 7, WHITE);
-        g.fill(PAD, HEADER - 3, WIDTH - PAD, HEADER - 2, 0xFF30404F);
+        g.text(font, title, left + PAD + 2, TOP + 7, WHITE);
+        g.fill(left + PAD, TOP + HEADER - 3, left + WIDTH - PAD, TOP + HEADER - 2, 0xFF707070);
         String tip = null;
-        int bottom = HEADER + viewHeight();
-        g.enableScissor(0, HEADER, WIDTH, bottom);
+        int topBound = TOP + HEADER, bottom = TOP + HEADER + viewHeight();
+        g.enableScissor(left + 1, topBound, left + WIDTH - 1, bottom);
         for (Element e : content) {
-            int top = HEADER + e.y() - scroll;
-            if (top + e.h() < HEADER || top > bottom) continue;
-            boolean hovered = inside(e, mouseX, mouseY, top) && mouseY >= HEADER && mouseY < bottom;
+            int top = TOP + HEADER + e.y() - scroll;
+            if (top + e.h() < topBound || top > bottom) continue;
+            boolean hovered = inside(e, mouseX, mouseY, top) && mouseY >= topBound && mouseY < bottom;
             e.painter().paint(g, e.x(), top, e.w(), hovered);
             if (hovered && e.tip() != null) tip = e.tip();
         }
@@ -706,18 +733,25 @@ final class SidePanel {
             e.painter().paint(g, e.x(), e.y(), e.w(), hovered);
             if (hovered && e.tip() != null) tip = e.tip();
         }
-        // More below: a small shadow says so.
-        if (y - scroll > viewHeight()) g.fill(0, bottom - 3, WIDTH - 1, bottom, 0x80000000);
-        if (tip != null) {
-            String words = text(tip);
-            int w = font.width(words) + 8, x = Math.min(mouseX + 8, Math.max(2, WIDTH + 40 - w)), top = Math.max(2, mouseY - 14);
-            g.fill(x, top, x + w, top + 12, 0xF0000000);
-            g.text(font, words, x + 4, top + 2, WHITE);
+        // More below: a slim Minecraft-style scrollbar says so.
+        if (y > viewHeight()) {
+            int trackTop = topBound + 2, trackHeight = viewHeight() - 4;
+            int knobHeight = Math.max(12, trackHeight * viewHeight() / y);
+            int knobY = trackTop + (trackHeight - knobHeight) * scroll / Math.max(1, y - viewHeight());
+            int sx = left + WIDTH - 5;
+            g.fill(sx, trackTop, sx + 2, trackTop + trackHeight, 0xFF303030);
+            g.fill(sx, knobY, sx + 2, knobY + knobHeight, 0xFFA0A0A0);
         }
+        if (tip != null) GuiStyle.tooltip(g, font, text(tip), mouseX + 8, mouseY - 16, screen.width, screen.height);
     }
 
     private static boolean inside(Element e, double mouseX, double mouseY, int top) {
         return mouseX >= e.x() && mouseX < e.x() + e.w() && mouseY >= top && mouseY < top + e.h();
+    }
+
+    /** Whether the mouse is inside the floating window (so the map must not move). */
+    boolean contains(double mouseX, double mouseY) {
+        return section != null && mouseX >= left() && mouseX < left() + WIDTH && mouseY >= TOP && mouseY < TOP + height;
     }
 
     /** A click in the panel. Later elements lie on top of earlier ones (the arrows on the resolution). */
@@ -726,8 +760,9 @@ final class SidePanel {
             boolean scrolls = list == content;
             for (int i = list.size() - 1; i >= 0; i--) {
                 Element e = list.get(i);
-                int top = scrolls ? HEADER + e.y() - scroll : e.y();
-                if (e.press() == null || !inside(e, mouseX, mouseY, top) || scrolls && (mouseY < HEADER || mouseY >= HEADER + viewHeight())) continue;
+                int top = scrolls ? TOP + HEADER + e.y() - scroll : e.y();
+                if (e.press() == null || !inside(e, mouseX, mouseY, top)
+                        || scrolls && (mouseY < TOP + HEADER || mouseY >= TOP + HEADER + viewHeight())) continue;
                 if (e.drag()) dragged = e;
                 // In the game log, so that "nothing happens when I click" can be looked up.
                 HighResMapClient.LOG.info("Map menu: {}", e.id());

@@ -81,6 +81,11 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.setScreen(MapScreen::new);
             ctx.waitTicks(60);
             ctx.takeScreenshot("map-overview");
+            // Zoomed in, the map draws the real block textures instead of only the one-pixel overview.
+            ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 8));
+            ctx.waitTicks(50);
+            ctx.takeScreenshot("map-detail");
+            ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 1));
 
             ctx.runOnClient(mc -> HighResMapClient.startRender(new ImageRenderer.Request(pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, 40)));
             ctx.waitFor(mc -> HighResMapClient.lastExport != null || (!HighResMapClient.rendering && HighResMapClient.renderFailed), 1200);
@@ -198,19 +203,18 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 if (!back.equals("key.keyboard.j")) throw new AssertionError("The chosen key did not come back: " + back);
                 // ESC and the map key close the map (a missing method once left the player stuck in it).
                 for (int code : new int[] {InputConstants.KEY_ESCAPE, InputConstants.KEY_K}) {
-                    ctx.setScreen(() -> new MapScreen("menu"));
+                    ctx.setScreen(MapScreen::new);
                     ctx.waitTicks(5);
                     ctx.getInput().pressKey(code);
                     ctx.waitTicks(5);
                     if (ctx.computeOnClient(mc -> mc.gui.screen() != null)) throw new AssertionError("The map stays open after key " + code);
                 }
-                ctx.setScreen(() -> new MapScreen("areas"));
+                ctx.setScreen(() -> new MapScreen("picture"));
                 ctx.waitTicks(5);
                 ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("area:Village", 0.5));
                 ctx.waitTicks(40);
                 ctx.takeScreenshot("areas");
                 checkPanel(ctx, "picture", "picture");
-                checkPanel(ctx, "view", "view");
                 checkPanel(ctx, "share", "share");
                 ctx.setScreen(() -> new GalleryScreen(null));
                 ctx.waitTicks(100);
@@ -311,15 +315,15 @@ public class HighResMapClientTest implements FabricClientGameTest {
      * game: their numbers differ between Minecraft versions (since 26.3 the left one is 1, not 0).
      */
     private static void checkClicks(ClientGameTestContext ctx) {
-        ctx.setScreen(() -> new MapScreen("menu"));
+        ctx.setScreen(MapScreen::new);
         ctx.waitTicks(10);
         double scale = ctx.computeOnClient(mc -> (double) mc.getWindow().getGuiScale());
         int width = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
-        ctx.takeScreenshot("click-0-menu");
-        // The first entry of the menu (below the "Bild" heading), then the back arrow, then the gear at the bottom right.
-        double[][] spots = {{60, 44}, {13, 11}, {128, height - 12}};
-        String[] sections = {"picture", "menu", "settings"};
+        ctx.takeScreenshot("click-0-fullscreen");
+        // The picture icon at the top right opens and closes its window; the gear opens the settings.
+        double[][] spots = {{width - 64, 16}, {width - 64, 16}, {width - 40, 16}};
+        String[] sections = {"picture", "none", "settings"};
         for (int i = 0; i < spots.length; i++) {
             ctx.getInput().setCursorPos(spots[i][0] * scale, spots[i][1] * scale);
             ctx.waitTicks(2);
@@ -327,11 +331,19 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.waitTicks(5);
             ctx.takeScreenshot("click-" + (i + 1));
             String shown = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).section());
-            if (!sections[i].equals(shown)) throw new AssertionError("Left click " + (i + 1) + " in the menu: " + shown + " instead of " + sections[i]);
+            if (!sections[i].equals(shown)) throw new AssertionError("Left click " + (i + 1) + " in the icon bar: " + shown + " instead of " + sections[i]);
         }
+        // The layer dropdown is the dark menu at the top left.
+        ctx.getInput().setCursorPos(30 * scale, 16 * scale);
+        ctx.waitTicks(2);
+        ctx.getInput().pressMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        ctx.waitTicks(5);
+        ctx.takeScreenshot("click-4-layers");
 
-        // On the map: the left button moves it, the right one selects.
-        double x = (144 + width) / 2.0, y = height / 3.0;
+        // On the fullscreen map: the left button moves it, the right one selects.
+        ctx.setScreen(MapScreen::new);
+        ctx.waitTicks(5);
+        double x = width / 2.0, y = height / 3.0;
         Settings.selection = null;
         double[] before = ctx.computeOnClient(mc -> MapScreen.center());
         drag(ctx, InputConstants.MOUSE_BUTTON_LEFT, x, y, scale);
@@ -356,7 +368,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
 
     /** The height view of the overworld records its own layer; the surface keeps being recorded and shown after switching back. */
     private static void checkSlice(ClientGameTestContext ctx) {
-        ctx.setScreen(() -> new MapScreen("view"));
+        ctx.setScreen(() -> new MapScreen("settings"));
         ctx.waitTicks(5);
         ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("lower", 0.5));
         ctx.waitFor(mc -> HighResMapClient.store().layers().contains("minecraft_overworld_y-64to62"), 600);
@@ -424,12 +436,12 @@ public class HighResMapClientTest implements FabricClientGameTest {
 
     /** Dragging the height slider in the Nether must not leave a map layer behind for every height it passes. */
     private static void checkHeightSlider(ClientGameTestContext ctx, java.util.List<String> problems) {
-        ctx.setScreen(() -> new MapScreen("view"));
+        ctx.setScreen(() -> new MapScreen("settings"));
         ctx.waitTicks(5);
         for (int y : new int[] {65, 60, 55, 50}) {
             ctx.runOnClient(mc -> {
-                // The position on the slider as it is hit: its track starts 6 points inside the 132 points of the element.
-                if (!((MapScreen) mc.gui.screen()).press("nether_y", ((y - 5) / 122.0 * 120 + 6) / 132)) throw new AssertionError("No height slider");
+                // The position on the slider as it is hit: its track starts 6 points inside the 206 points of the element.
+                if (!((MapScreen) mc.gui.screen()).press("nether_y", ((y - 5) / 122.0 * 194 + 6) / 206)) throw new AssertionError("No height slider");
             });
             ctx.waitTicks(25);
         }

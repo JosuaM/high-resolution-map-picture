@@ -6,6 +6,10 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
+import io.github.josuam.highresmap.share.ShareClient;
+import io.github.josuam.highresmap.share.ShareConfig;
+import io.github.josuam.highresmap.share.core.Worlds;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -14,9 +18,9 @@ import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -24,17 +28,15 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
- * The overview map in the game: shows where you have been. Drag with the left mouse button to move, scroll to zoom, drag with
- * the right mouse button to select a rectangle and render it as a high-resolution image. Everything else is in the panel on
- * the left ({@link SidePanel}).
+ * The overview map in the game, fullscreen. Drag with the left mouse button to move, scroll to zoom, drag with the right mouse
+ * button to select a rectangle and render it as a high-resolution image. Dimensions and layers sit in the dark dropdown at the
+ * top left; everything else is behind the Minecraft buttons at the top right.
  */
 public final class MapScreen extends CompatScreen {
-    /** Height of the two lines below the map. */
-    private static final int BAR = 24;
-    private static final int PANEL = SidePanel.WIDTH;
     /** The numbers of the mouse buttons come from the game: since 26.3 the left one is 1, no longer 0. */
     private static final int LEFT = InputConstants.MOUSE_BUTTON_LEFT, MIDDLE = InputConstants.MOUSE_BUTTON_MIDDLE,
             RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
+    private static final int UI_TOP = 6, ICON = 20, ICON_GAP = 4, DROP_X = 6, DROP_W = 150, DROP_ROW = 18, DROP_ROWS = 8;
 
     /** Centre and zoom (screen pixels per block) are kept when the screen is opened again. */
     private static double centerX = Double.NaN, centerZ, zoom = 1.0;
@@ -53,6 +55,10 @@ public final class MapScreen extends CompatScreen {
     private final Map<String, ResolvableProfile> profiles = new HashMap<>();
     /** Tiles whose chunk times are being read in the background. */
     private final java.util.Set<String> loadingTimes = new HashSet<>();
+    /** Areas the map server takes blocks from, refreshed in {@link #tick}. */
+    private Worlds.World liveWorld;
+    private boolean layerOpen;
+    private int layerScroll;
 
     /** Sets the selection rectangle from outside (for automated tests). */
     public static void setSelection(int x1, int z1, int x2, int z2) {
@@ -68,17 +74,21 @@ public final class MapScreen extends CompatScreen {
         centerDimension = Names.dimensionOf(HighResMapClient.currentLayer());
     }
 
-    /** What the panel shows, and where the map looks (for automated tests). */
-    public String section() { return panel.section.name().toLowerCase(Locale.ROOT); }
+    /** What the floating panel shows, or {@code none} (for automated tests). */
+    public String section() { return panel.section == null ? "none" : panel.section.name().toLowerCase(Locale.ROOT); }
 
     public static double[] center() { return new double[] {centerX, centerZ}; }
 
-    public MapScreen() { this("menu"); }
+    public MapScreen() { this(""); }
 
-    /** {@code section}: what the panel shows first ({@code menu}, {@code picture}, {@code areas}, {@code view}, {@code share}, {@code settings}). */
+    /** {@code section}: which icon window is open first ({@code picture}, {@code share}, {@code settings}); everything else opens only the map. */
     public MapScreen(String section) {
         super(Component.translatable("high_resolution_map_picture.title"));
-        panel.section = SidePanel.Section.valueOf(section.toUpperCase(Locale.ROOT));
+        try {
+            panel.section = SidePanel.Section.valueOf(section.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            panel.section = null;
+        }
     }
 
     /** Presses something in the panel by its id; {@code at}: where, from 0 (left) to 1 (right), for sliders. For the game test. */
@@ -137,9 +147,48 @@ public final class MapScreen extends CompatScreen {
         centerDimension = Names.dimensionOf(preset.layer());
     }
 
+    /** Jumps to a live area of the map server. Its coordinates already belong to the dimension the server names. */
+    void useLiveArea(Worlds.Area area) {
+        String layer = layerFor(area);
+        if (layer == null) return;
+        showLayer(layer);
+        centerX = (area.x1() + (double) area.x2()) / 2;
+        centerZ = (area.z1() + (double) area.z2()) / 2;
+        centerDimension = Names.dimensionOf(layer);
+        double scale = Minecraft.getInstance().getWindow().getGuiScale();
+        double wide = Math.abs(area.x2() - area.x1()) + 1, high = Math.abs(area.z2() - area.z1()) + 1;
+        double fit = Math.min(Math.max(20, width - 80) / wide, Math.max(20, height - 80) / high);
+        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, fit));
+    }
+
+    /** The layer on which an area of the server is shown. Without a recorded Nether the roof still exists as a view for the shared map. */
+    private static String layerFor(Worlds.Area area) {
+        String wanted = switch (area.dimension()) {
+            case "nether" -> "minecraft_the_nether";
+            case "end" -> "minecraft_the_end";
+            default -> "minecraft_overworld";
+        };
+        String viewed = HighResMapClient.viewedLayer();
+        if (Names.dimensionOf(viewed).equals(wanted)) return viewed;
+        List<String> layers = HighResMapClient.layers();
+        String fallback = null;
+        for (String layer : layers) {
+            if (!Names.dimensionOf(layer).equals(wanted)) continue;
+            if (fallback == null) fallback = layer;
+            if (wanted.equals("minecraft_the_nether") && Names.isRoof(layer)) return layer;
+            if (!wanted.equals("minecraft_the_nether") && Names.belowY(layer) == null) return layer;
+        }
+        if (fallback != null) return fallback;
+        return switch (wanted) {
+            case "minecraft_the_nether" -> "minecraft_the_nether_roof";
+            case "minecraft_the_end" -> "minecraft_the_end";
+            default -> "minecraft_overworld";
+        };
+    }
+
     void selectVisibleArea() {
-        setSelection((int) Math.floor(screenToBlockX(PANEL)), (int) Math.floor(screenToBlockZ(0)),
-                (int) Math.floor(screenToBlockX(width)) - 1, (int) Math.floor(screenToBlockZ(height - BAR)) - 1);
+        setSelection((int) Math.floor(screenToBlockX(0)), (int) Math.floor(screenToBlockZ(0)),
+                (int) Math.floor(screenToBlockX(width)) - 1, (int) Math.floor(screenToBlockZ(height)) - 1);
     }
 
     ImageRenderer.Request request() {
@@ -147,10 +196,9 @@ public final class MapScreen extends CompatScreen {
         return new ImageRenderer.Request(s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, Settings.shadowStrength, Settings.shadowLength);
     }
 
-    /** The middle of the map, which lies right of the panel. */
-    private double middleX() { return (PANEL + width) / 2.0; }
+    private double middleX() { return width / 2.0; }
 
-    private double middleZ() { return (height - BAR) / 2.0; }
+    private double middleZ() { return height / 2.0; }
 
     private double blockToScreenX(double b) { return middleX() + (b - centerX) * zoom; }
 
@@ -167,6 +215,7 @@ public final class MapScreen extends CompatScreen {
     public void tick() {
         lookAtShared();
         panel.tick();
+        liveWorld = ShareClient.currentMapWorld();
         long now = System.currentTimeMillis();
         String layer = SharedMap.shown(HighResMapClient.viewedLayer());
         if (now - lastListing > 2000 || listedBuilds != SharedMap.builds() || !layer.equals(listedLayer)) {
@@ -189,10 +238,12 @@ public final class MapScreen extends CompatScreen {
     protected void drawScreen(GuiGraphicsExtractor g, int mouseXNow, int mouseYNow) {
         int mx = mouseXNow, my = mouseYNow;
         MapStore store = HighResMapClient.store();
-        int mapHeight = height - BAR;
         g.fill(0, 0, width, height, 0xFF0E1216);
         if (store == null) {
-            g.centeredText(font, Component.translatable("high_resolution_map_picture.screen.no_world").getString(), (int) middleX(), height / 2, 0xFFFFFFFF);
+            g.centeredText(font, Component.translatable("high_resolution_map_picture.screen.no_world").getString(), width / 2, height / 2, 0xFFFFFFFF);
+            panel.draw(g, mx, my);
+            drawWidgets(g);
+            drawTopBar(g, mx, my);
             return;
         }
         String viewed = HighResMapClient.viewedLayer();
@@ -201,11 +252,11 @@ public final class MapScreen extends CompatScreen {
 
         MapTextures.newFrame();
         double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
-        g.enableScissor(PANEL, 0, width, mapHeight);
+        g.enableScissor(0, 0, width, height);
         int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
         int n = Region.SIZE / lod;
-        double left = screenToBlockX(PANEL), right = screenToBlockX(width);
-        double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(mapHeight);
+        double left = screenToBlockX(0), right = screenToBlockX(width);
+        double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(height);
         for (int[] r : regions) {
             double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
             if (x0 > right || x0 + Region.SIZE < left || z0 > bottomEdge || z0 + Region.SIZE < topEdge) continue;
@@ -224,8 +275,9 @@ public final class MapScreen extends CompatScreen {
         }
 
         drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
-        if (Settings.ageView) drawAges(g, viewed, mapHeight);
-        drawTarget(g, viewed, mapHeight);
+        if (Settings.ageView) drawAges(g, viewed);
+        drawTarget(g, viewed);
+        drawLiveAreas(g, dimension);
 
         // Selection rectangle
         int[] sel = Settings.selection;
@@ -248,12 +300,16 @@ public final class MapScreen extends CompatScreen {
             PlayerFaceExtractor.extractRenderState(g, mc.player.getSkin(), px - 5, pz - 5, 10);
         }
         g.disableScissor();
-        drawSharedState(g);
 
-        // Below the map: your target or the render progress, and what you point at.
-        g.fill(PANEL, mapHeight, width, height, 0xE0101820);
-        g.fill(PANEL, mapHeight, width, mapHeight + 1, 0xFF30404F);
-        boolean onMap = mx >= PANEL && my < mapHeight;
+        drawBottomLine(g, mx, my, viewed, sel);
+        panel.draw(g, mx, my);
+        drawWidgets(g);
+        drawTopBar(g, mx, my);
+    }
+
+    /** Status and pointed-at coordinates as small dark overlays at the bottom; they no longer take map space away. */
+    private void drawBottomLine(GuiGraphicsExtractor g, int mx, int my, String viewed, int[] sel) {
+        boolean onMap = !panel.contains(mx, my);
         int blockX = (int) Math.floor(screenToBlockX(mx)), blockZ = (int) Math.floor(screenToBlockZ(my));
         String position = onMap ? "X " + blockX + "  Z " + blockZ : "";
         ChunkTimes times = HighResMapClient.times();
@@ -269,31 +325,45 @@ public final class MapScreen extends CompatScreen {
                 : sel == null ? Component.translatable("high_resolution_map_picture.screen.hint").getString() : "";
         int color = !statusText.isEmpty() ? HighResMapClient.rendering ? 0xFFFFD060 : HighResMapClient.renderFailed ? 0xFFE0A0A0 : 0xFFA0D0A0
                 : guide != null ? 0xFFFF9090 : 0xFFB0C0D0;
-        g.text(font, font.plainSubstrByWidth(first, width - PANEL - 12), PANEL + 6, mapHeight + 3, color);
-        g.text(font, position, width - 6 - font.width(position), mapHeight + 13, 0xFFB0C0D0);
-
-        panel.draw(g, mx, my);
-        drawWidgets(g);
+        int rightWidth = position.isEmpty() ? 0 : font.width(position) + 10;
+        first = font.plainSubstrByWidth(first, Math.max(40, width - rightWidth - 18));
+        int y = height - 16;
+        if (!first.isEmpty()) {
+            int w = font.width(first) + 8;
+            g.fill(4, y - 2, 4 + w, y + 10, 0xB0000000);
+            g.outline(4, y - 2, w, 12, 0x60505050);
+            g.text(font, first, 8, y, color);
+        }
+        if (!position.isEmpty()) {
+            int w = font.width(position) + 8;
+            int x = width - w - 4;
+            g.fill(x, y - 2, x + w, y + 10, 0xB0000000);
+            g.outline(x, y - 2, w, 12, 0x60505050);
+            g.text(font, position, x + 4, y, 0xFFB0C0D0);
+        }
     }
 
     /** Tells the shared map what is on screen: only that is fetched from the server, and only while this screen is open. */
     private void lookAtShared() {
         if (!SharedMap.active() || width == 0) return;
         SharedMap.look(HighResMapClient.viewedLayer(),
-                Math.floorDiv((int) Math.floor(screenToBlockX(PANEL)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockX(width)), Region.SIZE),
-                Math.floorDiv((int) Math.floor(screenToBlockZ(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockZ(height - BAR)), Region.SIZE));
+                Math.floorDiv((int) Math.floor(screenToBlockX(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockX(width)), Region.SIZE),
+                Math.floorDiv((int) Math.floor(screenToBlockZ(0)), Region.SIZE), Math.floorDiv((int) Math.floor(screenToBlockZ(height)), Region.SIZE));
     }
 
     /**
      * Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures.
-     * The shared map draws them much earlier (from about 1.5 screen pixels per block, like the website) and finer.
+     * The resolution follows the screen pixels per block up to 128, so high-resolution resource packs stay sharp.
      */
     private void drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
-        boolean shared = layer.endsWith(MapStore.SHARED);
-        if (pixels < (shared ? 1.5 : 6)) return;
-        int px = shared ? sharedPx(pixels) : pixels >= 12 ? 16 : 8, side = MapTextures.PIECE;
-        for (int bz = Math.floorDiv((int) Math.floor(topEdge), side); bz <= Math.floorDiv((int) Math.floor(bottomEdge), side); bz++) {
-            for (int bx = Math.floorDiv((int) Math.floor(left), side); bx <= Math.floorDiv((int) Math.floor(right), side); bx++) {
+        if (pixels < 1.5) return;
+        int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
+        int x1 = Math.floorDiv((int) Math.floor(left), side), x2 = Math.floorDiv((int) Math.floor(right), side);
+        int z1 = Math.floorDiv((int) Math.floor(topEdge), side), z2 = Math.floorDiv((int) Math.floor(bottomEdge), side);
+        // Far out the one-pixel tiles are the right picture already; hundreds of small textures would only cost the game.
+        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 256) return;
+        for (int bz = z1; bz <= z2; bz++) {
+            for (int bx = x1; bx <= x2; bx++) {
                 Identifier id = MapTextures.detail(store, layer, bx, bz, px);
                 if (id == null) continue;
                 int sx0 = (int) Math.round(blockToScreenX(bx * (double) side)), sx1 = (int) Math.round(blockToScreenX((bx + 1) * (double) side));
@@ -303,9 +373,39 @@ public final class MapScreen extends CompatScreen {
         }
     }
 
-    /** Texture pixels per block for the detailed pieces of the shared map: enough for the screen, not more. */
-    private static int sharedPx(double pixels) {
-        return pixels >= 24 ? 32 : pixels >= 12 ? 16 : pixels >= 6 ? 8 : pixels >= 3 ? 4 : 2;
+    /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
+    private static int detailPx(double pixels) {
+        int px = 2;
+        while (px < pixels && px < 128) px <<= 1;
+        return px;
+    }
+
+    /** The areas the server takes blocks from: a green frame and, when there is room, their name. */
+    private void drawLiveAreas(GuiGraphicsExtractor g, String layer) {
+        Worlds.World world = liveWorld;
+        if (world == null) return;
+        for (Worlds.Area area : world.areas()) {
+            if (!areaOnLayer(area, layer)) continue;
+            int sx0 = (int) Math.round(blockToScreenX(Math.min(area.x1(), area.x2())));
+            int sx1 = (int) Math.round(blockToScreenX(Math.max(area.x1(), area.x2()) + 1));
+            int sz0 = (int) Math.round(blockToScreenZ(Math.min(area.z1(), area.z2())));
+            int sz1 = (int) Math.round(blockToScreenZ(Math.max(area.z1(), area.z2()) + 1));
+            g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40E090);
+            if (!area.name().isEmpty() && sx1 - sx0 > font.width(area.name()) + 8 && sz1 - sz0 > 14) {
+                int w = font.width(area.name()) + 6;
+                g.fill(sx0 + 2, sz0 + 2, sx0 + 2 + w, sz0 + 13, 0xC0000000);
+                g.text(font, area.name(), sx0 + 5, sz0 + 4, 0xFF80E090);
+            }
+        }
+    }
+
+    private static boolean areaOnLayer(Worlds.Area area, String layer) {
+        String dimension = Names.dimensionOf(layer);
+        return switch (area.dimension()) {
+            case "nether" -> dimension.equals("minecraft_the_nether");
+            case "end" -> dimension.equals("minecraft_the_end");
+            default -> dimension.equals("minecraft_overworld");
+        };
     }
 
     /** The other players of the map who share where they are: their head and name. */
@@ -316,7 +416,7 @@ public final class MapScreen extends CompatScreen {
         for (SharedMap.Player other : SharedMap.players()) {
             if (dimension == null || !other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
             int x = (int) Math.round(blockToScreenX(other.x() + 0.5)), z = (int) Math.round(blockToScreenZ(other.z() + 0.5));
-            if (x < PANEL - 20 || x > width + 20 || z < -20 || z > height - BAR + 20) continue;
+            if (x < -20 || x > width + 20 || z < -20 || z > height + 20) continue;
             g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);
             g.fill(x - 6, z - 6, x + 6, z + 6, 0xFF40E060);
             // Online on your server: the skin the game already has. Otherwise it is looked up by the name.
@@ -324,24 +424,9 @@ public final class MapScreen extends CompatScreen {
             if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x - 5, z - 5, 10);
             else PlayerFaceExtractor.extractRenderState(g, profiles.computeIfAbsent(other.name(), ResolvableProfile::createUnresolved), x - 5, z - 5, 10);
             int w = font.width(other.name());
-            g.fill(x - w / 2 - 2, z + 9, x + w / 2 + 2, z + 19, 0xC0101820);
+            g.fill(x - w / 2 - 2, z + 9, x + w / 2 + 2, z + 19, 0xC0000000);
             g.centeredText(font, other.name(), x, z + 10, 0xFFFFFFFF);
         }
-    }
-
-    /** One short line at the top right of the map: whether the shared map is live, loading or stuck. */
-    private void drawSharedState(GuiGraphicsExtractor g) {
-        if (!SharedMap.active()) return;
-        String problem = SharedMap.problem();
-        boolean far = (screenToBlockX(width) - screenToBlockX(PANEL)) * (screenToBlockZ(height - BAR) - screenToBlockZ(0))
-                > 0.8 * SharedMap.MOST_TILES_IN_VIEW * Region.SIZE * Region.SIZE;
-        String key = problem != null ? problem
-                : far ? "high_resolution_map_picture.shared.far"
-                : SharedMap.live() ? "high_resolution_map_picture.shared.live" : "high_resolution_map_picture.shared.loading";
-        String text = Component.translatable(key).getString();
-        int w = font.width(text);
-        g.fill(width - w - 10, 2, width - 2, 14, 0xC0101820);
-        g.text(font, text, width - w - 6, 4, problem != null ? 0xFFE0A0A0 : SharedMap.live() ? 0xFF80E090 : 0xFFD0D0D0);
     }
 
     private void outline(GuiGraphicsExtractor g, int x1, int z1, int x2, int z2, int color) {
@@ -357,11 +442,11 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** The area you want to uncover: its frame, and in red every chunk in it you have never seen. */
-    private void drawTarget(GuiGraphicsExtractor g, String layer, int mapHeight) {
+    private void drawTarget(GuiGraphicsExtractor g, String layer) {
         Guide.Coverage c = Guide.coverage();
         if (c == null || !c.area().layer().equals(layer)) return;
         int left = Math.max(c.cx1(), (int) Math.floor(screenToBlockX(0)) >> 4), right = Math.min(c.cx1() + c.wide() - 1, (int) Math.floor(screenToBlockX(width)) >> 4);
-        int top = Math.max(c.cz1(), (int) Math.floor(screenToBlockZ(0)) >> 4), bottom = Math.min(c.cz1() + c.high() - 1, (int) Math.floor(screenToBlockZ(mapHeight)) >> 4);
+        int top = Math.max(c.cz1(), (int) Math.floor(screenToBlockZ(0)) >> 4), bottom = Math.min(c.cz1() + c.high() - 1, (int) Math.floor(screenToBlockZ(height)) >> 4);
         // Zoomed far out, one row of the screen stands for several rows of chunks.
         int step = (int) Math.max(1, 1 / (zoom * 16));
         for (int cz = top; cz <= bottom; cz += step) {
@@ -393,13 +478,13 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** Colours every seen chunk by how long ago that was. */
-    private void drawAges(GuiGraphicsExtractor g, String layer, int mapHeight) {
+    private void drawAges(GuiGraphicsExtractor g, String layer) {
         ChunkTimes times = HighResMapClient.times();
         if (times == null) return;
         long now = System.currentTimeMillis() / 1000;
         for (int[] r : regions) {
             double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
-            if (x0 > screenToBlockX(width) || x0 + Region.SIZE < screenToBlockX(0) || z0 > screenToBlockZ(mapHeight) || z0 + Region.SIZE < screenToBlockZ(0)) continue;
+            if (x0 > screenToBlockX(width) || x0 + Region.SIZE < screenToBlockX(0) || z0 > screenToBlockZ(height) || z0 + Region.SIZE < screenToBlockZ(0)) continue;
             int[] tile = loadedTimes(times, layer, r[0], r[1]);
             if (tile == null) continue;
             for (int cz = 0; cz < ChunkTimes.SIDE; cz++) {
@@ -418,17 +503,139 @@ public final class MapScreen extends CompatScreen {
         }
     }
 
+    // ----- Minecraft-style top bar ------------------------------------------------------------------------------------------
+
+    private int iconX(int fromRight) {
+        return width - 6 - ICON - fromRight * (ICON + ICON_GAP);
+    }
+
+    private void drawTopBar(GuiGraphicsExtractor g, int mx, int my) {
+        drawLayerDropdown(g, mx, my);
+        String tip = null;
+        int xShare = iconX(3), xPicture = iconX(2), xSettings = iconX(1), xClose = iconX(0);
+        GuiStyle.iconButton(g, xShare, UI_TOP, "share", inside(mx, my, xShare, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.SHARE);
+        int dot = ShareClient.working() ? 0xFF40E060 : ShareConfig.enabled ? 0xFFE0C040 : 0xFF707070;
+        g.fill(xShare + 14, UI_TOP + 14, xShare + 18, UI_TOP + 18, dot);
+        g.outline(xShare + 13, UI_TOP + 13, 6, 6, 0xFF101010);
+        GuiStyle.iconButton(g, xPicture, UI_TOP, "image", inside(mx, my, xPicture, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.PICTURE);
+        GuiStyle.iconButton(g, xSettings, UI_TOP, "settings", inside(mx, my, xSettings, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.SETTINGS);
+        GuiStyle.iconButton(g, xClose, UI_TOP, "clear", inside(mx, my, xClose, UI_TOP, ICON, ICON), false);
+        if (inside(mx, my, xShare, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.share");
+        else if (inside(mx, my, xPicture, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.picture");
+        else if (inside(mx, my, xSettings, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.settings");
+        else if (inside(mx, my, xClose, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.close");
+        if (tip != null) GuiStyle.tooltip(g, font, tip, mx + 8, my + 8, width, height);
+    }
+
+    /** Layers of your own map, plus the dimensions for which the server has live areas even if you have not been there yet. */
+    private List<String> dropdownLayers() {
+        List<String> layers = new ArrayList<>(HighResMapClient.layers());
+        Worlds.World world = liveWorld;
+        if (world != null) {
+            for (Worlds.Area area : world.areas()) {
+                String layer = layerFor(area);
+                if (layer != null && !layers.contains(layer)) layers.add(layer);
+            }
+        }
+        return layers;
+    }
+
+    private void drawLayerDropdown(GuiGraphicsExtractor g, int mx, int my) {
+        List<String> layers = dropdownLayers();
+        layerScroll = Math.max(0, Math.min(layerScroll, Math.max(0, layers.size() - DROP_ROWS)));
+        boolean hovered = inside(mx, my, DROP_X, UI_TOP, DROP_W, ICON);
+        GuiStyle.inset(g, DROP_X, UI_TOP, DROP_W, ICON, hovered, layerOpen);
+        String shown = font.plainSubstrByWidth(Names.label(HighResMapClient.viewedLayer()), DROP_W - 26);
+        g.text(font, shown, DROP_X + 7, UI_TOP + 6, GuiStyle.WHITE);
+        g.text(font, layerOpen ? "▴" : "▾", DROP_X + DROP_W - 13, UI_TOP + 6, GuiStyle.WHITE);
+        if (!layerOpen) return;
+        int rows = Math.min(DROP_ROWS, layers.size());
+        int top = UI_TOP + ICON + 2;
+        GuiStyle.panel(g, DROP_X, top, DROP_W, rows * DROP_ROW + 2);
+        for (int i = 0; i < rows; i++) {
+            int index = layerScroll + i;
+            String layer = layers.get(index);
+            int rowY = top + 1 + i * DROP_ROW;
+            boolean rowHover = inside(mx, my, DROP_X + 1, rowY, DROP_W - 2, DROP_ROW);
+            boolean chosen = layer.equals(HighResMapClient.viewedLayer());
+            if (rowHover || chosen) g.fill(DROP_X + 1, rowY, DROP_X + DROP_W - 1, rowY + DROP_ROW, chosen ? 0xFF203040 : 0xFF252525);
+            g.text(font, font.plainSubstrByWidth(Names.label(layer), DROP_W - 14), DROP_X + 7, rowY + 5, chosen ? GuiStyle.ACCENT : GuiStyle.WHITE);
+        }
+        if (layers.size() > DROP_ROWS) {
+            int trackTop = top + 2, trackHeight = rows * DROP_ROW - 2;
+            int knobHeight = Math.max(10, trackHeight * DROP_ROWS / layers.size());
+            int knobY = trackTop + (trackHeight - knobHeight) * layerScroll / Math.max(1, layers.size() - DROP_ROWS);
+            g.fill(DROP_X + DROP_W - 5, trackTop, DROP_X + DROP_W - 3, trackTop + trackHeight, 0xFF303030);
+            g.fill(DROP_X + DROP_W - 5, knobY, DROP_X + DROP_W - 3, knobY + knobHeight, 0xFFA0A0A0);
+        }
+    }
+
+    private static boolean inside(double x, double y, int left, int top, int width, int height) {
+        return x >= left && x < left + width && y >= top && y < top + height;
+    }
+
+    private static String text(String key) {
+        return Component.translatable(key).getString();
+    }
+
+    private static void clickSound() {
+        AbstractWidget.playButtonClickSound(Minecraft.getInstance().getSoundManager());
+    }
+
+    /** Icon buttons first, then the layer dropdown. Returns whether the click belongs to the top bar. */
+    private boolean clickTopBar(double x, double y) {
+        if (inside(x, y, iconX(0), UI_TOP, ICON, ICON)) { clickSound(); onClose(); return true; }
+        if (inside(x, y, iconX(1), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.SETTINGS); return true; }
+        if (inside(x, y, iconX(2), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.PICTURE); return true; }
+        if (inside(x, y, iconX(3), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.SHARE); return true; }
+
+        if (inside(x, y, DROP_X, UI_TOP, DROP_W, ICON)) {
+            clickSound();
+            layerOpen = !layerOpen;
+            layerScroll = 0;
+            return true;
+        }
+        if (layerOpen) {
+            List<String> layers = dropdownLayers();
+            int top = UI_TOP + ICON + 2;
+            int rows = Math.min(DROP_ROWS, layers.size());
+            if (inside(x, y, DROP_X, top, DROP_W, rows * DROP_ROW + 2)) {
+                int index = layerScroll + (int) ((y - top - 1) / DROP_ROW);
+                if (index >= 0 && index < layers.size()) {
+                    clickSound();
+                    showLayer(layers.get(index));
+                }
+                layerOpen = false;
+                return true;
+            }
+            // Like the menus of the game: one click elsewhere only closes the open dropdown.
+            layerOpen = false;
+            return true;
+        }
+        return false;
+    }
+
+    private void togglePanel(SidePanel.Section next) {
+        panel.show(panel.section == next ? null : next);
+    }
+
+    // ----- Mouse and keys ---------------------------------------------------------------------------------------------------
+
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         // The menu comes first: whatever else is laid over the screen (another mod, for example) must not swallow its clicks.
-        if (e.x() < PANEL && e.button() == LEFT && panel.click(e.x(), e.y())) {
+        if (e.button() == LEFT && clickTopBar(e.x(), e.y())) {
+            setFocused(null);
+            return true;
+        }
+        boolean inPanel = panel.contains(e.x(), e.y());
+        if (e.button() == LEFT && inPanel && panel.click(e.x(), e.y())) {
             if (!(getFocused() instanceof EditBox box && box.isMouseOver(e.x(), e.y()))) setFocused(null);
             return true;
         }
         if (super.mouseClicked(e, doubleClick)) return true;
         setFocused(null); // a click elsewhere leaves a text field
-        if (e.x() < PANEL) return false;
-        if (e.y() >= height - BAR) return false;
+        if (inPanel) return true;
         if (e.button() == LEFT || e.button() == MIDDLE) { draggingMap = true; return true; }
         if (e.button() == RIGHT) {
             draggingSelection = true;
@@ -467,8 +674,16 @@ public final class MapScreen extends CompatScreen {
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
         if (scrollY == 0) return super.mouseScrolled(x, y, scrollX, scrollY);
-        if (x < PANEL) { panel.scroll(scrollY); return true; }
-        if (y >= height - BAR) return false;
+        if (layerOpen) {
+            int top = UI_TOP + ICON + 2;
+            int rowsHeight = Math.min(DROP_ROWS, dropdownLayers().size()) * DROP_ROW + 2;
+            if (inside(x, y, DROP_X, top, DROP_W, rowsHeight)) {
+                int most = Math.max(0, dropdownLayers().size() - DROP_ROWS);
+                layerScroll = Math.max(0, Math.min(most, layerScroll - (int) scrollY));
+                return true;
+            }
+        }
+        if (panel.contains(x, y)) { panel.scroll(scrollY); return true; }
         double before = zoom;
         // As on the website: from the whole island (64 blocks per screen pixel) to 128 screen pixels per block, in the same steps.
         double scale = Minecraft.getInstance().getWindow().getGuiScale();
@@ -482,6 +697,10 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
+        if (!(getFocused() instanceof EditBox) && e.key() == InputConstants.KEY_ESCAPE) {
+            if (layerOpen) { layerOpen = false; return true; }
+            if (panel.section != null) { panel.show(null); return true; }
+        }
         if (!(getFocused() instanceof EditBox) && HighResMapClient.openKey != null && HighResMapClient.openKey.matches(e)) { onClose(); return true; }
         return super.keyPressed(e);
     }

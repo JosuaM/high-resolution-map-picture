@@ -27,8 +27,15 @@ import net.minecraft.resources.Identifier;
  */
 final class MapTextures {
     private static final long MAX_PIXELS = 32L << 20;
-    /** Side of a detailed piece in blocks. A map tile holds 16 × 16 of them. */
-    static final int PIECE = 32;
+    /** Side of a small detailed piece in blocks. High-resolution pieces cover fewer blocks, so one texture stays at most about 1024 × 1024 pixels. */
+    private static final int PIECE = 32;
+
+    /** Blocks of one detailed piece for this texture resolution (powers of two, so pieces always lie inside one map tile). */
+    static int pieceBlocks(int px) {
+        if (px >= 128) return 8;
+        if (px >= 64) return 16;
+        return PIECE;
+    }
     /** Side of an overview image in pixels (the website's picture has 1024; it is shown far out only). */
     static final int OVERVIEW = 256;
 
@@ -86,8 +93,9 @@ final class MapTextures {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> ENTRIES.forEach((key, e) -> {
             if (!key.dimension().endsWith(MapStore.SHARED)) return;
-            int x = key.px() == 0 ? key.rx() : Math.floorDiv(key.rx(), Region.SIZE / PIECE);
-            int z = key.px() == 0 ? key.rz() : Math.floorDiv(key.rz(), Region.SIZE / PIECE);
+            int side = pieceBlocks(key.px());
+            int x = key.px() == 0 ? key.rx() : Math.floorDiv(key.rx(), Region.SIZE / side);
+            int z = key.px() == 0 ? key.rz() : Math.floorDiv(key.rz(), Region.SIZE / side);
             if (x != rx || z != rz) return;
             e.stale = true;
             e.empty = false;
@@ -229,7 +237,8 @@ final class MapTextures {
         Key key = new Key(dimension, bx, bz, 1, px);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
-        int rx = Math.floorDiv(bx, Region.SIZE / PIECE), rz = Math.floorDiv(bz, Region.SIZE / PIECE);
+        int side = pieceBlocks(px);
+        int rx = Math.floorDiv(bx, Region.SIZE / side), rz = Math.floorDiv(bz, Region.SIZE / side);
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
         int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = shadow * 1000 + shadowLength;
@@ -252,8 +261,8 @@ final class MapTextures {
                         piece = new ImageRenderer.Piece(store);
                         pieceStore = store;
                     }
-                    int[] image = piece.draw(dimension, bx * PIECE, bz * PIECE, PIECE, px, shadow, shadowLength);
-                    mc.execute(() -> upload(mc, key, e, image, PIECE * px, version, gen));
+                    int[] image = piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength);
+                    mc.execute(() -> upload(mc, key, e, image, side * px, version, gen));
                 } catch (RuntimeException ex) {
                     HighResMapClient.LOG.warn("Could not draw map detail", ex);
                 } finally {

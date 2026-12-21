@@ -78,7 +78,7 @@ public final class Settings {
     public static volatile boolean hud = true;
     /** The map in the game: records what you see and shows it. Off until you say yes; sharing works without it. */
     public static volatile boolean view;
-    /** The network display of {@code /map network}. */
+    /** The network display of the settings panel. */
     public static volatile boolean network;
     /** The map screen colours chunks by how long ago you saw them. */
     public static volatile boolean ageView;

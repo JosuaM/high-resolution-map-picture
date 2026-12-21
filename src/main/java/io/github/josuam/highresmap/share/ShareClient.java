@@ -98,7 +98,7 @@ public final class ShareClient {
     private static volatile Sender.State relevantState;
     /** When the lists were last complete, for the pause between fetches on entering a world. */
     private static long listsAt;
-    /** {@code /map karte neu}: tell the result once everything asked for has answered. */
+    /** {@code /map maps refresh}: tell the result once everything asked for has answered. */
     private static boolean reportLists;
     private static boolean reportMaps;
     /** Maps whose worlds could not be asked this round, for the report. */
@@ -289,7 +289,7 @@ public final class ShareClient {
         });
     }
 
-    /** {@code /map world info}: what the owner of a map needs to add this world to it. */
+    /** {@code /map world}: what the owner of a map needs to add this world to it. */
     public static void tellWorld() {
         String address = currentServer(), id = world;
         if (address == null || id == null) {
@@ -533,7 +533,7 @@ public final class ShareClient {
         if (sender != null) sender.backgroundPace(t[1], t[2], t[3]);
     }
 
-    /** {@code /map tempo} and the panel: the next tempo of the surroundings. */
+    /** The panel: the next tempo of the surroundings. */
     public static void cycleTempo() {
         ShareConfig.tempo = (ShareConfig.tempo + 1) % TEMPO.length;
         ShareConfig.save();
@@ -770,7 +770,7 @@ public final class ShareClient {
         say(Component.translatable("high_resolution_map_picture.share.chat.maps_refreshed", mapList().size(), worldsByMap.size(), listFailures));
     }
 
-    /** {@code /map karte neu}: fetches the list of maps and the worlds of every map again, then says how it went. */
+    /** {@code /map maps refresh}: fetches the list of maps and the worlds of every map again, then says how it went. */
     public static void refreshCommand() {
         Line line = Line.parse(ShareConfig.line);
         if (line == null) {
@@ -825,6 +825,14 @@ public final class ShareClient {
         if (id == null) return null;
         Maps.Entry e = maps == null ? null : maps.entry(id);
         return e != null ? e : new Maps.Entry(id, id);
+    }
+
+    /** The world of the map server you are in, with the areas it takes blocks from; {@code null} while it is not known. */
+    public static Worlds.World currentMapWorld() {
+        String address = currentServer();
+        if (address == null || world == null) return null;
+        Maps.Found found = resolve(address);
+        return found == null ? null : found.world();
     }
 
     /** The panel's picker: which map the shared map shows; empty means the world decides. */

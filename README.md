@@ -2,7 +2,7 @@
 
 A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It does two things, and you choose which:
 
-1. **Share to a live web map.** Paste the line you got from the owner of a map, switch sharing on and play. What changes on the surface inside the map's areas appears on the website within about a second. One line can cover several maps of the same server (for example a main map and an event map): the mod finds out by itself which map your world belongs to, and you can pick one in the share panel if you like.
+1. **Share to a live web map.** Paste the line you got from the owner of a map, connect and play. What changes on the surface inside the map's areas appears on the website within about a second. One line can cover several maps of the same server (for example a main map and an event map): the mod finds out by itself which map your world belongs to, and you can pick one in the share panel if you like.
 2. **A map in the game** (off until you switch it on, because it costs some performance): an overview of what you have seen, the shared map of the server on top, the other players of the map, and high-resolution PNG images of any rectangle, 1 to 128 pixels per block.
 
 ## What leaves your computer
@@ -29,24 +29,17 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map` | open the map |
 | `/map help` | all commands |
 | `/map on`/`off` | the whole mod: off records, shows and sends nothing |
-| `/map connect <line>` | enter the line of a map and start sharing |
-| `/map share on`/`off` | sharing |
-| `/map position on`/`off` | whether others see where you are |
+| `/map connect [line]` | open the connection screen, or enter the line of a map and start sharing |
 | `/map status` | whether sharing is running, and if not, why |
 | `/map maps` | list the reachable maps you can contribute to |
 | `/map maps refresh` | fetch the list of maps and their worlds again |
+| `/map position on`/`off` | whether others see where you are |
+| `/map world` | the world ID the map owner needs; `main`/`own` corrects rare lobby detection mistakes |
 | `/map version` | show the installed mod version and an available update |
 | `/map report` | send a diagnostic report to the Insel map server |
-| `/map lobby set [map]` | mark the current world as the lobby (Insel admin key only) |
 | `/map reset` | forget the line and start the mod afresh |
-| `/map picture` | the image settings; `settings`, `gallery`, `folder`, `render x1 z1 x2 z2 [px]` |
-| `/map area` | your areas; `gaps on [area]`/`off`, `height <area> <from> <to>`/`off`, `age on`/`off` |
-| `/map view on`/`off` | the map in the game |
-| `/map world` | what this world is called for the map (`main`/`own` if two worlds share an address) |
-| `/map network` | a small diagram of what the mod sends and loads |
-| `/map settings` | the settings |
 
-An incomplete or unknown command is answered by the mod with the matching help.
+Everything with rectangles, pictures, heights, gaps, layers and the network display is in the panel instead of commands. `/map team …` for managing a map is only suggested and run while the connected map server recognises you as its owner or a team member. An incomplete or unknown command is answered by the mod with the matching help.
 
 ## What it records
 

@@ -95,8 +95,7 @@ public final class HighResMapClient implements ClientModInitializer {
 
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                dispatcher.register(Commands.alias(dispatcher.register(Commands.map()))));
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(Commands.map()));
     }
 
     public static MapStore store() { return store; }
@@ -113,26 +112,6 @@ public final class HighResMapClient implements ClientModInitializer {
         }
         leaveWorld();
         chat(prefixed(Component.translatable(own ? "high_resolution_map_picture.msg.world_own" : "high_resolution_map_picture.msg.world_main")));
-        return 1;
-    }
-
-    /**
-     * {@code /map area height "<area>" <from> <to>} makes one of your areas a cross-section (only the blocks from Y from to Y to
-     * count, for example a base in a cave); {@code off} brings the surface back. This differs from the usual rule of "what you
-     * see from above": only for your own map, and only where the server allows it. The area is read again from the next scan.
-     */
-    static int heightCommand(String name, Integer from, Integer to) {
-        if (from != null && from > to) {
-            Integer swap = from;
-            from = to;
-            to = swap;
-        }
-        if (!Settings.setPresetRange(name, worldKey, from, to)) {
-            chat(prefixed(Component.translatable("high_resolution_map_picture.msg.height_unknown", name)));
-            return 0;
-        }
-        chat(prefixed(from == null ? Component.translatable("high_resolution_map_picture.msg.height_off", name)
-                : Component.translatable("high_resolution_map_picture.msg.height_on", name, from, to)));
         return 1;
     }
 
@@ -246,65 +225,6 @@ public final class HighResMapClient implements ClientModInitializer {
             mc.setScreenAndShow(null);
         }
         chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.view_on" : "high_resolution_map_picture.msg.view_off")));
-    }
-
-    /** {@code false} and a hint if the map is off. */
-    static boolean needsView() {
-        if (!Settings.enabled) {
-            chat(prefixed(Component.translatable("high_resolution_map_picture.msg.is_off")));
-            return false;
-        }
-        if (Settings.view) return true;
-        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.view_needed")));
-        return false;
-    }
-
-    static List<String> areaNames() {
-        synchronized (Settings.class) {
-            return Settings.presets.stream().filter(p -> p.in(worldKey)).map(Settings.Preset::name).toList();
-        }
-    }
-
-    /** {@code /map area gaps on [area]}: red walls and the way to the next place of the area you have never seen. */
-    static int gapsCommand(String area) {
-        if (!needsView()) return 0;
-        List<String> names = areaNames();
-        String chosen = area == null ? (names.contains(Settings.target) ? Settings.target : names.size() == 1 ? names.getFirst() : null)
-                : names.stream().filter(area::equalsIgnoreCase).findFirst().orElse(null);
-        if (chosen == null) {
-            chat(prefixed(names.isEmpty() ? Component.translatable("high_resolution_map_picture.msg.gaps_no_area")
-                    : Component.translatable("high_resolution_map_picture.msg.gaps_which", String.join(", ", names))));
-            return 0;
-        }
-        Settings.target = chosen;
-        Settings.hud = true;
-        Settings.save();
-        Guide.reset();
-        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.gaps_on", chosen)));
-        return 1;
-    }
-
-    static int gapsOff() {
-        Settings.target = "";
-        Settings.save();
-        Guide.reset();
-        chat(prefixed(Component.translatable("high_resolution_map_picture.msg.gaps_off")));
-        return 1;
-    }
-
-    static int ageCommand(boolean on) {
-        if (on && !needsView()) return 0;
-        Settings.ageView = on;
-        Settings.save();
-        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.age_on" : "high_resolution_map_picture.msg.age_off")));
-        return 1;
-    }
-
-    static int networkCommand(boolean on) {
-        Settings.network = on;
-        Settings.save();
-        chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.network_on" : "high_resolution_map_picture.msg.network_off")));
-        return 1;
     }
 
     /** Opens the map folder of the current world if needed. Returns {@code false} when no world is open. */
@@ -467,10 +387,10 @@ public final class HighResMapClient implements ClientModInitializer {
         return Component.translatable("high_resolution_map_picture.msg.prefixed", text);
     }
 
-    /** {@code /map connect <line>} and {@code /map share on|off}. */
-    static int shareCommand(boolean on, String line) {
-        Component problem = ShareClient.share(on, line);
-        chat(prefixed(problem != null ? problem : Component.translatable(on ? "high_resolution_map_picture.msg.share_on" : "high_resolution_map_picture.msg.share_off")));
+    /** {@code /map connect <line>}: connects with the pasted line of a map server. */
+    static int shareCommand(String line) {
+        Component problem = ShareClient.share(true, line);
+        chat(prefixed(problem != null ? problem : Component.translatable("high_resolution_map_picture.msg.share_on")));
         return problem == null ? 1 : 0;
     }
 
@@ -498,14 +418,6 @@ public final class HighResMapClient implements ClientModInitializer {
     static void chat(Component message) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> { if (mc.player != null) mc.player.sendSystemMessage(message); });
-    }
-
-    static int renderCommand(int x1, int z1, int x2, int z2, int px) {
-        if (!needsView()) return 0;
-        if (store == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return 0; }
-        // The command means the place you are in; what the map screen showed last does not matter.
-        startRender(new ImageRenderer.Request(x1, z1, x2, z2, px, Settings.shadowStrength, Settings.shadowLength), SharedMap.shown(currentLayer()));
-        return 1;
     }
 
     private static Component describe(ImageRenderer.Problem problem) {

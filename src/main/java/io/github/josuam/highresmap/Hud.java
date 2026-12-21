@@ -8,7 +8,7 @@ import net.minecraft.network.chat.Component;
 
 /**
  * What stands on the screen while you play, only when you asked for it: the progress of an image or import you started, the
- * gap display of your goal area ({@code /map gaps}) and the network display ({@code /map network}).
+ * gap display of your goal area and the network display.
  */
 final class Hud {
     private static boolean wasRendering;

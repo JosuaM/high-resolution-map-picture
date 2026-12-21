@@ -90,17 +90,23 @@ public final class Diagnostics {
         }));
     }
 
+    /** Whether this game carries the separate admin key; only then the lobby command is even suggested. */
+    public static boolean adminAvailable() {
+        String key = System.getenv("HRMP_ADMIN_KEY");
+        return key != null && key.matches("[A-Za-z0-9_-]{32,512}");
+    }
+
     public static void setLobby(String map) {
         Line line = Line.parse(ShareConfig.line);
         if (!official(line) || map != null && !map.matches("[a-z0-9]{1,24}")) {
             chat(message("no_line", false));
             return;
         }
-        String key = System.getenv("HRMP_ADMIN_KEY");
-        if (key == null || !key.matches("[A-Za-z0-9_-]{32,512}")) {
+        if (!adminAvailable()) {
             chat(message("admin", false));
             return;
         }
+        String key = System.getenv("HRMP_ADMIN_KEY");
         String address = ShareClient.currentServer(), world = ShareClient.currentWorld();
         Minecraft mc = Minecraft.getInstance();
         if (address == null || world == null || mc.level.dimension() == net.minecraft.world.level.Level.NETHER

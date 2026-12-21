@@ -49,7 +49,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             server.runCommand("execute as @p at @s run fill ~-12 ~-1 ~1 ~-5 ~-1 ~1 minecraft:farmland[moisture=7]");
             server.runCommand("execute as @p at @s run fill ~-12 ~ ~1 ~-5 ~ ~1 minecraft:wheat[age=7]");
             // The map is off until you say yes: nothing is recorded, and opening it asks.
-            ctx.runOnClient(mc -> mc.player.connection.sendCommand("map view off"));
+            ctx.runOnClient(mc -> { Settings.view = false; Settings.save(); });
             ctx.waitTicks(40);
             if (HighResMapClient.store() != null) throw new AssertionError("The map records although it is off");
             ctx.runOnClient(mc -> mc.player.connection.sendCommand("map"));
@@ -57,7 +57,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.waitTicks(5);
             ctx.takeScreenshot("map-enable");
             ctx.setScreen(() -> null);
-            ctx.runOnClient(mc -> mc.player.connection.sendCommand("map view on"));
+            ctx.runOnClient(mc -> { Settings.view = true; Settings.save(); });
             ctx.waitFor(mc -> HighResMapClient.scannedChunks() >= 20, 1200);
             ctx.waitTicks(80);
 
@@ -143,7 +143,6 @@ public class HighResMapClientTest implements FabricClientGameTest {
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             world.getServer().runCommand("execute as @p in minecraft:overworld run tp @s " + pos[0] + " 100 " + pos[1]);
             ctx.waitFor(mc -> HighResMapClient.currentLayer().equals(before), 600);
-            checkRenderCommandLayer(ctx, pos, problems);
             checkCrossSection(ctx, world, pos, problems);
             if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
             checkClicks(ctx);
@@ -161,12 +160,16 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 Settings.presets.add(new Settings.Preset("Village", pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, "minecraft_overworld"));
                 Settings.presets.add(new Settings.Preset("Big goal", pos[0] - 100, pos[1] - 100, pos[0] + 900, pos[1] + 100, 16, "minecraft_overworld"));
                 Settings.save();
-                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map area gaps on big goal"));
-                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map network on"));
+                ctx.runOnClient(mc -> {
+                    Settings.target = "Big goal";
+                    Settings.hud = true;
+                    Settings.network = true;
+                    Settings.save();
+                });
                 ctx.waitTicks(100);
-                if (!Settings.target.equals("Big goal")) throw new AssertionError("/map gaps did not choose the area: " + Settings.target);
+                if (!Settings.target.equals("Big goal")) throw new AssertionError("The target area was not chosen: " + Settings.target);
                 ctx.takeScreenshot("hud-target");
-                ctx.runOnClient(mc -> mc.player.connection.sendCommand("map network off"));
+                ctx.runOnClient(mc -> { Settings.network = false; Settings.save(); });
                 // The red walls in the world: look east into the unseen part of the target area.
                 world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
                 ctx.waitTicks(100);
@@ -383,10 +386,25 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> {
             var source = (net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource) mc.getConnection().getSuggestionsProvider();
             var dispatcher = net.fabricmc.fabric.api.client.command.v2.ClientCommands.getActiveDispatcher();
-            for (String command : new String[] {"map nonsense", "map share", "map share maybe", "map position", "map picture nonsense",
-                    "map picture render", "map picture render 1 2", "map picture render 1 2 3", "map area gaps", "map area height",
-                    "map area height Cave", "map area height Cave 5", "map area age", "map view", "map help", "map render 1 2 3 4",
-                    "map version", "Map Version", "Map help", "map maps", "map report", "map lobby"}) {
+            var root = dispatcher.getRoot();
+            if (root.getChild("Map") != null) throw new AssertionError("The capital alias /Map still exists");
+            var map = root.getChild("map");
+            if (map == null) throw new AssertionError("/map is not registered");
+            for (String removed : new String[] {"Version", "share", "picture", "area", "view", "network", "karte", "settings"}) {
+                if (map.getChild(removed) != null) throw new AssertionError("Removed command still exists: /map " + removed);
+            }
+            var team = map.getChild("team");
+            if (team == null) throw new AssertionError("/map team is not registered");
+            if (team.canUse(source)) throw new AssertionError("/map team is visible without owner or team rights");
+            var suggestions = dispatcher.getCompletionSuggestions(dispatcher.parse("map ", source)).join().getList().stream()
+                    .map(com.mojang.brigadier.suggestion.Suggestion::getText).toList();
+            if (suggestions.contains("team")) throw new AssertionError("/map team is suggested without owner or team rights");
+            if (!io.github.josuam.highresmap.share.Diagnostics.adminAvailable() && suggestions.contains("lobby")) {
+                throw new AssertionError("/map lobby is suggested without the admin key");
+            }
+            for (String command : new String[] {"map nonsense", "map share", "map share maybe", "map picture", "map area", "map view",
+                    "map network", "map position", "map position maybe", "map world nonsense", "map help", "map help nonsense",
+                    "map help team", "map help lobby", "map version", "map Version", "map maps", "map report", "map lobby", "map team"}) {
                 try {
                     dispatcher.execute(command, source);
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
@@ -441,35 +459,6 @@ public class HighResMapClientTest implements FabricClientGameTest {
         Settings.save();
     }
 
-    /** {@code /map render} draws where you stand, whatever you looked at in the map screen before. */
-    private static void checkRenderCommandLayer(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
-        ctx.runOnClient(mc -> {
-            try {
-            var picked = HighResMapClient.class.getDeclaredField("pickedLayer");
-            picked.setAccessible(true);
-            picked.set(null, "minecraft_the_nether_roof");
-            HighResMapClient.lastExport = null;
-            HighResMapClient.renderFailed = false;
-            mc.player.connection.sendCommand("map picture render " + (pos[0] - 2) + " " + (pos[1] - 2) + " " + (pos[0] + 2) + " " + (pos[1] + 2) + " 1");
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
-            }
-        });
-        ctx.waitFor(mc -> HighResMapClient.lastExport != null || HighResMapClient.renderFailed, 1200);
-        Path image = HighResMapClient.lastExport;
-        if (image == null || !image.getFileName().toString().contains("__overworld__")) problems.add("/map render drew the wrong layer: " + image);
-        ctx.runOnClient(mc -> {
-            try {
-            var picked = HighResMapClient.class.getDeclaredField("pickedLayer");
-            picked.setAccessible(true);
-            picked.set(null, null);
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
-            }
-        });
-        ctx.waitFor(mc -> !HighResMapClient.rendering, 1200);
-    }
-
     /** An area with a height range records what lies between the two heights, not the roof above; "off" brings the surface back. */
     private static void checkCrossSection(ClientGameTestContext ctx, TestSingleplayerContext world, int[] pos, java.util.List<String> problems) {
         var presets = java.util.List.copyOf(Settings.presets);
@@ -480,12 +469,12 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.runOnClient(mc -> {
             Settings.presets.clear();
             Settings.presets.add(new Settings.Preset("Cave", x - 2, z - 2, x + 2, z + 2, 4, "minecraft_overworld"));
-            mc.player.connection.sendCommand("map area height \"Cave\" -61 -50");
+            Settings.setPresetRange("Cave", "", -61, -50);
         });
         ctx.waitTicks(600);
         int cut = ctx.computeOnClient(mc -> heightAt(x, z));
         if (cut != -55) problems.add("The cross-section did not look below the roof: height " + cut);
-        ctx.runOnClient(mc -> mc.player.connection.sendCommand("map area height \"Cave\" off"));
+        ctx.runOnClient(mc -> Settings.setPresetRange("Cave", "", null, null));
         ctx.waitTicks(600);
         int surface = ctx.computeOnClient(mc -> heightAt(x, z));
         if (surface != -40) problems.add("Without a range the surface did not come back: height " + surface);

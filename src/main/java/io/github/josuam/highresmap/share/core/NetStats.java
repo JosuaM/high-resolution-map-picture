@@ -2,7 +2,7 @@ package io.github.josuam.highresmap.share.core;
 
 /**
  * What the mod itself sends and receives (the data, without the overhead of the connection), per second over the last few minutes,
- * for {@code /map network}. Fed from the network threads, read by the game.
+ * for the network display. Fed from the network threads, read by the game.
  */
 public final class NetStats {
     /** How many seconds are kept. */

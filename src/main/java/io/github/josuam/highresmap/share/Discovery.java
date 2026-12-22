@@ -52,7 +52,7 @@ public final class Discovery {
     /** The offer of the running lookup, for the connect screen; {@code null} while there is none. */
     private static volatile Offer last;
     /** Why the last lookup ended as it did, for {@code /map report} and the connect screen. */
-    private static volatile String why = "noch nicht gesucht";
+    private static volatile String why = "none";
     private static final Set<String> joining = ConcurrentHashMap.newKeySet();
 
     private Discovery() {}
@@ -65,7 +65,7 @@ public final class Discovery {
         offered = false;
         nextAt = 0;
         last = null;
-        why = "noch nicht gesucht";
+        why = "none";
     }
 
     /** {@code /map connect}: look once more, even when this server was already looked at. Only while there is no line. */
@@ -80,9 +80,9 @@ public final class Discovery {
         return last == null || !ShareConfig.line.isBlank() ? null : new String[]{last.server().authority(), last.map(), last.name()};
     }
 
-    /** Why the last lookup ended as it did, for {@code /map report}. */
-    public static String why() {
-        return why;
+    /** Why the last lookup ended as it did, for {@code /map report} and the connect screen. */
+    public static Component whyText() {
+        return Component.translatable("high_resolution_map_picture.discover.why." + why);
     }
 
     /**
@@ -129,7 +129,7 @@ public final class Discovery {
             JsonObject index = json(fetch(http, INDEX, MOST_BYTES).body());
             JsonElement verzeichnisse = index == null ? null : index.get("verzeichnisse");
             if (verzeichnisse == null || !verzeichnisse.isJsonArray()) {
-                why = "Verzeichnis nicht lesbar";
+                why = "unreadable";
                 return null;
             }
             List<Server> servers = new ArrayList<>();
@@ -138,7 +138,7 @@ public final class Discovery {
                 Server found = server(element.getAsString());
                 if (found != null) servers.add(found);
             }
-            if (servers.isEmpty()) why = "kein Verzeichnis eingetragen";
+            if (servers.isEmpty()) why = "no_directory";
             for (Server s : servers) {
                 Offer offer = findOn(http, s, request);
                 if (offer != null) return offer;
@@ -146,7 +146,7 @@ public final class Discovery {
             return null;
         } catch (IOException | InterruptedException | RuntimeException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            why = "Verzeichnis nicht erreichbar";
+            why = "unreachable";
             return null;
         } finally {
             http.shutdown();
@@ -156,12 +156,12 @@ public final class Discovery {
     private static Offer findOn(HttpClient http, Server s, Request request) throws IOException, InterruptedException {
         JsonObject answer = json(fetch(http, s.directory(), MOST_BYTES).body());
         if (!DiscoveryCore.protocol(answer, Sender.PROTOCOL)) {
-            why = "Verzeichnis spricht nicht dieses Protokoll";
+            why = "protocol";
             return null;
         }
         JsonElement karten = answer.get("karten");
         if (karten == null || !karten.isJsonArray()) {
-            why = "Verzeichnis ohne Karten";
+            why = "empty";
             return null;
         }
         boolean member = false;
@@ -176,7 +176,7 @@ public final class Discovery {
             String name = text(karte, "name");
             return new Offer(s, id, name.isBlank() ? id : name);
         }
-        why = member ? "Serveradresse passt zu keiner Karte" : "kein Mitglied einer angebotenen Karte";
+        why = member ? "no_map" : "no_member";
         return null;
     }
 
@@ -198,7 +198,7 @@ public final class Discovery {
 
     private static void offer(Offer offer) {
         last = offer;
-        why = "gefunden";
+        why = "found";
         String command = "/map join " + offer.server().authority() + " " + offer.map();
         MutableComponent button = Component.translatable("high_resolution_map_picture.discover.button")
                 .withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.RunCommand(command)));

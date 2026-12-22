@@ -129,7 +129,7 @@ public final class ShareScreen extends CompatScreen {
         paragraph(g, line, x, y + 146, w, problem != null ? 0xFFE0A0A0 : ShareClient.working() ? 0xFF8FD694 : 0xFFE0D0A0);
         // While there is no line and no offer: why the lookup found nothing, so that a missing offer can be understood here.
         if (joinButton == null && ShareConfig.line.isBlank() && problem == null && ShareClient.currentServer() != null) {
-            paragraph(g, Component.translatable("high_resolution_map_picture.discover.state", Discovery.why()), x, y + 166, w, 0xFF9FB0C0);
+            paragraph(g, Component.translatable("high_resolution_map_picture.discover.state", Discovery.whyText()), x, y + 166, w, 0xFF9FB0C0);
         }
     }
 

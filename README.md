@@ -2,7 +2,7 @@
 
 A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It does two things, and you choose which:
 
-1. **Share to a live web map.** Paste the line you got from the owner of a map, connect and play. What changes on the surface inside the map's areas appears on the website within about a second. One line can cover several maps of the same server (for example a main map and an event map): the mod finds out by itself which map your world belongs to, and you can pick one in the share panel if you like.
+1. **Share to a live web map.** Paste the line you got from the owner of a map, connect and play. What changes on the surface inside the map's public areas appears on the website within about a second; what you explore elsewhere is kept for members of the map. One line can cover several maps of the same server (for example a main map and an event map): the mod finds out by itself which map your world belongs to, and you can pick one in the share panel if you like.
 2. **A map in the game** (off until you switch it on, because it costs some performance): an overview of what you have seen, the shared map of the server on top, the other players of the map, and high-resolution PNG images of any rectangle, 1 to 128 pixels per block.
 
 ## What leaves your computer
@@ -10,7 +10,8 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - **No map data** until you enter a line with `/map connect`, use the mod's share screen, or explicitly click a discovered connection offer.
 - **Automatic connection offers:** while you have no connection line, joining a multiplayer server can make the mod download the public discovery index of this mod project and the public directories listed there. These requests contain no Minecraft name, UUID or key; as with every network connection, the contacted servers can of course see your internet address. The mod only reads the Minecraft server name and the remote address of the already existing connection. It does not resolve or contact the Minecraft server for this and sends no packet to it. Name and UUID are compared only inside your game with public member fingerprints. A fitting connection is only offered in chat; nothing connects automatically.
 - **Only after you click such an offer**, the mod proves your Minecraft account to the map server with Mojang's player certificate and receives a personal connection line if the server confirms that you are a member.
-- **While sharing is on**, only on the server and in the worlds the owner of the map allowed, and only inside the map's areas: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Your position is public on the web map too; the mod warns you once, and `/map position off` switches that off. With the position, the client-side AFK state is shown: after three minutes without input or head movement the mod sends only that one true/false state, never which keys or buttons were used.
+- **While sharing is on**, only on the server and in the worlds the owner of the map allowed: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Inside the map's public areas this is visible to everyone. **What you explore outside them is shared too, always**, if the map offers it: only signed-in members of the map can see it. From lock zones of the map nothing is read or sent. Your position is shown on the map too (outside the public areas to members only); the mod warns you once, and `/map position off` switches that off. With the position, the client-side AFK state is shown: after three minutes without input or head movement the mod sends only that one true/false state, never which keys or buttons were used.
+- **History, death points, game time** (maps that offer it): the mod reports your own placed and broken blocks, coarse movement (at most one point every 15 seconds, only while your position is shown), where you died, and the time of day of the world. You and the team of the map can read your history; death points are on the map for members. The mod says this in chat when it connects.
 - **Only if you choose to report an issue:** The Insel map server receives technical diagnostics (versions, status codes, and counters), not your chat, game logs, name, position or credentials in the report.
 - **While the map in the game is enabled** and a line is set, it loads the map's data like a browser would (from the map server and its website), also in the background so that the area around you is current when you open the map. There is a fixed limit of requests per day.
 - The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
@@ -39,7 +40,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map status` | whether sharing is running, and if not, why |
 | `/map maps` | list the reachable maps you can contribute to |
 | `/map maps refresh` | fetch the list of maps and their worlds again |
-| `/map position on`/`off` | whether others see where you are |
+| `/map position on`/`off` | whether others see where you are (members see it everywhere) |
 | `/map world` | the world ID the map owner needs; `main`/`own` corrects rare lobby detection mistakes |
 | `/map version` | show the installed mod version and an available update |
 | `/map report` | send a diagnostic report to the Insel map server |

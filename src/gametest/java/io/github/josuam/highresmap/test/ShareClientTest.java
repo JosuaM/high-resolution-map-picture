@@ -55,6 +55,10 @@ public class ShareClientTest implements FabricClientGameTest {
             return;
         }
         String file = System.getProperty("hrmp.lineFile");
+        if (file != null && System.getProperty("hrmp.e2e") != null) {
+            E2eScene.run(ctx, Path.of(file));
+            return;
+        }
         String line;
         try {
             line = file == null ? "http://127.0.0.1:9/probe/#nobody-listens-here" : Files.readString(Path.of(file)).trim();

@@ -52,6 +52,7 @@ public final class SelfTest {
         maps();
         pace();
         limits();
+        members();
         connection();
         if (failures > 0) {
             System.out.println(failures + " FAILED");
@@ -171,9 +172,11 @@ public final class SelfTest {
         check(DiscoveryCore.member(members, uuid, "AndererName"), "member by UUID");
         check(DiscoveryCore.member(members, "0123456789abcdef0123456789abcdef", "Probe"), "member by name, without case");
         check(!DiscoveryCore.member(members, "0123456789abcdef0123456789abcdef", "Fremder"), "no member, no offer");
-        check(DiscoveryCore.protocol(JsonParser.parseString("{\"ab\":3,\"bis\":3}").getAsJsonObject(), Sender.PROTOCOL), "the directory speaks this protocol");
-        check(!DiscoveryCore.protocol(JsonParser.parseString("{\"ab\":4,\"bis\":4}").getAsJsonObject(), Sender.PROTOCOL)
-                && !DiscoveryCore.protocol(JsonParser.parseString("{}").getAsJsonObject(), Sender.PROTOCOL), "another or missing protocol means no offer");
+        for (String both : new String[] {"{\"ab\":3,\"bis\":3}", "{\"ab\":3,\"bis\":4}", "{\"ab\":4,\"bis\":4}"}) {
+            check(DiscoveryCore.protocol(JsonParser.parseString(both).getAsJsonObject(), Sender.OLDEST_PROTOCOL, Sender.PROTOCOL), "the directory speaks a protocol of this mod: " + both);
+        }
+        check(!DiscoveryCore.protocol(JsonParser.parseString("{\"ab\":5,\"bis\":6}").getAsJsonObject(), Sender.OLDEST_PROTOCOL, Sender.PROTOCOL)
+                && !DiscoveryCore.protocol(JsonParser.parseString("{}").getAsJsonObject(), Sender.OLDEST_PROTOCOL, Sender.PROTOCOL), "another or missing protocol means no offer");
     }
 
     private static String sentTex(List<Outbox.Item> items, Map<String, Integer> known) throws IOException {
@@ -572,6 +575,9 @@ public final class SelfTest {
         /** Was der Server sagt: zum Ausweis, und (wenn gesetzt) sobald ein Teil ankommt. */
         volatile String welcome = "{\"ok\":true}", onPart;
         final java.util.concurrent.atomic.AtomicInteger places = new java.util.concurrent.atomic.AtomicInteger();
+        /** Everything the mod said, and whether this is a map server that knows protocol 3 only. */
+        final List<String> said = new CopyOnWriteArrayList<>();
+        volatile boolean old;
 
         FakeServer(boolean refuse) throws IOException {
             Thread thread = new Thread(() -> {
@@ -609,7 +615,8 @@ public final class SelfTest {
                     long length = second & 127;
                     if (length == 126) length = in.readUnsignedShort();
                     else if (length == 127) length = in.readLong();
-                    in.readFully(new byte[4 + (int) length]); // the mask and what it hides: the content does not matter here
+                    byte[] mask = in.readNBytes(4), body = in.readNBytes((int) length);
+                    for (int i = 0; i < body.length; i++) body[i] ^= mask[i & 3];
                     if (kind == 8) return;
                     if (kind == 2) {
                         part.countDown();
@@ -617,12 +624,20 @@ public final class SelfTest {
                     }
                     if (kind != 1) continue;
                     texts++;
-                    if (texts == 1) send(out, 1, ("{\"zufall\":\"" + "ab".repeat(32) + "\"}").getBytes(StandardCharsets.UTF_8));
+                    String text = new String(body, StandardCharsets.UTF_8);
+                    said.add(text);
+                    if (texts == 1 && old && text.contains("\"p\":4")) {
+                        byte[] reason = "Protokoll: server".getBytes(StandardCharsets.US_ASCII);
+                        send(out, 8, ByteBuffer.allocate(2 + reason.length).putShort((short) 4005).put(reason).array());
+                    } else if (texts == 1) send(out, 1, ("{\"zufall\":\"" + "ab".repeat(32) + "\"}").getBytes(StandardCharsets.UTF_8));
                     else if (texts == 2 && refuse) {
                         byte[] reason = "Ausweis ungueltig: format".getBytes(StandardCharsets.US_ASCII);
                         send(out, 8, ByteBuffer.allocate(2 + reason.length).putShort((short) 4002).put(reason).array());
                     } else if (texts == 2) send(out, 1, welcome.getBytes(StandardCharsets.UTF_8));
-                    else places.incrementAndGet();
+                    else if (text.startsWith("{\"objekt\":")) {
+                        int id = JsonParser.parseString(text).getAsJsonObject().getAsJsonObject("objekt").get("id").getAsInt();
+                        send(out, 1, ("{\"objektAntwort\":{\"id\":" + id + ",\"ok\":true}}").getBytes(StandardCharsets.UTF_8));
+                    } else places.incrementAndGet();
                 }
             } catch (Exception e) {
                 // the client hung up
@@ -631,7 +646,12 @@ public final class SelfTest {
 
         private static void send(OutputStream out, int kind, byte[] payload) throws IOException {
             out.write(0x80 | kind);
-            out.write(payload.length);
+            if (payload.length < 126) out.write(payload.length);
+            else {
+                out.write(126);
+                out.write(payload.length >> 8);
+                out.write(payload.length & 255);
+            }
             out.write(payload);
             out.flush();
         }
@@ -680,6 +700,51 @@ public final class SelfTest {
             check(box.size() == 10, "and the part is kept");
         }
         states.clear();
+        List<Sender.Welcome> welcomes = new CopyOnWriteArrayList<>();
+        Sender.Listener both = new Sender.Listener() {
+            @Override
+            public void state(Sender.State state, String detail) {
+                states.add(state);
+            }
+
+            @Override
+            public void sent(int columns, long millis) {}
+
+            @Override
+            public void welcome(Sender.Welcome welcome) {
+                if (welcome != null) welcomes.add(welcome);
+            }
+        };
+        try (FakeServer server = new FakeServer(false)) {
+            server.old = true;
+            Sender sender = new Sender(server.line(), "test", "w", new Outbox(), who, both).start();
+            for (int i = 0; i < 200 && !states.contains(Sender.State.CONNECTED); i++) Thread.sleep(50);
+            check(states.contains(Sender.State.CONNECTED) && !states.contains(Sender.State.SERVER_TOO_OLD) && server.connections.get() == 2,
+                    "an older map server is spoken to with protocol 3");
+            check(server.said.get(1).contains("\"p\":3") && !server.said.get(2).contains("positionen") && sender.extended() == 0
+                    && welcomes.isEmpty() && sender.token() == null, "and gets nothing of protocol 4");
+            check(!sender.object(new JsonObject()).join().get("ok").getAsBoolean(), "an object request is answered with no at once");
+            sender.close(2000);
+        }
+        try (FakeServer server = new FakeServer(false)) {
+            server.welcome = "{\"ok\":true,\"objektformat\":1,\"geschuetzteErkundung\":true,\"welt\":1,\"rolle\":\"mitglied\",\"sperrzonen\":[],"
+                    + "\"mitglieder\":{\"token\":\"abc\",\"bis\":\"2099-01-01T00:00:00.000Z\"},\"postfach\":{\"ungelesen\":2}}";
+            Sender sender = new Sender(server.line(), "test", "w", new Outbox(), who, both).start();
+            for (int i = 0; i < 200 && sender.extended() == 0; i++) Thread.sleep(50);
+            check(sender.extended() != 0 && welcomes.size() == 1 && welcomes.get(0).everywhere() && welcomes.get(0).world() == 1
+                    && welcomes.get(0).unread() == 2 && "abc".equals(sender.token().token()), "the welcome of protocol 4 is read");
+            check(server.said.get(1).contains("\"positionen\":true"), "the sign-in says whether the position is shown");
+            sender.positions(false);
+            JsonObject answer = sender.object(new JsonObject()).get(5, TimeUnit.SECONDS);
+            check(answer.get("ok").getAsBoolean() && server.said.contains("{\"positionen\":false}"), "switch and object requests go out, the answer comes back");
+            JsonObject last = new JsonObject();
+            last.addProperty("typ", "trace");
+            sender.farewell(last);
+            sender.close(3000);
+            for (int i = 0; i < 100 && !server.said.get(server.said.size() - 1).contains("trace"); i++) Thread.sleep(20);
+            check(server.said.get(server.said.size() - 1).contains("trace"), "the last message goes out before closing");
+        }
+        states.clear();
         Sender.laterPauseMs = 100;
         try (FakeServer server = new FakeServer(true)) {
             Sender sender = new Sender(server.line(), "test", "w", new Outbox(), who, listener).start();
@@ -689,6 +754,40 @@ public final class SelfTest {
         } finally {
             Sender.laterPauseMs = 30_000;
         }
+    }
+
+    private static void members() {
+        System.out.println("members");
+        Worlds.World here = new Worlds.World("W", "w", List.of(), List.of(new Worlds.Area("A", "overworld", 0, 0, 255, 255)));
+        check(here.widened(false, List.of()) == here, "without anything from the map server the world is as it is");
+        MapObjects objects = new MapObjects();
+        objects.zones(JsonParser.parseString("[{\"id\":\"z1\",\"typ\":\"zone\",\"welt\":1,\"dimension\":\"overworld\",\"daten\":{\"x1\":30,\"z1\":5,\"x2\":20,\"z2\":5,\"aktiv\":true}},"
+                + "{\"id\":\"z2\",\"typ\":\"zone\",\"welt\":2,\"dimension\":\"overworld\",\"daten\":{\"x1\":0,\"z1\":0,\"x2\":1,\"z2\":1,\"aktiv\":true}}]").getAsJsonArray());
+        List<Worlds.Area> locked = objects.locked(1);
+        check(locked.size() == 1 && locked.get(0).x1() == 16 && locked.get(0).x2() == 31 && locked.get(0).z1() == 0 && locked.get(0).z2() == 15,
+                "lock zones of this world, as whole chunks");
+        Worlds.World wide = here.widened(true, locked);
+        check(wide.areaAt("overworld", 20, 3) == null && !wide.touchesChunk("overworld", 1, 0), "nothing is looked at inside a lock zone");
+        check(wide.areaAt("overworld", 5, 3) != null && wide.areaAt("overworld", 100_000, -100_000) != null && wide.areaAt("nether", 5, 3) != null
+                && here.areaAt("overworld", 100_000, 0) == null, "for members also outside the areas");
+        JsonObject page = JsonParser.parseString("{\"ok\":true,\"neuLaden\":false,\"aenderung\":7,\"weiter\":3,\"objekte\":[{\"id\":\"d1\",\"typ\":\"death\"}],\"geloescht\":[]}").getAsJsonObject();
+        check(objects.page(page, true) == 3L && objects.of("death").size() == 1 && !objects.request(null).has("ab"), "objects come page by page");
+        page.remove("weiter");
+        check(objects.page(page, false) == null && objects.request(null).get("ab").getAsLong() == 7, "afterwards only what changed is asked for");
+        objects.event(JsonParser.parseString("{\"objektId\":\"d1\",\"typ\":\"death\",\"geloescht\":true}").getAsJsonObject());
+        check(objects.of("death").isEmpty(), "a removed object is gone");
+
+        Trail trail = new Trail();
+        trail.connected(1);
+        for (int i = 0; i < 250; i++) trail.add(new JsonObject());
+        JsonObject bundle = trail.bundle(false);
+        check(bundle.getAsJsonObject("daten").get("folge").getAsInt() == 1 && bundle.getAsJsonObject("daten").getAsJsonArray("eintraege").size() == 200,
+                "the history goes out in bundles");
+        trail.done(bundle, 1);
+        check(trail.size() == 50 && trail.bundle(true).getAsJsonObject("daten").get("folge").getAsInt() == 201, "numbered on from where it was");
+        trail.connected(2);
+        trail.done(bundle, 1);
+        check(trail.size() == 50 && trail.bundle(false).getAsJsonObject("daten").get("folge").getAsInt() == 1, "a new connection starts counting again");
     }
 
     private static void pictures() throws IOException {

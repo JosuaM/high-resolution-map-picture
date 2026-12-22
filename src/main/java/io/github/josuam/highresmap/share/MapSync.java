@@ -141,7 +141,7 @@ final class MapSync {
         toSend.computeIfAbsent(askedDimension, name -> new LinkedHashSet<>()).addAll(wanted);
     }
 
-    static void tick(Minecraft mc, Sender sender, Outbox outbox, Worlds.World shared) {
+    static void tick(Minecraft mc, Sender sender, Outbox outbox, Worlds.World shared, int now) {
         if (mc.player == null || mc.level == null || !ChangeWatcher.watching()) return;
         if (mc.level != level) {
             stock.values().forEach(Reconciler::detachAll);
@@ -151,7 +151,6 @@ final class MapSync {
         where = shared;
         long time = System.currentTimeMillis();
         lookAround(mc, time);
-        int now = sender.syncing();
         if (now == 0) return;
         if (now != connection) {
             connection = now;

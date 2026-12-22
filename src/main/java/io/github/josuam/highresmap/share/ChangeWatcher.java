@@ -70,6 +70,11 @@ public final class ChangeWatcher {
         }
     }
 
+    /** The areas that count right now: they change when the map server says what else it takes, or locks something. */
+    static void scope(Worlds.World world) {
+        where = world;
+    }
+
     static boolean watching() {
         return outbox != null && !paused;
     }

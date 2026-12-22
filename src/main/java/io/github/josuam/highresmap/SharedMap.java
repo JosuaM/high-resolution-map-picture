@@ -9,6 +9,7 @@ import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.SharedFormat;
 import io.github.josuam.highresmap.core.Textures;
+import io.github.josuam.highresmap.share.Members;
 import io.github.josuam.highresmap.share.ShareClient;
 import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.core.Line;
@@ -24,6 +25,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -317,12 +319,15 @@ public final class SharedMap {
 
         // The open line and what it said
         private WebSocket socket;
-        private int epoch, removed, number, greetedEpoch = -1;
         private long connectAt, pingedAt, pause = 2000;
         private boolean connecting;
-        /** dimension → "x_z" → version of the built-in tile. */
-        private final Map<String, Map<String, Integer>> built = new HashMap<>();
-        private final LinkedHashMap<Integer, SharedFormat.Part> parts = new LinkedHashMap<>();
+        /**
+         * What the map server holds: the layer everybody sees and, on the members' channel, the one for members only. They are
+         * complementary; where they overlap, the public one wins.
+         */
+        private final Layer open = new Layer(), hidden = new Layer();
+        /** The members' channel the open line was made for, {@code null}: the public line. */
+        private Members.Access member;
         /** Overview images of the website (one per map tile of 512 blocks): "dimension/rx_rz" → file on disk. */
         private final Map<String, Path> overviews = new java.util.concurrent.ConcurrentHashMap<>();
         private final Map<String, String> overviewSeen = new HashMap<>();
@@ -341,6 +346,50 @@ public final class SharedMap {
                 done.load(in);
             } catch (IOException | IllegalArgumentException e) {
                 // Nothing fetched for this world yet.
+            }
+        }
+
+        /** What was said about one layer of the map. */
+        private static final class Layer {
+            /** The map server numbers its map with an unsigned 32-bit number: it does not fit into an int. */
+            long epoch;
+            int removed, number;
+            boolean greeted;
+            /** dimension → "x_z" → version of the built-in tile. */
+            final Map<String, Map<String, Integer>> built = new HashMap<>();
+            final LinkedHashMap<Integer, SharedFormat.Part> parts = new LinkedHashMap<>();
+
+            int version(String dimension, int tx, int tz) {
+                return built.getOrDefault(dimension, Map.of()).getOrDefault(tx + "_" + tz, 0);
+            }
+
+            /** A greeting or a note about what is built in now. */
+            void apply(JsonObject m) {
+                long e = m.get("e").getAsLong();
+                int r = m.has("r") ? m.get("r").getAsInt() : 0;
+                if (e != epoch || r != removed) {
+                    // Something was taken back by the owner of the map: what was passed on before is gone.
+                    epoch = e;
+                    removed = r;
+                    number = 0;
+                    parts.clear();
+                    built.clear();
+                }
+                if (m.has("k")) {
+                    for (Map.Entry<String, JsonElement> dim : m.getAsJsonObject("k").entrySet()) {
+                        Map<String, Integer> tiles = built.computeIfAbsent(dim.getKey(), x -> new HashMap<>());
+                        for (Map.Entry<String, JsonElement> t : dim.getValue().getAsJsonObject().entrySet()) tiles.put(t.getKey(), t.getValue().getAsInt());
+                    }
+                }
+                int inside = m.has("b") ? m.get("b").getAsInt() : 0;
+                parts.keySet().removeIf(nr -> nr <= inside);
+                number = Math.max(number, inside);
+                greeted = true;
+            }
+
+            /** "epoch.number.removed", to be told only what came since. */
+            String state() {
+                return epoch + "." + number + "." + removed;
             }
         }
 
@@ -383,7 +432,15 @@ public final class SharedMap {
             }
             if (now - triedAt < FAILED_MS) return;
             if (!ready(now)) return;
-            if (socket == null && !connecting && now >= connectAt) connect();
+            Members.Access access = Members.access();
+            if (access != null && !access.map().equals(map.map())) access = null; // another map than the one shared to is shown
+            if (socket != null && (access != null) != (member != null)) disconnect();
+            else if (socket != null && access != null && !access.token().equals(member.token())) {
+                // A fresh key before the old one runs out.
+                member = access;
+                socket.sendText(signIn(access), true);
+            }
+            if (socket == null && !connecting && now >= connectAt) connect(access);
             collect();
             if (socket != null && now - pingedAt > PING_MS) {
                 pingedAt = now;
@@ -506,24 +563,31 @@ public final class SharedMap {
             fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
         }
 
-        private int builtVersion(String dimension, int tx, int tz) {
-            return built.getOrDefault(dimension, Map.of()).getOrDefault(tx + "_" + tz, 0);
-        }
-
         /** Builds one tile if something about it changed. Returns whether it did any work. */
         private boolean build(String layer, String dimension, int rx, int rz) throws IOException, InterruptedException {
-            boolean heard = greetedEpoch == epoch && greeted;
+            boolean heard = greeted && open.greeted, members = heard && hidden.greeted;
             String shared = MapStore.sharedLayer(layer), key = shared + "." + rx + "." + rz;
-            StringBuilder now = new StringBuilder().append(heard ? epoch + "." + removed : "?");
+            StringBuilder now = new StringBuilder().append(heard ? open.epoch + "." + open.removed : "?");
             boolean anything = false;
             for (int i = 0; i < 4; i++) {
                 int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
                 String base = baseVersion(dimension, tx, tz);
-                int version = heard ? builtVersion(dimension, tx, tz) : 0;
+                int version = heard ? open.version(dimension, tx, tz) : 0;
                 anything |= !base.isEmpty() || version > 0;
                 now.append(',').append(base).append('+').append(version);
             }
-            if (now.toString().equals(done.getProperty(key))) return false;
+            if (members) {
+                // What only members see comes after a "|".
+                now.append('|').append(hidden.epoch).append('.').append(hidden.removed);
+                for (int i = 0; i < 4; i++) {
+                    int version = hidden.version(dimension, rx * 2 + (i & 1), rz * 2 + (i >> 1));
+                    anything |= version > 0;
+                    now.append(',').append(version);
+                }
+            }
+            String before = done.getProperty(key);
+            // On the public line, a tile that has the members' part too stays as it is while the public part has not changed.
+            if (now.toString().equals(before) || !members && before != null && before.startsWith(now + "|")) return false;
             boolean exists = store.tileFileExists(shared, rx, rz) || store.cachedVersion(shared, rx, rz) >= 0;
             // Without the line it is not known what was built in: what is there stays as it is. A tile that is not there yet
             // shows the base map right away, like the website, and gets the rest once the line has answered.
@@ -534,19 +598,25 @@ public final class SharedMap {
                 return false;
             }
             // All files of the tile are asked for at once; it is built when the last one has arrived.
-            byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][];
+            byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][], hiddenFiles = new byte[4][];
             boolean complete = true;
             for (int i = 0; i < 4; i++) {
                 int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
                 String base = baseVersion(dimension, tx, tz);
-                int version = heard ? builtVersion(dimension, tx, tz) : 0;
+                int version = heard ? open.version(dimension, tx, tz) : 0;
+                int secret = members ? hidden.version(dimension, tx, tz) : 0;
+                if (secret > 0) {
+                    hiddenFiles[i] = cached("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret,
+                            map.worlds().resolve("geschuetzt/kachel/" + dimension + "/" + tx + "_" + tz + "/" + hidden.epoch + "-" + secret).toString(), true, member.token());
+                    complete &= hiddenFiles[i] != null;
+                }
                 if (!base.isEmpty()) {
-                    baseFiles[i] = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false);
+                    baseFiles[i] = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false, null);
                     complete &= baseFiles[i] != null;
                 }
                 if (version > 0) {
-                    builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, epoch + "-" + version,
-                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + epoch + "-" + version).toString(), true);
+                    builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version,
+                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + open.epoch + "-" + version).toString(), true, null);
                     complete &= builtFiles[i] != null;
                 }
             }
@@ -556,8 +626,9 @@ public final class SharedMap {
             for (int i = 0; i < 4; i++) {
                 SharedFormat.Tile under = baseFiles[i] == null ? null : SharedFormat.base(baseFiles[i]);
                 SharedFormat.Tile out = under == null ? SharedFormat.Tile.empty() : under.copy();
-                if (builtFiles[i] != null) {
-                    for (SharedFormat.Named n : SharedFormat.built(under, out, builtFiles[i])) named.putIfAbsent(n.number(), n);
+                for (byte[] file : new byte[][] {hiddenFiles[i], builtFiles[i]}) { // the public one last: it wins
+                    if (file == null) continue;
+                    for (SharedFormat.Named n : SharedFormat.built(under, out, file)) named.putIfAbsent(n.number(), n);
                 }
                 tiles[i] = out;
             }
@@ -575,7 +646,9 @@ public final class SharedMap {
                     }
                 }
             }
-            for (SharedFormat.Part part : parts.values()) lay(part, dimension, rx, rz, region);
+            for (Layer each : new Layer[] {hidden, open}) {
+                for (SharedFormat.Part part : each.parts.values()) lay(part, dimension, rx, rz, region);
+            }
             store.keep(shared, region);
             MapTextures.changed(rx, rz);
             builds++;
@@ -587,7 +660,9 @@ public final class SharedMap {
 
         private int changesIn(String dimension, int rx, int rz) {
             int n = 0;
-            for (SharedFormat.Part part : parts.values()) {
+            List<SharedFormat.Part> waiting = new ArrayList<>(open.parts.values());
+            waiting.addAll(hidden.parts.values());
+            for (SharedFormat.Part part : waiting) {
                 for (SharedFormat.Changes c : part.changes()) {
                     if (!c.dimension().equals(dimension)) continue;
                     for (int j = 0; j < c.x().length; j++) if (c.x()[j] >> 9 == rx && c.z()[j] >> 9 == rz) n++;
@@ -692,12 +767,30 @@ public final class SharedMap {
 
         // ----- The open line ------------------------------------------------------------------------------------------------
 
-        private void connect() throws IOException {
+        /** The first message on the members' channel, also to renew the key. */
+        private String signIn(Members.Access access) {
+            JsonObject what = new JsonObject();
+            what.addProperty("kanalToken", access.token());
+            what.addProperty("objektformat", 1);
+            what.addProperty("objekte", false); // those arrive on the line that sends
+            if (open.greeted || open.number > 0) {
+                JsonObject from = new JsonObject();
+                from.addProperty("oeffentlich", open.state());
+                from.addProperty("geschuetzt", hidden.state());
+                what.add("kartenAb", from);
+            }
+            JsonObject message = new JsonObject();
+            message.add("anmelden", what);
+            return message.toString();
+        }
+
+        private void connect(Members.Access access) throws IOException {
             connectAt = System.currentTimeMillis() + pause;
             pause = Math.min(120_000, pause * 2);
             if (!count()) return;
-            String from = greetedEpoch < 0 ? "" : "?ab=" + epoch + "." + number + "." + removed;
-            URI address = URI.create(map.socket().toString().replaceAll("/senden$", "/zusehen") + from);
+            String from = open.epoch == 0 && open.number == 0 ? "" : "?ab=" + open.state();
+            URI address = URI.create(map.socket().toString().replaceAll("/senden$", access == null ? "/zusehen" + from : "/mitglieder"));
+            member = access;
             pingedAt = System.currentTimeMillis();
             connecting = true;
             Messung.watching();
@@ -706,6 +799,7 @@ public final class SharedMap {
                 if (failure != null) { problem = "high_resolution_map_picture.shared.unreachable"; return; }
                 if (session != this) { ws.abort(); return; }
                 socket = ws;
+                if (access != null) ws.sendText(signIn(access), true);
                 ws.request(1);
             }));
         }
@@ -765,6 +859,7 @@ public final class SharedMap {
             players = List.of();
             TRACKS.clear();
             greeted = false;
+            open.greeted = hidden.greeted = false;
         }
 
         private void disconnect() {
@@ -773,6 +868,7 @@ public final class SharedMap {
             players = List.of();
             TRACKS.clear();
             greeted = false;
+            open.greeted = hidden.greeted = false;
             connectAt = 0;
             pause = 2000;
         }
@@ -804,26 +900,18 @@ public final class SharedMap {
                 TRACKS.keep(names);
                 players = List.copyOf(list);
             }
-            if (!m.has("e")) return;
-            int e = m.get("e").getAsInt(), r = m.has("r") ? m.get("r").getAsInt() : 0;
-            if (e != epoch || r != removed) {
-                // Something was taken back by the owner of the map: what was passed on before is gone.
-                epoch = e;
-                removed = r;
-                number = 0;
-                parts.clear();
-                built.clear();
+            if (m.has("kartenbestand")) {
+                JsonObject layers = m.getAsJsonObject("kartenbestand").getAsJsonObject("schichten");
+                open.apply(layers.getAsJsonObject("oeffentlich"));
+                if (layers.has("geschuetzt")) hidden.apply(layers.getAsJsonObject("geschuetzt"));
+            } else if (m.has("kartenstand")) {
+                JsonObject note = m.getAsJsonObject("kartenstand");
+                (note.get("schicht").getAsString().equals("geschuetzt") ? hidden : open).apply(note);
+            } else if (m.has("e")) {
+                open.apply(m);
+            } else {
+                return;
             }
-            if (m.has("k")) {
-                for (Map.Entry<String, JsonElement> dim : m.getAsJsonObject("k").entrySet()) {
-                    Map<String, Integer> tiles = built.computeIfAbsent(dim.getKey(), x -> new HashMap<>());
-                    for (Map.Entry<String, JsonElement> t : dim.getValue().getAsJsonObject().entrySet()) tiles.put(t.getKey(), t.getValue().getAsInt());
-                }
-            }
-            int inside = m.has("b") ? m.get("b").getAsInt() : 0;
-            parts.keySet().removeIf(nr -> nr <= inside);
-            number = Math.max(number, inside);
-            greetedEpoch = epoch;
             greeted = true;
             pause = 2000;
             problem = null;
@@ -831,11 +919,19 @@ public final class SharedMap {
 
         private void changed(byte[] message) throws IOException {
             if (session != this || message.length < 8 || index == null || blocks == null) return;
-            int nr = ByteBuffer.wrap(message).getInt();
-            SharedFormat.Part part = SharedFormat.part(message, 4, message.length - 4);
+            // Public line: [number][part]. Members' channel: [layer][number, little-endian][part].
+            Layer into = open;
+            int nr, from = 4;
+            if (member == null) nr = ByteBuffer.wrap(message).getInt();
+            else {
+                if (message[0] == 2) into = hidden;
+                nr = ByteBuffer.wrap(message, 1, 4).order(ByteOrder.LITTLE_ENDIAN).getInt();
+                from = 5;
+            }
+            SharedFormat.Part part = SharedFormat.part(message, from, message.length - from);
             for (SharedFormat.Named n : part.named()) named.putIfAbsent(n.number(), n);
-            parts.put(nr, part);
-            number = Math.max(number, nr);
+            into.parts.put(nr, part);
+            into.number = Math.max(into.number, nr);
             // Into the tiles that are built already; the others take it with them when they are built.
             Map<String, Object[]> touched = new HashMap<>();
             for (SharedFormat.Changes c : part.changes()) {
@@ -902,15 +998,16 @@ public final class SharedMap {
          * A file with a version: from disk if this version is there. Otherwise it is asked for without waiting (several at
          * once) and {@code null} until {@link #collect} has put it on disk. {@code counted}: a request to the map server.
          */
-        private byte[] cached(String name, String version, String address, boolean counted) throws IOException {
+        private byte[] cached(String name, String version, String address, boolean counted, String key) throws IOException {
             Path file = cache.resolve(name + "." + version + ".bin");
             if (Files.isRegularFile(file)) return Files.readAllBytes(file);
             if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return null;
             Long wait = failed.get(file);
             if (wait != null && System.currentTimeMillis() < wait) return null;
             if (counted && !count()) return null;
-            HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
-            fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20));
+            if (key != null) request.header("Authorization", "Bearer " + key); // never in the address
+            fetching.put(file, client().sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()));
             return null;
         }
 

@@ -68,6 +68,11 @@ if (findProperty('mapShareLine')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.lineFile', findProperty('mapShareLine').toString() }
 }
 
+// -Pe2e together with -PmapShareLine: protocol 4 end to end against a map server on this computer (test/E2eScene).
+if (hasProperty('e2e')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.e2e', 'true' }
+}
+
 // The game test plays in singleplayer, which the mod otherwise never shares.
 tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.test', 'true' }
 // -Poptik: statt des normalen Tests die Vorher-/Nachher-Bilder der Beleuchtung (test/OptikScene).

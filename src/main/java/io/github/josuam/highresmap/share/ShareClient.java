@@ -196,7 +196,8 @@ public final class ShareClient {
         String key = backlogWorld(map, here);
         int n = 0;
         for (Outbox.Item item : Backlog.load(backlogFile(), key, now)) {
-            if (here.areaAt(item.dimension(), item.x(), item.z()) == null) continue;
+            // Also outside the areas: a map server that does not keep that drops it.
+            if (here.widened(true, List.of()).areaAt(item.dimension(), item.x(), item.z()) == null) continue;
             outbox.offer(item);
             n++;
         }
@@ -209,6 +210,7 @@ public final class ShareClient {
         ShareConfig.load();
         loadRemote();
         MapSync.register();
+        Members.init();
         ClientTickEvents.END_CLIENT_TICK.register(ShareClient::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             try {
@@ -224,6 +226,7 @@ public final class ShareClient {
             if (joined == handler.getConnection()) return;
             joined = handler.getConnection();
             release = null;
+            Members.joined();
             freshWorlds.clear();
             askAt = 0;
             joinDeadline = Settings.enabled && ShareConfig.enabled ? System.nanoTime() + TimeUnit.SECONDS.toNanos(20) : 0;
@@ -478,11 +481,16 @@ public final class ShareClient {
             if (sender != null && (!here.equals(sharing) || !found.map().equals(sharingMap) || !Objects.equals(world, sharingWorld))) stop();
             if (sender == null) start(line.forMap(found.map()), address, here, found.map());
             remember(mc, address);
+            // Read before the scope: once comparing may start, what the map server added in its welcome is known.
+            int syncing = sender.syncing();
+            Worlds.World scope = Members.scope(here);
             ChangeWatcher.resume();
+            ChangeWatcher.scope(scope);
             ChangeWatcher.tick(mc);
-            place(mc, here);
+            Members.tick(mc, sender, scope, sharingMap);
+            place(mc, scope);
             // Also while the map server cannot be reached: what is seen now is sent later.
-            if (comparing) MapSync.tick(mc, sender, outbox, here);
+            if (comparing) MapSync.tick(mc, sender, outbox, scope, syncing);
             if (System.currentTimeMillis() >= keepAt) {
                 keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
                 keep(true);
@@ -536,10 +544,11 @@ public final class ShareClient {
         placeTicks = 0;
         String dimension = ChangeWatcher.dimension(mc.level);
         int bx = mc.player.getBlockX(), bz = mc.player.getBlockZ();
-        boolean shown = ShareConfig.position && here.areaAt(dimension, bx, bz) != null;
+        // With protocol 4 members see the position everywhere; otherwise only inside the areas.
+        boolean shown = ShareConfig.position && (Members.extended() ? !here.locked(dimension, bx, bz) : here.areaAt(dimension, bx, bz) != null);
         boolean afk = Activity.afk();
         // Auf ein Zehntel genau, sobald der Server das nimmt: dann gleiten die Köpfe bei den anderen ruhig.
-        boolean exact = SharedMap.exactPlaces();
+        boolean exact = Members.extended() || SharedMap.exactPlaces();
         Number x = exact ? (Number) (Math.round(mc.player.getX() * 10) / 10.0) : (Number) bx;
         Number z = exact ? (Number) (Math.round(mc.player.getZ() * 10) / 10.0) : (Number) bz;
         String now = shown ? dimension + " " + x + " " + z + " " + afk : "";
@@ -569,6 +578,7 @@ public final class ShareClient {
         ShareConfig.positionTold = true;
         ShareConfig.save();
         placeTicks = PLACE_TICKS;
+        if (sender != null) sender.positions(on);
     }
 
     /**
@@ -902,6 +912,16 @@ public final class ShareClient {
             }
 
             @Override
+            public void welcome(Sender.Welcome more) {
+                Members.welcomed(more);
+            }
+
+            @Override
+            public void object(JsonObject event) {
+                Members.event(event);
+            }
+
+            @Override
             public void sync(JsonObject answer) {
                 Minecraft.getInstance().execute(() -> { if (sender == self[0]) MapSync.answer(answer); });
             }
@@ -911,6 +931,7 @@ public final class ShareClient {
                 Minecraft.getInstance().execute(() -> { if (sender == self[0]) rememberRights(line, right); });
             }
         });
+        self[0].positions(ShareConfig.position);
         sender = self[0];
         ChangeWatcher.watch(outbox, here);
         tempo();
@@ -925,6 +946,7 @@ public final class ShareClient {
     public static void stop() {
         if (sender != null) {
             ChangeWatcher.flush();
+            Members.stopping(sender);
             sender.close(CLOSE_WAIT_MS);
             keep(false);
         }
@@ -936,6 +958,7 @@ public final class ShareClient {
         ChangeWatcher.watch(null, null);
         MapSync.reset();
         outbox.clear();
+        Members.forget();
     }
 
     private static void positionNotice() {
@@ -1048,6 +1071,10 @@ public final class ShareClient {
         if (now == null || now == Sender.State.CONNECTING) return Component.translatable("high_resolution_map_picture.share.state.connecting");
         if (now != Sender.State.CONNECTED) return text(now);
         Worlds.Area area = areaHere();
+        if (area == null && Members.extended() && sharing != null && locked()) return Component.translatable("high_resolution_map_picture.share.status.locked");
+        if (area == null && Members.extended() && sharing != null && widenedHere()) {
+            return Component.translatable("high_resolution_map_picture.share.status.members", sentColumns);
+        }
         if (area == null) return Component.translatable("high_resolution_map_picture.share.status.outside", sharing == null ? "" : sharing.areaNames());
         return lastMillis < 0 ? Component.translatable("high_resolution_map_picture.share.status.ready", area.name())
                 : Component.translatable("high_resolution_map_picture.share.status.sent", area.name(), sentColumns, lastMillis);
@@ -1059,8 +1086,21 @@ public final class ShareClient {
         return sharing.areaAt(ChangeWatcher.dimension(mc.level), mc.player.getBlockX(), mc.player.getBlockZ());
     }
 
+    private static boolean locked() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level != null && mc.player != null
+                && Members.scope(sharing).locked(ChangeWatcher.dimension(mc.level), mc.player.getBlockX(), mc.player.getBlockZ());
+    }
+
+    /** Outside the areas, but the map server takes it for its members. */
+    private static boolean widenedHere() {
+        Minecraft mc = Minecraft.getInstance();
+        return mc.level != null && mc.player != null
+                && Members.scope(sharing).areaAt(ChangeWatcher.dimension(mc.level), mc.player.getBlockX(), mc.player.getBlockZ()) != null;
+    }
+
     public static boolean working() {
-        return ShareConfig.enabled && state == Sender.State.CONNECTED && areaHere() != null;
+        return ShareConfig.enabled && state == Sender.State.CONNECTED && (areaHere() != null || Members.extended() && sharing != null && widenedHere());
     }
 
     /** Called on a background thread when a connection or the automatic join asks who you are. */

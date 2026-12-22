@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.share.core;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -42,7 +43,22 @@ public final class Sender implements AutoCloseable {
     }
 
     /** The version of the protocol this mod speaks. A map server that needs another one says so (close code 4005). */
-    public static final int PROTOCOL = 3;
+    public static final int PROTOCOL = 4;
+    /** Spoken to a map server that does not know {@link #PROTOCOL} yet: blocks and positions, nothing else. */
+    public static final int OLDEST_PROTOCOL = 3;
+
+    /**
+     * What a map server of protocol 4 adds to its welcome.
+     *
+     * @param everywhere it also takes what lies outside the areas and keeps it for members only
+     * @param zones the lock zones: nothing from there is sent
+     * @param world the number of the world on the map server, {@code null} if the map has none
+     * @param unread unread messages in the mailbox
+     */
+    public record Welcome(boolean everywhere, JsonArray zones, Integer world, String role, int unread) {}
+
+    /** The key for the members' channel of the map server, valid until {@code until} (milliseconds). */
+    public record Token(String token, long until) {}
 
     public interface Listener {
         /** @param detail technical words for the log and for reporting a problem, never the key */
@@ -59,6 +75,12 @@ public final class Sender implements AutoCloseable {
 
         /** The right the map server confirmed in its welcome: "besitzer", "team" or {@code null} for none. */
         default void rights(String rights) {}
+
+        /** The additions of a map server of protocol 4, or {@code null} if this one speaks only protocol 3. */
+        default void welcome(Welcome welcome) {}
+
+        /** An object of the map was created, changed or removed ({@code objektNeu}). */
+        default void object(JsonObject event) {}
     }
 
     private static final long ACK_TIMEOUT_MS = 20_000;
@@ -116,6 +138,20 @@ public final class Sender implements AutoCloseable {
     /** At least this long between two of them, as long as the map server does not say otherwise ({@code ortTakt}). */
     private static final long PLACE_MS = 2000;
     private volatile long placeMs = PLACE_MS;
+    /** Falls back to {@link #OLDEST_PROTOCOL} once the map server says it does not know the newer one. */
+    private volatile int protocol = PROTOCOL;
+    /** Number of the current connection if it speaks protocol 4, otherwise 0. */
+    private volatile int extended;
+    /** The switch "show where I am": part of the sign-in, and told when it changes. */
+    private volatile boolean positions = true;
+    private volatile Token token;
+    private long tokenAskedAt;
+    /** Messages of protocol 4 on their way, and the object requests the map server still has to answer (by their id). */
+    private final LinkedBlockingQueue<String> toSay = new LinkedBlockingQueue<>();
+    private final Map<Integer, CompletableFuture<JsonObject>> asked = new ConcurrentHashMap<>();
+    private final AtomicInteger objectIds = new AtomicInteger();
+    /** Said as the last message before the connection is closed. */
+    private volatile String farewell;
     private volatile int refused;
     private int connections;
     private final LinkedBlockingQueue<String> toTell = new LinkedBlockingQueue<>();
@@ -154,7 +190,8 @@ public final class Sender implements AutoCloseable {
     @Override
     public void close() {
         running = false;
-        thread.interrupt();
+        // With a last message still to say, the loop ends by itself within a moment.
+        if (farewell == null || extended == 0) thread.interrupt();
     }
 
     /**
@@ -165,6 +202,7 @@ public final class Sender implements AutoCloseable {
         close();
         try {
             thread.join(waitMs);
+            if (thread.isAlive()) thread.interrupt();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
@@ -189,6 +227,64 @@ public final class Sender implements AutoCloseable {
     public void place(String dimension, Number x, Number z, boolean afk) {
         if (placing == 0) return;
         place.set(dimension == null ? "{\"ort\":null}" : "{\"ort\":{\"d\":\"" + dimension + "\",\"x\":" + x + ",\"z\":" + z + ",\"afk\":" + afk + "}}");
+    }
+
+    /** 0 unless the connection speaks protocol 4, otherwise a number that is new for every connection. */
+    public int extended() {
+        return extended;
+    }
+
+    /** The switch "show where I am". */
+    public void positions(boolean on) {
+        if (positions == on) return;
+        positions = on;
+        if (extended != 0) toSay.add("{\"positionen\":" + on + "}");
+    }
+
+    /**
+     * The key for the members' channel, {@code null} without protocol 4. Shortly before it runs out a fresh one is asked for.
+     */
+    public Token token() {
+        Token current = token;
+        if (extended == 0 || current == null) return null;
+        long now = System.currentTimeMillis();
+        if (current.until() - now < 120_000 && now - tokenAskedAt > 10_000) {
+            tokenAskedAt = now;
+            toSay.add("{\"mitgliederToken\":true}");
+        }
+        return current.until() > now ? current : null;
+    }
+
+    /**
+     * An object request ({@code aktion}, {@code typ}, {@code daten} and so on as the map server documents them). The answer
+     * completes the future; without protocol 4 it completes at once with {@code {ok:false}}.
+     */
+    public CompletableFuture<JsonObject> object(JsonObject request) {
+        if (extended == 0) {
+            JsonObject no = new JsonObject();
+            no.addProperty("ok", false);
+            no.addProperty("fehler", "nicht_verbunden");
+            return CompletableFuture.completedFuture(no);
+        }
+        int id = objectIds.incrementAndGet();
+        CompletableFuture<JsonObject> answer = new CompletableFuture<>();
+        asked.put(id, answer);
+        toSay.add(objectMessage(id, request));
+        answer.whenComplete((r, e) -> asked.remove(id));
+        return answer.orTimeout(20, TimeUnit.SECONDS);
+    }
+
+    private static String objectMessage(int id, JsonObject request) {
+        JsonObject inner = request.deepCopy();
+        inner.addProperty("id", id);
+        JsonObject wrap = new JsonObject();
+        wrap.add("objekt", inner);
+        return wrap.toString();
+    }
+
+    /** An object request to be said right before the connection is closed ({@code null}: none). Call before {@link #close()}. */
+    public void farewell(JsonObject request) {
+        farewell = request == null ? null : objectMessage(0, request);
     }
 
     /** How many parts the map server has refused for good. */
@@ -292,9 +388,18 @@ public final class Sender implements AutoCloseable {
         try {
             JsonObject hello = new JsonObject();
             hello.addProperty("schluessel", line.key());
-            hello.addProperty("p", PROTOCOL);
+            int speaking = protocol;
+            hello.addProperty("p", speaking);
+            if (speaking >= 4) hello.addProperty("objektformat", 1);
             say(socket, hello.toString());
-            String random = text(json(answer(events)), "zufall");
+            String random;
+            try {
+                random = text(json(answer(events)), "zufall");
+            } catch (Final e) {
+                if (e.state != State.SERVER_TOO_OLD || speaking == OLDEST_PROTOCOL) throw e;
+                protocol = OLDEST_PROTOCOL;
+                throw new IOException("an older map server: again with protocol " + OLDEST_PROTOCOL);
+            }
             // Only this shape is ever signed with the player's key.
             if (random == null || !random.matches("[0-9a-f]{64}")) throw new IOException("unexpected answer to the key");
 
@@ -311,6 +416,8 @@ public final class Sender implements AutoCloseable {
             where.addProperty("kennung", world);
             if (ip != null) where.addProperty("ip", ip);
             answer.add("welt", where);
+            boolean shown = positions;
+            if (speaking >= 4) answer.addProperty("positionen", shown);
             say(socket, answer.toString());
             JsonObject welcome;
             try {
@@ -333,6 +440,14 @@ public final class Sender implements AutoCloseable {
             JsonElement shows = welcome.get("orte");
             if (shows != null && shows.isJsonPrimitive() && shows.getAsBoolean()) placing = ++connections;
             report(State.CONNECTED, who.name() + " on " + line.label() + ", " + known.size() + " known blocks");
+            // Before anything is compared or sent: what may be looked at, and what may not, has to be known.
+            toSay.clear();
+            Welcome more = speaking >= 4 ? welcomed(welcome) : null;
+            listener.welcome(more);
+            if (more != null) {
+                extended = ++connections;
+                if (shown != positions) toSay.add("{\"positionen\":" + positions + "}");
+            }
             lookForRelease(text(welcome, "mod"));
             toTell.clear();
             JsonElement compares = welcome.get("abgleich");
@@ -344,6 +459,11 @@ public final class Sender implements AutoCloseable {
         } finally {
             syncing = 0;
             placing = 0;
+            extended = 0;
+            token = null;
+            for (CompletableFuture<JsonObject> waiting : asked.values()) waiting.completeExceptionally(new IOException("connection closed"));
+            asked.clear();
+            toSay.clear();
             rights = null;
             for (CompletableFuture<JsonObject> waiting : pending.values()) waiting.completeExceptionally(new IOException("connection closed"));
             pending.clear();
@@ -376,6 +496,7 @@ public final class Sender implements AutoCloseable {
                 if (flying != null && now - sentAt > ACK_TIMEOUT_MS) throw new TimeoutException("no answer to a part");
                 for (String message; (message = toTell.poll()) != null;) say(socket, message);
                 for (String message; (message = toManage.poll()) != null;) say(socket, message);
+                for (String message; (message = toSay.poll()) != null;) say(socket, message);
                 if (now >= placeAt) {
                     String where = place.getAndSet(null);
                     if (where != null) {
@@ -403,6 +524,21 @@ public final class Sender implements AutoCloseable {
                     placeMs = takt;
                     continue;
                 }
+                if (answer.has("objektAntwort")) {
+                    JsonObject a = answer.getAsJsonObject("objektAntwort");
+                    CompletableFuture<JsonObject> waiting = a.has("id") && !a.get("id").isJsonNull() ? asked.remove(a.get("id").getAsInt()) : null;
+                    if (waiting != null) waiting.complete(a);
+                    continue;
+                }
+                if (answer.has("objektNeu")) {
+                    listener.object(answer.getAsJsonObject("objektNeu"));
+                    continue;
+                }
+                if (answer.has("mitglieder")) {
+                    token = token(answer.getAsJsonObject("mitglieder"));
+                    continue;
+                }
+                if (answer.has("personenAntwort")) continue;
                 if (answer.has("abgleich")) {
                     if (answer.get("abgleich").isJsonObject()) listener.sync(answer.getAsJsonObject("abgleich"));
                     continue;
@@ -445,10 +581,31 @@ public final class Sender implements AutoCloseable {
                 flying = null;
                 busy = false;
             }
+            String last = farewell;
+            if (last != null && extended != 0) say(socket, last);
         } finally {
             if (flying != null) outbox.putBack(flying);
             busy = false;
         }
+    }
+
+    /** The additions of protocol 4 in the welcome, {@code null} if the map server did not answer with them. */
+    private Welcome welcomed(JsonObject welcome) {
+        try {
+            if (!welcome.has("objektformat") || welcome.get("objektformat").getAsInt() != 1) return null;
+            token = token(welcome.getAsJsonObject("mitglieder"));
+            JsonElement world = welcome.get("welt"), box = welcome.get("postfach");
+            return new Welcome(welcome.has("geschuetzteErkundung") && welcome.get("geschuetzteErkundung").getAsBoolean(),
+                    welcome.has("sperrzonen") ? welcome.getAsJsonArray("sperrzonen") : new JsonArray(),
+                    world == null || world.isJsonNull() ? null : world.getAsInt(), text(welcome, "rolle"),
+                    box != null && box.isJsonObject() ? box.getAsJsonObject().get("ungelesen").getAsInt() : 0);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static Token token(JsonObject object) {
+        return new Token(object.get("token").getAsString(), Instant.parse(object.get("bis").getAsString()).toEpochMilli());
     }
 
     private static void say(WebSocket socket, String text) throws ExecutionException, TimeoutException, InterruptedException {
@@ -568,7 +725,7 @@ public final class Sender implements AutoCloseable {
         @Override
         public CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
             NetStats.down(data.length());
-            if (text.length() < 65536) text.append(data);
+            if (text.length() < 1 << 20) text.append(data);
             if (last) {
                 events.add(new Event(0, text.toString()));
                 text.setLength(0);

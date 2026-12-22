@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.27.0
+**Großes Update**
+
+- Deine Erkundung wird jetzt immer geteilt, wenn die Karte das anbietet: außerhalb der öffentlichen Gebiete sehen sie nur Mitglieder. Die Karte im Spiel zeigt beides.
+- Aus Sperrzonen der Karte wird nichts mehr angesehen oder gesendet.
+- Die Karte merkt sich deinen Verlauf (eigene Blöcke, grobe Bewegung), Todespunkte und die Uhrzeit der Welt. Beim Verbinden sagt die Mod das im Chat.
+- Behoben: Fest eingebaute Kartenteile fehlten im Spiel auf manchen Karten.
+
 ## 0.26.0
 **Großes Update**
 

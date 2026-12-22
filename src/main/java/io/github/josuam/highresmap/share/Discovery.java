@@ -155,7 +155,7 @@ public final class Discovery {
 
     private static Offer findOn(HttpClient http, Server s, Request request) throws IOException, InterruptedException {
         JsonObject answer = json(fetch(http, s.directory(), MOST_BYTES).body());
-        if (!DiscoveryCore.protocol(answer, Sender.PROTOCOL)) {
+        if (!DiscoveryCore.protocol(answer, Sender.OLDEST_PROTOCOL, Sender.PROTOCOL)) {
             why = "protocol";
             return null;
         }

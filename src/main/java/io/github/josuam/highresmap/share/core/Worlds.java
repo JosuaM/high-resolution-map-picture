@@ -23,6 +23,9 @@ import java.util.concurrent.CompletableFuture;
  * server and sends nothing from anywhere else.
  */
 public record Worlds(List<World> list, Map<String, String> lobbies) {
+    /** Further than a world reaches. */
+    private static final int EDGE = 30_000_000;
+
     public Worlds(List<World> list) {
         this(list, Map.of());
     }
@@ -47,7 +50,32 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
      * A world of the map is recognised by {@code id} (spawn point and heights; the name of a world is not visible to the mod).
      * Without an {@code id} it is every world on its server, and only the areas count.
      */
-    public record World(String name, String id, List<String> addresses, List<Area> areas) {
+    public record World(String name, String id, List<String> addresses, List<Area> areas, List<Area> locked) {
+        public World(String name, String id, List<String> addresses, List<Area> areas) {
+            this(name, id, addresses, areas, List.of());
+        }
+
+        /**
+         * This world as it is looked at: with {@code everywhere} also outside the areas (a map server that keeps that for its
+         * members), and never inside the {@code zones}.
+         */
+        public World widened(boolean everywhere, List<Area> zones) {
+            if (!everywhere && zones.isEmpty()) return this;
+            List<Area> all = new ArrayList<>(areas);
+            if (everywhere) {
+                for (String dimension : new String[] {"overworld", "nether", "end"}) {
+                    all.add(new Area("", dimension, -EDGE, -EDGE, EDGE, EDGE));
+                }
+            }
+            return new World(name, id, addresses, List.copyOf(all), List.copyOf(zones));
+        }
+
+        /** Whether a lock zone of the map covers this column. */
+        public boolean locked(String dimension, int x, int z) {
+            for (Area a : locked) if (a.dimension.equals(dimension) && x >= a.x1 && x <= a.x2 && z >= a.z1 && z <= a.z2) return true;
+            return false;
+        }
+
         boolean wildcard() {
             return id.isEmpty();
         }
@@ -61,12 +89,15 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
 
         /** The area a column belongs to, or {@code null}. */
         public Area areaAt(String dimension, int x, int z) {
+            if (locked(dimension, x, z)) return null;
             for (Area a : areas) if (a.dimension.equals(dimension) && x >= a.x1 && x <= a.x2 && z >= a.z1 && z <= a.z2) return a;
             return null;
         }
 
         public boolean touchesChunk(String dimension, int cx, int cz) {
             int x = cx << 4, z = cz << 4;
+            // Zones cover whole chunks.
+            if (locked(dimension, x, z)) return false;
             for (Area a : areas) if (a.dimension.equals(dimension) && x + 15 >= a.x1 && x <= a.x2 && z + 15 >= a.z1 && z <= a.z2) return true;
             return false;
         }

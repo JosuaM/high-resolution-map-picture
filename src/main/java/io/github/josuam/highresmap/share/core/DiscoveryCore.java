@@ -61,10 +61,10 @@ public final class DiscoveryCore {
     }
 
     /** Whether a directory answer speaks the sharing protocol of this mod. */
-    public static boolean protocol(JsonObject answer, int protocol) {
+    public static boolean protocol(JsonObject answer, int oldest, int newest) {
         if (answer == null || !answer.has("ab") || !answer.has("bis")) return false;
         try {
-            return protocol >= answer.get("ab").getAsInt() && protocol <= answer.get("bis").getAsInt();
+            return newest >= answer.get("ab").getAsInt() && oldest <= answer.get("bis").getAsInt();
         } catch (RuntimeException e) {
             return false;
         }

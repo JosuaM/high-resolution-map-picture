@@ -193,13 +193,29 @@ final class Guide {
         return Component.translatable("high_resolution_map_picture.hud.target", c.area().name(), c.percent(), Math.round(Math.hypot(dx, dz)), arrow);
     }
 
+    /** Sehr kurze Angabe für das Spiel selbst: Zielsymbol, Richtung und Entfernung; die Karte zeigt weiter die ausführliche Zeile. */
+    static Component compactLine() {
+        Coverage c = coverage;
+        Minecraft mc = Minecraft.getInstance();
+        if (c == null || mc.player == null) return null;
+        if (c.count() == 0) return Component.translatable("high_resolution_map_picture.hud.target_done_compact");
+        if (!here(c.area()) || c.nearest() == null) return Component.translatable("high_resolution_map_picture.hud.target_elsewhere_compact", c.percent());
+        double dx = c.nearest()[0] * 16 + 8 - mc.player.getX(), dz = c.nearest()[1] * 16 + 8 - mc.player.getZ();
+        double turn = Math.toDegrees(Math.atan2(-dx, dz)) - mc.player.getYRot();
+        String[] arrows = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
+        String arrow = arrows[Math.floorMod((int) Math.round(turn / 45), 8)];
+        return Component.translatable("high_resolution_map_picture.hud.target_compact", arrow, Math.round(Math.hypot(dx, dz)));
+    }
+
     /** Markers in the world: the border of the area, the unseen chunks nearby and a beam towards the next one. */
     private static void draw(Minecraft mc) {
         Coverage c = coverage;
         if (c == null || c.count() == 0 || !here(c.area())) return;
         try {
             drawWalls(mc, c);
-            double px = mc.player.getX(), pz = mc.player.getZ(), y = mc.player.getY() - 1;
+            // Die feinen Linien schweben knapp über dem Boden unter den Füßen. Lägen sie im obersten Block,
+            // wären sie ohne Röntgenblick auch auf freiem ebenem Boden nie zu sehen.
+            double px = mc.player.getX(), pz = mc.player.getZ(), y = mc.player.getY() + 0.05;
             double x1 = Math.min(c.area().x1(), c.area().x2()), x2 = Math.max(c.area().x1(), c.area().x2()) + 1;
             double z1 = Math.min(c.area().z1(), c.area().z2()), z2 = Math.max(c.area().z1(), c.area().z2()) + 1;
             border(px, pz, y, x1, z1, x2, z1);
@@ -217,39 +233,35 @@ final class Guide {
             double d = distance(mc, c.nearest());
             double f = d > MARKER_DISTANCE ? MARKER_DISTANCE / d : 1;
             double mx = px + (c.nearest()[0] * 16 + 8 - px) * f, mz = pz + (c.nearest()[1] * 16 + 8 - pz) * f;
-            Gizmos.line(new Vec3(mx, y - 30, mz), new Vec3(mx, y + 120, mz), BRIGHT, 8f).setAlwaysOnTop();
+            // Strahl und WeltText bleiben räumliche Markierungen: Blöcke vor ihnen verdecken sie ganz normal.
+            Gizmos.line(new Vec3(mx, y - 30, mz), new Vec3(mx, y + 120, mz), BRIGHT, 8f);
             String text = Component.translatable("high_resolution_map_picture.world.gap", Math.round(d)).getString();
-            Gizmos.billboardText(text, new Vec3(mx, y + 6, mz), TextGizmo.Style.forColorAndCentered(BRIGHT).withScale((float) Math.max(0.8, d * f / 30))).setAlwaysOnTop();
+            Gizmos.billboardText(text, new Vec3(mx, y + 6, mz), TextGizmo.Style.forColorAndCentered(BRIGHT).withScale((float) Math.max(0.8, d * f / 30)));
         } catch (RuntimeException e) {
             HighResMapClient.LOG.debug("No markers this tick", e);
         }
     }
 
     /**
-     * The red walls. The game only draws as far as your render distance, so what lies further away is pulled towards your eye
-     * by the same factor in all directions: on the screen it looks exactly as if it stood out there.
+     * Die roten Wände stehen an ihrer echten Stelle und ohne Röntgenblick: Solide Blöcke davor verdecken sie,
+     * bei freiem Blick und im Elytra-Flug bleiben sie groß. Sie werden nicht mehr künstlich an das Auge herangezogen:
+     * Das ließe sie näher als echte Vordergrundblöcke erscheinen und würde die Tiefenprüfung wieder austricksen.
+     * Was jenseits der Sichtweite liegt, zeigt die kompakte Richtungs- und Entfernungsangabe.
      */
     private static void drawWalls(Minecraft mc, Coverage c) {
         Vec3 eye = mc.gameRenderer.mainCamera().position();
-        double reach = Math.max(48, mc.options.getEffectiveRenderDistance() * 16 * 0.8);
         for (int[] w : c.walls()) {
             // Far walls are made taller, so that they stay visible on the horizon.
             double far = Math.hypot((w[0] + w[2]) / 2.0 - eye.x, (w[1] + w[3]) / 2.0 - eye.z);
             double low = Math.min(-64, eye.y - far * 0.12), top = Math.max(320, eye.y + far * 0.12);
             Vec3 a = new Vec3(w[0], low, w[1]), b = new Vec3(w[2], low, w[3]), d = new Vec3(w[2], top, w[3]), e = new Vec3(w[0], top, w[1]);
-            double f = Math.min(1, reach / Math.max(Math.max(a.distanceTo(eye), b.distanceTo(eye)), Math.max(d.distanceTo(eye), e.distanceTo(eye))));
-            Gizmos.rect(pull(eye, a, f), pull(eye, b, f), pull(eye, d, f), pull(eye, e, f), GizmoStyle.strokeAndFill(WALL_EDGE, 3f, WALL_FILL)).setAlwaysOnTop();
+            Gizmos.rect(a, b, d, e, GizmoStyle.strokeAndFill(WALL_EDGE, 3f, WALL_FILL));
         }
         for (int[] p : c.posts()) {
             double far = Math.hypot(p[0] - eye.x, p[1] - eye.z);
             Vec3 a = new Vec3(p[0], Math.min(-64, eye.y - far * 0.12), p[1]), b = new Vec3(p[0], Math.max(320, eye.y + far * 0.12), p[1]);
-            double f = Math.min(1, reach / Math.max(a.distanceTo(eye), b.distanceTo(eye)));
-            Gizmos.line(pull(eye, a, f), pull(eye, b, f), WALL_EDGE, 3f).setAlwaysOnTop();
+            Gizmos.line(a, b, WALL_EDGE, 3f);
         }
-    }
-
-    private static Vec3 pull(Vec3 eye, Vec3 point, double factor) {
-        return factor >= 1 ? point : eye.add(point.subtract(eye).scale(factor));
     }
 
     /** One side of the area, cut to the surroundings of the player. */
@@ -263,6 +275,6 @@ final class Guide {
     }
 
     private static void line(double x1, double y1, double z1, double x2, double y2, double z2, int color) {
-        Gizmos.line(new Vec3(x1, y1, z1), new Vec3(x2, y2, z2), color, 3f).setAlwaysOnTop();
+        Gizmos.line(new Vec3(x1, y1, z1), new Vec3(x2, y2, z2), color, 3f);
     }
 }

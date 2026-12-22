@@ -39,13 +39,13 @@ final class Hud {
                 y += 13;
             }
         }
-        Component target = Guide.line();
+        Component target = Guide.compactLine();
         if (target != null) {
-            // Easy to find at a glance: red box with a frame, bright writing.
+            // Nur ein schlanker dunkler Hinweis: Zielsymbol, Richtung und Entfernung ohne große HUD-Fläche.
             int w = font.width(target);
-            g.fill(2, y - 1, 12 + w, y + 13, 0xE0901818);
-            g.outline(2, y - 1, 10 + w, 14, 0xFFFFE040);
-            g.text(font, target, 7, y + 2, 0xFFFFF080);
+            g.fill(2, y - 1, 22 + w, y + 13, 0xB0101820);
+            Icons.draw(g, "target", 5, y + 1);
+            g.text(font, target, 20, y + 2, 0xFFFFF080);
             y += 15;
         }
         if (Settings.messung) messung(g, font, y);

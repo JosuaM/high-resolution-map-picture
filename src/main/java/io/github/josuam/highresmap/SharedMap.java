@@ -86,10 +86,12 @@ public final class SharedMap {
         return null;
     }
 
-    /** The dimension name the map server uses for a layer of the shown map, world prefix included; {@code null} without a session. */
+    /** The dimension name of a layer of the shown map, with the world prefix during a session; plain as a fallback without one. */
     static String serverDimension(String layer) {
         Session s = session;
-        return s == null ? null : s.serverDim(layer);
+        // Ohne Verbindung gibt es auch keine Spielerliste. Die einfache Dimension trotzdem zu kennen,
+        // hält die Anzeigelogik einfach und erlaubt dem Spieltest eine eingespeiste Liste.
+        return s == null ? dimensionFor(layer) : s.serverDim(layer);
     }
 
     /** The layer the map screen draws and exports: with the shared map on top, if there is one for this world. */
@@ -119,7 +121,16 @@ public final class SharedMap {
 
     static List<Player> players() {
         Session s = session;
-        return s == null ? List.of() : s.players;
+        if (s != null) return s.players;
+        List<Player> test = playersForTest;
+        return test == null ? List.of() : test;
+    }
+
+    private static volatile List<Player> playersForTest;
+
+    /** Nur für den Spieltest: eine fremde Leitung kann so nicht verändert werden. */
+    public static void playersForTest(List<Player> players) {
+        if ("true".equals(System.getProperty("hrmp.test"))) playersForTest = List.copyOf(players);
     }
 
     /** A translation key, or {@code null}. */

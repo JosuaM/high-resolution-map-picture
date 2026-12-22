@@ -12,6 +12,7 @@ import io.github.josuam.highresmap.share.core.Worlds;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,6 +38,9 @@ public final class MapScreen extends CompatScreen {
     private static final int LEFT = InputConstants.MOUSE_BUTTON_LEFT, MIDDLE = InputConstants.MOUSE_BUTTON_MIDDLE,
             RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
     private static final int UI_TOP = 6, ICON = 20, ICON_GAP = 4, DROP_X = 6, DROP_W = 150, DROP_ROW = 18, DROP_ROWS = 8;
+    /** Innerer Rand für projizierte Spieler; oben und unten bleiben samt Kopfgröße und Pfeil die Bedienzeilen frei. */
+    private static final int EDGE = 28, EDGE_TOP = 48, EDGE_BOTTOM = 34, EDGE_BUCKET = 38;
+    private static final int PLAYER_ONLINE = 0xFF5AD18A, PLAYER_AFK = 0xFFD9A23A;
 
     /** Centre and zoom (screen pixels per block) are kept when the screen is opened again. */
     private static double centerX = Double.NaN, centerZ, zoom = 1.0;
@@ -61,6 +65,12 @@ public final class MapScreen extends CompatScreen {
     private Worlds.World liveWorld;
     private boolean layerOpen;
     private int layerScroll;
+
+    /** Treffer eines außerhalb liegenden Spielers auf dem inneren Kartenrand. */
+    private record EdgeHit(double x, double z, double dx, double dz, String side, int bucket) {}
+
+    /** Mehrere Spieler eines kurzen Randabschnitts, gemeinsam gezeichnet. */
+    private record EdgeGroup(List<SharedMap.Player> players, double x, double z, double dx, double dz) {}
 
     /** Sets the selection rectangle from outside (for automated tests). */
     public static void setSelection(int x1, int z1, int x2, int z2) {
@@ -312,7 +322,7 @@ public final class MapScreen extends CompatScreen {
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40A0FF);
         }
 
-        drawOthers(g, viewed);
+        drawOthers(g, viewed, mx, my);
 
         // You, with your own head
         Minecraft mc = Minecraft.getInstance();
@@ -442,25 +452,146 @@ public final class MapScreen extends CompatScreen {
         };
     }
 
-    /** The other players of the map who share where they are: their head and name. */
-    private void drawOthers(GuiGraphicsExtractor g, String layer) {
+    /**
+     * Die anderen Spieler der Karte: sichtbar wie bisher mit Kopf und Name; außerhalb des Ausschnitts als kleine,
+     * gruppierbare Randmarke. Die Liste kommt schon rechtegeprüft vom Kartenserver, die Randlogik erweitert keine Sichtbarkeit.
+     */
+    private void drawOthers(GuiGraphicsExtractor g, String layer, int mouseX, int mouseY) {
         Minecraft mc = Minecraft.getInstance();
         // The name the map server gives the dimension, with the world prefix if the world has one.
         String dimension = SharedMap.serverDimension(layer), me = mc.getUser().getName();
-        for (SharedMap.Player other : SharedMap.players()) {
-            if (dimension == null || !other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
-            int x = (int) Math.round(blockToScreenX(other.x() + 0.5)), z = (int) Math.round(blockToScreenZ(other.z() + 0.5));
-            if (x < -20 || x > width + 20 || z < -20 || z > height + 20) continue;
-            g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);
-            g.fill(x - 6, z - 6, x + 6, z + 6, other.afk() ? 0xFFD9A23A : 0xFF5AD18A);
-            // Online on your server: the skin the game already has. Otherwise it is looked up by the name.
-            var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(other.name());
-            if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x - 5, z - 5, 10);
-            else PlayerFaceExtractor.extractRenderState(g, profiles.computeIfAbsent(other.name(), ResolvableProfile::createUnresolved), x - 5, z - 5, 10);
-            int w = font.width(other.name());
-            g.fill(x - w / 2 - 2, z + 9, x + w / 2 + 2, z + 19, 0xC0000000);
-            g.centeredText(font, other.name(), x, z + 10, 0xFFFFFFFF);
+        List<SharedMap.Player> shared = SharedMap.players();
+        if (dimension == null || shared.isEmpty()) return;
+        List<SharedMap.Player> all = new ArrayList<>(shared);
+        all.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
+        Map<String, List<SharedMap.Player>> grouped = new LinkedHashMap<>();
+        Map<String, EdgeHit> firstHit = new HashMap<>();
+        Map<String, double[]> sums = new HashMap<>();
+        for (SharedMap.Player other : all) {
+            if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
+            double bx = blockToScreenX(other.x() + 0.5), bz = blockToScreenZ(other.z() + 0.5);
+            int x = (int) Math.round(bx), z = (int) Math.round(bz);
+            if (x >= 0 && x <= width && z >= 0 && z <= height) {
+                drawVisiblePlayer(g, other, x, z);
+                continue;
+            }
+            EdgeHit hit = edgeHit(bx, bz);
+            if (hit == null) continue;
+            String key = hit.side() + "/" + hit.bucket();
+            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(other);
+            firstHit.putIfAbsent(key, hit);
+            double[] sum = sums.computeIfAbsent(key, k -> new double[4]);
+            sum[0] += hit.x();
+            sum[1] += hit.z();
+            double length = Math.hypot(hit.dx(), hit.dz());
+            if (length > 0) {
+                sum[2] += hit.dx() / length;
+                sum[3] += hit.dz() / length;
+            }
         }
+        for (Map.Entry<String, List<SharedMap.Player>> entry : grouped.entrySet()) {
+            List<SharedMap.Player> players = entry.getValue();
+            double[] sum = sums.get(entry.getKey());
+            EdgeHit first = firstHit.get(entry.getKey());
+            double dx = sum[2], dz = sum[3];
+            if (dx == 0 && dz == 0) {
+                dx = first.dx();
+                dz = first.dz();
+            }
+            drawEdgeGroup(g, new EdgeGroup(players, sum[0] / players.size(), sum[1] / players.size(), dx, dz), mouseX, mouseY);
+        }
+    }
+
+    /** Spieler im sichtbaren Ausschnitt: unverändert Kopf und Name an der echten Position. */
+    private void drawVisiblePlayer(GuiGraphicsExtractor g, SharedMap.Player other, int x, int z) {
+        g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);
+        g.fill(x - 6, z - 6, x + 6, z + 6, other.afk() ? PLAYER_AFK : PLAYER_ONLINE);
+        drawHead(g, other.name(), x - 5, z - 5, 10);
+        int w = font.width(other.name());
+        g.fill(x - w / 2 - 2, z + 9, x + w / 2 + 2, z + 19, 0xC0000000);
+        g.centeredText(font, other.name(), x, z + 10, 0xFFFFFFFF);
+    }
+
+    /** Erster Schnitt des Strahls Kartenmitte → Spieler mit dem freien inneren Bildrand. */
+    private EdgeHit edgeHit(double x, double z) {
+        int right = panel.section == null ? EDGE : SidePanel.WIDTH + 24;
+        double minX = EDGE, maxX = width - right, minY = EDGE_TOP, maxY = height - EDGE_BOTTOM;
+        if (maxX <= minX + 30) { minX = EDGE; maxX = width - EDGE; }
+        if (maxY <= minY + 30) { minY = EDGE_TOP; maxY = height - EDGE_BOTTOM; }
+        double cx = width / 2.0, cz = height / 2.0, dx = x - cx, dz = z - cz;
+        if (dx == 0 && dz == 0) return null;
+        double zx = dx < 0 ? minX : maxX, zz = dz < 0 ? minY : maxY;
+        double sx = dx == 0 ? Double.POSITIVE_INFINITY : (zx - cx) / dx;
+        double sz = dz == 0 ? Double.POSITIVE_INFINITY : (zz - cz) / dz;
+        double scale = Math.min(sx, sz);
+        boolean vertical = sx < sz;
+        double rx = cx + dx * scale, rz = cz + dz * scale;
+        String side = vertical ? dx < 0 ? "links" : "rechts" : dz < 0 ? "oben" : "unten";
+        double along = vertical ? rz : rx, start = vertical ? minY : minX;
+        int bucket = Math.max(0, (int) Math.floor((along - start) / EDGE_BUCKET));
+        return new EdgeHit(rx, rz, dx, dz, side, bucket);
+    }
+
+    /** Eine kompakte Randmarke: bis zu drei Köpfe, Mengenabzeichen und ein Pfeil in Richtung der Spieler. */
+    private void drawEdgeGroup(GuiGraphicsExtractor g, EdgeGroup group, int mouseX, int mouseY) {
+        int x = (int) Math.round(group.x()), z = (int) Math.round(group.z()), count = group.players().size();
+        boolean afk = true;
+        for (SharedMap.Player player : group.players()) afk &= player.afk();
+        int color = afk ? PLAYER_AFK : PLAYER_ONLINE;
+        int box = count == 1 ? 18 : 22;
+        g.fill(x - box / 2 - 1, z - box / 2 - 1, x + box / 2 + 1, z + box / 2 + 1, 0xE0000000);
+        g.fill(x - box / 2, z - box / 2, x + box / 2, z + box / 2, color);
+        if (count == 1) {
+            drawHead(g, group.players().get(0).name(), x - 6, z - 6, 12);
+        } else {
+            int[][] places = {{-9, -4, 9}, {-4, -7, 9}, {1, -10, 9}};
+            int shown = Math.min(3, count);
+            for (int i = 0; i < shown; i++) {
+                drawHead(g, group.players().get(i).name(), x + places[i][0], z + places[i][1], places[i][2]);
+            }
+            String number = count > 99 ? "99+" : String.valueOf(count);
+            int nw = font.width(number) + 3;
+            g.fill(x + box / 2 - nw, z + box / 2 - 8, x + box / 2 + 1, z + box / 2 + 1, 0xE0000000);
+            g.text(font, number, x + box / 2 - nw + 2, z + box / 2 - 7, 0xFFFFFFFF);
+        }
+
+        double length = Math.hypot(group.dx(), group.dz());
+        if (length > 0) {
+            int ax = clamp((int) Math.round(x + group.dx() / length * 15), 5, width - 5);
+            int az = clamp((int) Math.round(z + group.dz() / length * 15), 7, height - 4);
+            String arrow = arrowFor(group.dx(), group.dz());
+            int aw = font.width(arrow);
+            g.fill(ax - aw / 2 - 2, az - 2, ax + aw / 2 + 2, az + 8, 0xD0000000);
+            g.centeredText(font, arrow, ax, az, color);
+        }
+        if (Math.abs(mouseX - x) <= box / 2 + 4 && Math.abs(mouseY - z) <= box / 2 + 4) {
+            StringBuilder names = new StringBuilder();
+            for (int i = 0; i < Math.min(3, count); i++) {
+                if (i > 0) names.append(", ");
+                names.append(group.players().get(i).name());
+            }
+            if (count > 3) names.append(" +").append(count - 3);
+            GuiStyle.tooltip(g, font, names.toString(), mouseX + 8, mouseY + 8, width, height);
+        }
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** Pfeil der Kartenrichtung: Norden ist oben, nicht die Blickrichtung des eigenen Spielers. */
+    private static String arrowFor(double dx, double dz) {
+        String[] arrows = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
+        int index = Math.floorMod((int) Math.round(Math.toDegrees(Math.atan2(dx, -dz)) / 45), 8);
+        return arrows[index];
+    }
+
+    /** Kopf eines Spielers: online aus der Spielerliste, sonst einmal je Name über das Profil nachgesehen. */
+    private void drawHead(GuiGraphicsExtractor g, String name, int x, int z, int size) {
+        Minecraft mc = Minecraft.getInstance();
+        var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(name);
+        if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, z, size);
+        else PlayerFaceExtractor.extractRenderState(g, profiles.computeIfAbsent(name, ResolvableProfile::createUnresolved), x, z, size);
     }
 
     private void outline(GuiGraphicsExtractor g, int x1, int z1, int x2, int z2, int color) {

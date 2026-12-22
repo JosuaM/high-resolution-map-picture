@@ -6,6 +6,7 @@ import io.github.josuam.highresmap.EnableScreen;
 import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.Settings;
+import io.github.josuam.highresmap.SharedMap;
 import io.github.josuam.highresmap.KeyMemory;
 import io.github.josuam.highresmap.GalleryScreen;
 import io.github.josuam.highresmap.core.ImageRenderer;
@@ -81,6 +82,19 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.setScreen(MapScreen::new);
             ctx.waitTicks(60);
             ctx.takeScreenshot("map-overview");
+            // Randköpfe in der schon offenen Übersicht (Zoom 1): eine sichtbare Spielerin, eine einzelne Richtung,
+            // eine Dreiergruppe und eine AFK-Spielerin. Die Liste ist nur im Spieltest eingespeist; sonst kommen Orte
+            // ausschließlich vom Kartenserver. Nur wenige Ticks, damit die Tempo-Messlatte fast denselben Ablauf behält.
+            ctx.runOnClient(mc -> SharedMap.playersForTest(java.util.List.of(
+                    new SharedMap.Player("Ava", "overworld", pos[0] + 15, pos[1] + 10, false),
+                    new SharedMap.Player("Ben", "overworld", pos[0] + 900, pos[1] + 30, false),
+                    new SharedMap.Player("Cleo", "overworld", pos[0] + 800, pos[1] - 500, false),
+                    new SharedMap.Player("Dana", "overworld", pos[0] + 900, pos[1] - 600, false),
+                    new SharedMap.Player("Emil", "overworld", pos[0] + 1000, pos[1] - 700, false),
+                    new SharedMap.Player("Fiona", "overworld", pos[0] - 900, pos[1] + 100, true))));
+            ctx.waitTicks(5);
+            ctx.takeScreenshot("map-edge-heads");
+            ctx.runOnClient(mc -> SharedMap.playersForTest(java.util.List.of()));
             // Zoomed in, the map draws the real block textures instead of only the one-pixel overview.
             ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 8));
             ctx.waitTicks(50);
@@ -192,6 +206,18 @@ public class HighResMapClientTest implements FabricClientGameTest {
                 world.getServer().runCommand("execute as @p at @s run tp @s ~ ~ ~ -90 -8");
                 ctx.waitTicks(100);
                 ctx.takeScreenshot("world-walls");
+                // Kontrolle von oben: Bei freier Sicht darf die räumliche Markierung weiter groß sein.
+                double[] stand = ctx.computeOnClient(mc -> new double[] {mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+                world.getServer().runCommand("execute as @p at @s run tp @s ~ ~45 ~ -90 -12");
+                ctx.waitTicks(20);
+                ctx.takeScreenshot("world-walls-air");
+                // Gegenprobe in einem geschlossenen Steinkasten: Volle Blöcke müssen die großen Markierungen verdecken,
+                // oben links bleibt nur die kleine Richtungs- und Entfernungsangabe. Die Rückkehr ist absolut: Ein
+                // relativer Sprung nach unten würde den während des Wartens fallenden Spieler sonst viel zu tief setzen.
+                world.getServer().runCommand("tp @p " + stand[0] + " " + stand[1] + " " + stand[2] + " -90 0");
+                world.getServer().runCommand("execute as @p at @s run fill ~-2 ~-1 ~-2 ~2 ~3 ~2 minecraft:stone hollow");
+                ctx.waitTicks(50);
+                ctx.takeScreenshot("world-walls-hidden");
                 ctx.runOnClient(mc -> XaeroTables.writeNow(mc, mc.level, HighResMapClient.store()));
                 Path tables = ctx.computeOnClient(mc -> HighResMapClient.store().root());
                 try {

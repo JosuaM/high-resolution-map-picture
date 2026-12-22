@@ -215,7 +215,8 @@ public final class MapScreen extends CompatScreen {
 
     ImageRenderer.Request request() {
         int[] s = Settings.selection;
-        return new ImageRenderer.Request(s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, Settings.shadowStrength, Settings.shadowLength);
+        return new ImageRenderer.Request(s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, Settings.shadowStrength, Settings.shadowLength,
+                Settings.lightingOn());
     }
 
     private double middleX() { return width / 2.0; }

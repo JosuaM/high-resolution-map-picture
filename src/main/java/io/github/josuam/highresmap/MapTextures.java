@@ -170,10 +170,16 @@ final class MapTextures {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> ENTRIES.forEach((key, e) -> {
             if (!key.dimension().endsWith(MapStore.SHARED)) return;
-            int side = pieceBlocks(key.px());
-            int x = key.px() == 0 ? key.rx() : Math.floorDiv(key.rx(), Region.SIZE / side);
-            int z = key.px() == 0 ? key.rz() : Math.floorDiv(key.rz(), Region.SIZE / side);
-            if (x != rx || z != rz) return;
+            if (key.px() == 0) {
+                // In voller Auflösung werfen Höhen Schatten auf die Kachel südlich und östlich davon.
+                int east = key.rx() - rx, south = key.rz() - rz, reach = key.lod() == 1 && Settings.lightingOn() ? 1 : 0;
+                if (east < 0 || south < 0 || east > reach || south > reach) return;
+            } else {
+                // Auch Stücke knapp neben der Kachel: Schatten und Gelände reichen über ihren Rand.
+                int side = pieceBlocks(key.px()), x = key.rx() * side, z = key.rz() * side, near = 32;
+                if (x + side + near <= rx * Region.SIZE || x - near >= (rx + 1) * Region.SIZE
+                        || z + side + near <= rz * Region.SIZE || z - near >= (rz + 1) * Region.SIZE) return;
+            }
             e.changed = true;
             e.empty = false;
             e.failedReads = 0;
@@ -330,11 +336,14 @@ final class MapTextures {
         int current = store.cachedVersion(key.dimension(), key.rx(), key.rz());
         if (e.empty && current >= 0) e.empty = false; // the tile exists by now
         long now = System.nanoTime();
-        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE;
+        int look = Settings.look();
+        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
+                || e.id != null && e.shadows != look;
         if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return false;
         e.loading = true;
         e.stale = false;
         e.changed = false;
+        e.shadows = look;
         e.computedAt = e.requestedAt = now;
         return true;
     }
@@ -354,7 +363,9 @@ final class MapTextures {
             int size = Region.SIZE / key.lod();
             // Zuerst das abgelegte Bild: gleicher Stand der Kacheldateien, dann ist nichts zu rechnen.
             int held = Math.max(0, store.cachedVersion(key.dimension(), key.rx(), key.rz()));
-            long stamp = store.fileStamp(key.dimension(), key.rx(), key.rz());
+            boolean lit = Settings.lightingOn();
+            int strength = Settings.shadowStrength, length = Settings.shadowLength;
+            long stamp = imageStamp(store, key, lit, strength, length);
             Path cached = store.imageFile(key.dimension(), key.rx(), key.rz(), key.lod());
             if (stamp != 0) {
                 int[] image = ImageCache.read(cached, stamp, size);
@@ -381,13 +392,16 @@ final class MapTextures {
                 return;
             }
             int version = region.version;
-            int[] image = Overview.colors(region, store.palette, key.lod());
+            // In voller Auflösung reichen Schatten und Gelände über den Kachelrand: dann gehören die Nachbarn dazu.
+            Overview.Shading shading = !lit ? null : new Overview.Shading(strength, length,
+                    key.lod() > 1 ? null : (dx, dz) -> store.heights(key.dimension(), key.rx() + dx, key.rz() + dz));
+            int[] image = Overview.colors(region, store.palette, key.lod(), shading);
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                 upload(mc, key, e, image, size, version, gen, warm);
                 e.loading = false;
             });
             // Erst nach dem Einreihen ablegen, und nur, wenn sich die Dateien beim Zeichnen nicht geändert haben.
-            if (stamp != 0 && stamp == store.fileStamp(key.dimension(), key.rx(), key.rz())) {
+            if (stamp != 0 && stamp == imageStamp(store, key, lit, strength, length)) {
                 try {
                     ImageCache.write(cached, stamp, size, image);
                 } catch (IOException ex) {
@@ -398,6 +412,13 @@ final class MapTextures {
             HighResMapClient.LOG.warn("Could not compute map image", ex);
             mc.execute(() -> e.loading = false);
         }
+    }
+
+    /** Stand, für den ein abgelegtes Kachelbild gilt; {@code 0}: nichts ablegen und nichts Abgelegtes nehmen. */
+    private static long imageStamp(MapStore store, Key key, boolean lit, int strength, int length) {
+        if (!lit) return store.fileStamp(key.dimension(), key.rx(), key.rz());
+        long stamp = key.lod() > 1 ? store.fileStamp(key.dimension(), key.rx(), key.rz()) : store.surroundingStamp(key.dimension(), key.rx(), key.rz());
+        return stamp == 0 ? 0 : stamp * 1_000_003 + strength * 1000L + length;
     }
 
     /**
@@ -501,7 +522,8 @@ final class MapTextures {
         int rx = Math.floorDiv(bx, Region.SIZE / side), rz = Math.floorDiv(bz, Region.SIZE / side);
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
-        int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = shadow * 1000 + shadowLength;
+        int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = Settings.look();
+        boolean lit = Settings.lightingOn();
         long now = System.nanoTime();
         boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
                 || e.id != null && e.shadows != shadows;
@@ -537,7 +559,7 @@ final class MapTextures {
                         cancelCompute(mc, e);
                         return;
                     }
-                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength, () -> !visible(key));
+                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength, lit, () -> !visible(key));
                     if (image == null) {
                         cancelCompute(mc, e);
                         return;

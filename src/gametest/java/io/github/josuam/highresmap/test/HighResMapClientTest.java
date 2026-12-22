@@ -25,6 +25,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext ctx) {
         if (System.getProperty("hrmp.mapOnly") != null) return;
+        if (System.getProperty("hrmp.optik") != null) {
+            OptikScene.run(ctx);
+            return;
+        }
         if (System.getProperty("hrmp.tempo") != null) {
             TempoScene.run(ctx);
             return;

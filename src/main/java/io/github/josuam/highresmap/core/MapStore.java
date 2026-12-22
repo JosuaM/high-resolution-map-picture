@@ -207,6 +207,46 @@ public final class MapStore {
         }
     }
 
+    /** Höhen ganzer Kacheln (je 512 KB) für die Beleuchtung über Kachelränder hinweg. */
+    private static final int HEIGHT_TILES = 40;
+    private final Map<String, Levels> levels = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Levels> eldest) { return size() > HEIGHT_TILES; }
+    };
+    private static final class Levels {
+        long stamp;
+        short[] heights;
+        boolean read;
+    }
+
+    /** Die Höhen aller Säulen einer Kachel ({@link Overview#heights}), oder {@code null}, wenn es sie nicht gibt. Nur lesen. */
+    public short[] heights(String dim, int rx, int rz) {
+        Levels l;
+        synchronized (levels) { l = levels.computeIfAbsent(key(dim.endsWith(SHARED) ? sharedTag + dim : dim, rx, rz), k -> new Levels()); }
+        synchronized (l) {
+            long stamp = stamp(dim, rx, rz, true);
+            if (!l.read || l.stamp != stamp) {
+                Region region = viewRegion(dim, rx, rz);
+                l.heights = region == null ? null : Overview.heights(region, palette);
+                l.stamp = stamp;
+                l.read = true;
+            }
+            return l.heights;
+        }
+    }
+
+    /** Wie {@link #fileStamp}, aber zusammen mit den acht Nachbarkacheln: ihre Höhen wirken in die Beleuchtung hinein. */
+    public long surroundingStamp(String dim, int rx, int rz) {
+        long stamp = fileStamp(dim, rx, rz);
+        if (stamp == 0) return 0;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx != 0 || dz != 0) stamp = stamp * 1_000_003 + fileStamp(dim, rx + dx, rz + dz);
+            }
+        }
+        return stamp == 0 ? 1 : stamp;
+    }
+
     /**
      * Kennzeichen des Stands einer Kachel auf der Platte, für abgelegte Bilder; über einen Neustart gleich. {@code 0}: es gibt
      * keine Datei, oder im Speicher liegen Änderungen, die noch nicht geschrieben sind, dann darf kein abgelegtes Bild gelten.

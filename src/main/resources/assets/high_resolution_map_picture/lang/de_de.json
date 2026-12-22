@@ -187,6 +187,8 @@
   "high_resolution_map_picture.panel.sure": "Wirklich? Nochmal",
   "high_resolution_map_picture.panel.map_on": "Live-Karte im Spiel",
   "high_resolution_map_picture.panel.map_on_tip": "Zeichnet deine Karte auf und zeigt die geteilte Karte der Webseite",
+  "high_resolution_map_picture.panel.light": "Beleuchtung",
+  "high_resolution_map_picture.panel.light_tip": "Relief, weiche Schatten und Kanten wie von oben gesehen",
   "high_resolution_map_picture.panel.hud": "Status im Spiel",
   "high_resolution_map_picture.panel.hud_tip": "Kleine Zeilen mit Fortschritt und Hinweisen",
   "high_resolution_map_picture.panel.network": "Netz-Anzeige",

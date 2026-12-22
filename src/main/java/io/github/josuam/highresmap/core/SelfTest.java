@@ -18,6 +18,7 @@ public final class SelfTest {
         Path folder = Path.of(args.length > 0 ? args[0] : "selftest");
         Files.createDirectories(folder);
         keptImagesAndShownTiles(folder);
+        lighting();
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();
@@ -288,6 +289,70 @@ public final class SelfTest {
     }
 
     /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
+    /** Die Beleuchtung: eben bleibt unverändert, Türme werfen Schatten nach Südosten, Gruben sind dunkler, auch über Kachelränder. */
+    private static void lighting() throws Exception {
+        Light flat = new Light((x, z) -> 64, 40, 100);
+        flat.at(0, 0, 64, false, true);
+        if (flat.light(0.5f, 0.5f, 0.1f) != 1 || flat.shade(0.5f, 0.5f) != 0) throw new IllegalStateException("Flat ground is not neutral");
+        Light tower = new Light((x, z) -> x == 0 && z == 0 ? 72 : 64, 40, 100);
+        tower.at(2, 1, 64, false, true);
+        float behind = tower.shade(0.5f, 0.5f);
+        tower.at(-2, -1, 64, false, true);
+        if (behind <= 0.05f || tower.shade(0.5f, 0.5f) != 0) throw new IllegalStateException("The shadow falls the wrong way");
+        tower.at(0, 0, 72, false, true);
+        if (tower.light(0.02f, 0.5f, 0.1f) <= tower.light(0.98f, 0.5f, 0.1f)) throw new IllegalStateException("A raised block has no edges");
+        Light pit = new Light((x, z) -> Math.abs(x) < 3 && Math.abs(z) < 3 ? 58 : 64, 40, 100);
+        pit.at(0, 0, 58, false, false);
+        if (pit.light(0.5f, 0.5f, 0) >= 0.85f) throw new IllegalStateException("A pit is not darker");
+        Light missing = new Light((x, z) -> Short.MIN_VALUE, 40, 100);
+        missing.at(0, 0, 64, false, true);
+        if (missing.light(0.5f, 0.5f, 0.1f) != 1 || missing.shade(0.5f, 0.5f) != 0) throw new IllegalStateException("Unknown heights change the light");
+        // Über einem Höhenfeld (Kartenbilder) und über die Schnittstelle (Export) kommt dasselbe heraus.
+        int side = 64, margin = 21;
+        short[] ground = new short[side * side];
+        java.util.Random rough = new java.util.Random(11);
+        for (int i = 0; i < ground.length; i++) ground[i] = rough.nextInt(20) == 0 ? Short.MIN_VALUE : (short) (60 + rough.nextInt(12));
+        Light quick = new Light(ground, side, margin, 40, 100);
+        Light general = new Light((x, z) -> x + margin < 0 || z + margin < 0 || x + margin >= side || z + margin >= side
+                ? Short.MIN_VALUE : ground[(z + margin) * side + x + margin], 40, 100);
+        for (int z = -margin; z < side - margin; z++) {
+            for (int x = -margin; x < side - margin; x++) {
+                quick.at(x, z, 64, false, true);
+                general.at(x, z, 64, false, true);
+                if (quick.light(0.1f, 0.9f, 0.1f) != general.light(0.1f, 0.9f, 0.1f) || quick.shade(0.3f, 0.6f) != general.shade(0.3f, 0.6f)) {
+                    throw new IllegalStateException("The two ways light differently at " + x + " " + z);
+                }
+            }
+        }
+        // Übersicht einer Kachel: Eine Mauer am Ostrand der westlichen Nachbarkachel beschattet ihren Westrand.
+        Path folder = Files.createTempDirectory("hrmp-light");
+        MapStore store = new MapStore(folder, 8);
+        short stone = (short) store.palette.idFor("minecraft/block/stone", Palette.OPAQUE, 0xFF808080, "stone");
+        Region west = new Region(-1, 0), here = new Region(0, 0);
+        for (int z = 0; z < Region.SIZE; z++) {
+            for (int x = 0; x < Region.SIZE; x++) {
+                west.set(Region.index(x, z), new short[] {0, 0, stone}, new short[] {0, 0, (short) (x == Region.SIZE - 1 ? 74 : 64)}, new int[] {0, 0, 0xFFFFFF});
+                here.set(Region.index(x, z), new short[] {0, 0, stone}, new short[] {0, 0, 64}, new int[] {0, 0, 0xFFFFFF});
+            }
+        }
+        store.keep("minecraft_overworld", west);
+        store.keep("minecraft_overworld", here);
+        Overview.Shading shading = new Overview.Shading(40, 100, (dx, dz) -> store.heights("minecraft_overworld", dx, dz));
+        int[] lit = Overview.colors(here, store.palette, 1, shading), plain = Overview.colors(here, store.palette);
+        int edge = 100 * Region.SIZE + 2, middle = 100 * Region.SIZE + 200;
+        if ((lit[edge] & 255) >= (lit[middle] & 255) - 8) throw new IllegalStateException("No shadow across the tile edge");
+        if (lit[middle] != plain[middle]) throw new IllegalStateException("Light changed flat ground");
+        if ((Overview.colors(here, store.palette, 4, new Overview.Shading(40, 100, null))[0] & 0xFF000000) == 0) {
+            throw new IllegalStateException("The coarse lit picture is empty");
+        }
+        long before = store.surroundingStamp("minecraft_overworld", 0, 0);
+        west.set(0, new short[] {0, 0, stone}, new short[] {0, 0, 90}, new int[] {0, 0, 0xFFFFFF});
+        west.write(folder.resolve("minecraft_overworld").resolve("r.-1.0.hrm"));
+        if (new MapStore(folder, 8).surroundingStamp("minecraft_overworld", 0, 0) == before) {
+            throw new IllegalStateException("A changed neighbour keeps the old lit image");
+        }
+    }
+
     /** Abgelegte Kartenbilder gelten nur für genau den Stand der Dateien; zum Zeichnen gelesene Kacheln werden geteilt. */
     private static void keptImagesAndShownTiles(Path folder) throws Exception {
         if (Files.isDirectory(folder.resolve("kept"))) { // Reste eines früheren Laufs

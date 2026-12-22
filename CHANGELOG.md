@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.25.0
+**Großes Update**
+
+- Neue Beleuchtung: Höhenstufen, Gruben und Baumkronen sind auf der Karte plastisch zu erkennen, mit weichen Schatten.
+- Von Haus aus an; in den Einstellungen der Karte unter „Beleuchtung“ abschaltbar.
+
 ## 0.24.0
 **Fehlerbehebung**
 

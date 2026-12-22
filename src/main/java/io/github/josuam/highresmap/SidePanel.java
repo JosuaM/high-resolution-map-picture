@@ -313,7 +313,7 @@ final class SidePanel {
         if (store == null) return;
         int blocks = Math.max(Math.abs(p.x2() - p.x1()), Math.abs(p.z2() - p.z1())) + 1;
         var request = new ImageRenderer.Request(p.x1(), p.z1(), p.x2(), p.z2(), Math.max(1, Math.min(16, Previews.SIDE / blocks)),
-                Settings.shadowStrength, Settings.shadowLength);
+                Settings.shadowStrength, Settings.shadowLength, Settings.lightingOn());
         Path target = HighResMapClient.exportFolder().resolve(".preview").resolve("current.png");
         Minecraft.getInstance().setScreenAndShow(GalleryScreen.current(screen, p.name(), store, p.layer(), request, target));
     }
@@ -448,6 +448,8 @@ final class SidePanel {
     // ----- Settings, including the height layers ----------------------------------------------------------------------------
 
     private void settings() {
+        toggle("light", "high_resolution_map_picture.panel.light", () -> Settings.lighting, () -> { Settings.lighting = !Settings.lighting; Settings.save(); },
+                "high_resolution_map_picture.panel.light_tip");
         toggle("hud", "high_resolution_map_picture.panel.hud", () -> Settings.hud, () -> { Settings.hud = !Settings.hud; Settings.save(); },
                 "high_resolution_map_picture.panel.hud_tip");
         toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); },

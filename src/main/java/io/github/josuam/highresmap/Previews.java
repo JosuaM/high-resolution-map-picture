@@ -35,7 +35,7 @@ final class Previews {
         int px = Math.max(1, SIDE / Math.max(r.blocksWide(), r.blocksHigh()));
         if (px >= r.px()) return;
         try {
-            ImageRenderer.render(store, layer, new ImageRenderer.Request(r.x1(), r.z1(), r.x2(), r.z2(), px, r.shadow(), r.shadowLength()), file(image), null);
+            ImageRenderer.render(store, layer, new ImageRenderer.Request(r.x1(), r.z1(), r.x2(), r.z2(), px, r.shadow(), r.shadowLength(), r.light()), file(image), null);
             Files.deleteIfExists(file(image).resolveSibling(file(image).getFileName().toString().replaceAll("\\.png$", "") + ".json"));
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             HighResMapClient.LOG.warn("No preview for {}", image.getFileName(), e);

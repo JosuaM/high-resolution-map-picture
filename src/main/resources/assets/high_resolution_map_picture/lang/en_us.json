@@ -187,6 +187,8 @@
   "high_resolution_map_picture.panel.sure": "Sure? Click again",
   "high_resolution_map_picture.panel.map_on": "Live map in game",
   "high_resolution_map_picture.panel.map_on_tip": "Records your map and shows the shared map of the website",
+  "high_resolution_map_picture.panel.light": "Lighting",
+  "high_resolution_map_picture.panel.light_tip": "Relief, soft shadows and edges as seen from above",
   "high_resolution_map_picture.panel.hud": "Status in game",
   "high_resolution_map_picture.panel.hud_tip": "Small lines with progress and hints",
   "high_resolution_map_picture.panel.network": "Network display",

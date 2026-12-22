@@ -48,8 +48,10 @@ public final class ImageRenderer {
      * {@code shadow}: strength of the shadows in percent (0 = none). {@code shadowLength}: how far they reach, in percent
      * (100 = sun at 45 degrees, 200 = twice as long, 50 = half as long).
      */
-    public record Request(int x1, int z1, int x2, int z2, int px, int shadow, int shadowLength) {
-        public Request(int x1, int z1, int x2, int z2, int px, int shadow) { this(x1, z1, x2, z2, px, shadow, 100); }
+    public record Request(int x1, int z1, int x2, int z2, int px, int shadow, int shadowLength, boolean light) {
+        public Request(int x1, int z1, int x2, int z2, int px, int shadow) { this(x1, z1, x2, z2, px, shadow, 100, false); }
+
+        public Request(int x1, int z1, int x2, int z2, int px, int shadow, int shadowLength) { this(x1, z1, x2, z2, px, shadow, shadowLength, false); }
 
         public Request {
             if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
@@ -105,7 +107,7 @@ public final class ImageRenderer {
 
     /** Rough memory need in bytes: one row of tiles side by side, three image rows and the buffers. */
     static long memoryNeeded(Request r) {
-        long tiles = (r.blocksWide() + 2L * MAX_SHADOW_REACH) / Region.SIZE + 2;
+        long tiles = (r.blocksWide() + 2L * MAX_SHADOW_REACH) / Region.SIZE + 3;
         return tiles * REGION_BYTES + r.pixelWidth() * 12L + Math.min(bufferBytes, r.pixelWidth() * 4L * r.px() * 2) + (24L << 20);
     }
 
@@ -130,7 +132,9 @@ public final class ImageRenderer {
         final ExecutorService writer = Executors.newSingleThreadExecutor(daemonThreads("hrmp-write"));
         final ThreadLocal<Scratch> scratch = ThreadLocal.withInitial(() -> new Scratch(s));
         final LongAdder known = new LongAdder();
-        final Terrain terrain = new Terrain(store, dimension, pool, Math.floorDiv(r.x1() - MAX_SHADOW_REACH, Region.SIZE), Math.floorDiv(r.x2(), Region.SIZE));
+        final Terrain terrain = new Terrain(store, dimension, pool, Math.floorDiv(r.x1() - MAX_SHADOW_REACH, Region.SIZE),
+                Math.floorDiv(r.x2() + Light.RING + 1, Region.SIZE), r.light());
+        final ThreadLocal<Light> lights = ThreadLocal.withInitial(() -> r.light() ? new Light(terrain::height, r.shadow(), r.shadowLength()) : null);
         Files.createDirectories(target.getParent());
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
         try (OutputStream fileOut = Files.newOutputStream(temp, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
@@ -156,9 +160,10 @@ public final class ImageRenderer {
                             packets.add(() -> {
                                 if (progress != null && progress.cancelled()) return null;
                                 Scratch k = scratch.get();
+                                Light light = lights.get();
                                 for (int bx = from; bx <= to; bx++) {
                                     Region region = terrain.full(bx, blockZ);
-                                    if (drawBlock(store.palette, textures, terrain, region, bx, blockZ, s, bandStart, py1, r.shadow(), r.shadowLength(), k) && bandStart == 0) known.increment();
+                                    if (drawBlock(store.palette, textures, terrain, region, bx, blockZ, s, bandStart, py1, r.shadow(), r.shadowLength(), light, 0, 0, k) && bandStart == 0) known.increment();
                                     int ox = (bx - r.x1()) * s;
                                     for (int py = bandStart; py < py1; py++) {
                                         int[] row = rows[py - bandStart];
@@ -245,14 +250,15 @@ public final class ImageRenderer {
 
         /** ARGB pixels, {@code blocks * px} wide and high, looking the same as an exported picture. */
         public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength) {
-            return draw(layer, x0, z0, blocks, px, shadow, shadowLength, () -> false);
+            return draw(layer, x0, z0, blocks, px, shadow, shadowLength, false, () -> false);
         }
 
         /** Wie oben; {@code cancelled} wird zwischen den Blöcken gefragt und beendet das Stück dann ohne Bild ({@code null}). */
-        public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength, BooleanSupplier cancelled) {
+        public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength, boolean lit, BooleanSupplier cancelled) {
             Map<Long, Region> near = new HashMap<>();
-            for (int rz = Math.floorDiv(z0 - MAX_SHADOW_REACH, Region.SIZE); rz <= Math.floorDiv(z0 + blocks, Region.SIZE); rz++) {
-                for (int rx = Math.floorDiv(x0 - MAX_SHADOW_REACH, Region.SIZE); rx <= Math.floorDiv(x0 + blocks, Region.SIZE); rx++) {
+            int past = lit ? Light.RING + 1 : 0; // die Beleuchtung schaut auch nach Osten und Süden
+            for (int rz = Math.floorDiv(z0 - MAX_SHADOW_REACH, Region.SIZE); rz <= Math.floorDiv(z0 + blocks + past, Region.SIZE); rz++) {
+                for (int rx = Math.floorDiv(x0 - MAX_SHADOW_REACH, Region.SIZE); rx <= Math.floorDiv(x0 + blocks + past, Region.SIZE); rx++) {
                     Region r = store.viewRegion(layer, rx, rz);
                     if (r != null) near.put(((long) rx << 32) ^ (rz & 0xFFFFFFFFL), r);
                 }
@@ -272,11 +278,22 @@ public final class ImageRenderer {
             int side = blocks * px;
             int[] out = new int[side * side];
             Scratch k = new Scratch(px);
+            Light light = null;
+            if (lit) {
+                // Die Höhen einmal vorab: die Beleuchtung fragt jede Stelle viele Male.
+                int margin = Light.margin(shadowLength), wide = blocks + 2 * margin;
+                short[] grid = new short[wide * wide];
+                for (int z = 0; z < wide; z++) {
+                    for (int x = 0; x < wide; x++) grid[z * wide + x] = (short) ground.height(x0 - margin + x, z0 - margin + z);
+                }
+                // Der Block 0/0 des Stücks liegt bei margin: die Stellen werden ab der linken oberen Ecke gezählt.
+                light = new Light(grid, wide, margin, shadow, shadowLength);
+            }
             for (int bz = 0; bz < blocks; bz++) {
                 for (int bx = 0; bx < blocks; bx++) {
                     if ((bx & 3) == 0 && cancelled.getAsBoolean()) return null;
                     Region region = ground.full(x0 + bx, z0 + bz);
-                    if (!drawBlock(store.palette, textures, ground, region, x0 + bx, z0 + bz, px, 0, px, shadow, shadowLength, k)) continue;
+                    if (!drawBlock(store.palette, textures, ground, region, x0 + bx, z0 + bz, px, 0, px, shadow, shadowLength, light, x0, z0, k)) continue;
                     for (int py = 0; py < px; py++) {
                         for (int q = 0; q < px; q++) out[(bz * px + py) * side + bx * px + q] = argb(k, py * px + q);
                     }
@@ -340,13 +357,14 @@ public final class ImageRenderer {
         private final String dimension;
         private final ExecutorService pool;
         private final int rxFrom, rxTo;
+        private final boolean south;
         private Map<Long, Region> full = new HashMap<>();
         private final Map<Long, short[]> heights = new HashMap<>();
         private final Set<Integer> heightRowsLoaded = new HashSet<>();
         private int currentRow = Integer.MIN_VALUE;
 
-        Terrain(MapStore store, String dimension, ExecutorService pool, int rxFrom, int rxTo) {
-            this.store = store; this.dimension = dimension; this.pool = pool; this.rxFrom = rxFrom; this.rxTo = rxTo;
+        Terrain(MapStore store, String dimension, ExecutorService pool, int rxFrom, int rxTo, boolean south) {
+            this.store = store; this.dimension = dimension; this.pool = pool; this.rxFrom = rxFrom; this.rxTo = rxTo; this.south = south;
         }
 
         private static long key(int rx, int rz) { return ((long) rx << 32) ^ (rz & 0xFFFFFFFFL); }
@@ -361,6 +379,7 @@ public final class ImageRenderer {
             load(rz, true);
             if (heightRowsLoaded.add(rz - 1)) load(rz - 1, false);
             heightRowsLoaded.add(rz);
+            if (south && heightRowsLoaded.add(rz + 1)) load(rz + 1, false); // nur die Höhen, für die Beleuchtung
         }
 
         private void load(int rz, boolean keepFull) throws IOException, InterruptedException {
@@ -405,7 +424,7 @@ public final class ImageRenderer {
      * Computes the pixel rows {@code py0} to {@code py1 - 1} of one block (s pixels wide, premultiplied, into {@code k})
      * and returns whether anything was known there.
      */
-    private static boolean drawBlock(Palette palette, Textures textures, Ground terrain, Region region, int bx, int bz, int s, int py0, int py1, int shadow, int shadowLength, Scratch k) {
+    private static boolean drawBlock(Palette palette, Textures textures, Ground terrain, Region region, int bx, int bz, int s, int py0, int py1, int shadow, int shadowLength, Light light, int fromX, int fromZ, Scratch k) {
         final float[] pr = k.pr, pg = k.pg, pb = k.pb, pa = k.pa;
         final int from = py0 * s, to = py1 * s;
         Arrays.fill(pr, from, to, 0f);
@@ -448,8 +467,25 @@ public final class ImageRenderer {
             }
         }
 
-        // Light from the north-west: higher edges get brighter, hollows and shadows darker.
         int h0 = terrain.height(bx, bz);
+        if (light != null && h0 != Short.MIN_VALUE) {
+            int above = region.paletteId[0][i];
+            Palette.Entry aboveEntry = above == 0 ? null : palette.get(above);
+            light.at(bx - fromX, bz - fromZ, h0, aboveEntry != null && aboveEntry.isWater(), s > 1);
+            float rim = s > 1 ? Math.max(1f / s, 0.09f) : 0;
+            for (int py = py0; py < py1; py++) {
+                float v = (py + 0.5f) / s;
+                for (int q = 0; q < s; q++) {
+                    int p = py * s + q;
+                    float u = (q + 0.5f) / s, l = light.light(u, v, rim), d = light.shade(u, v);
+                    pr[p] *= Light.red(l, d);
+                    pg[p] *= Light.green(l, d);
+                    pb[p] *= Light.blue(l, d);
+                }
+            }
+            return true;
+        }
+        // Light from the north-west: higher edges get brighter, hollows and shadows darker.
         if (h0 != Short.MIN_VALUE) {
             boolean flat = false;
             int top = region.paletteId[0][i];

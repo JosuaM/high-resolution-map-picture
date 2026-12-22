@@ -32,7 +32,7 @@ final class TempoScene {
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
             ctx.setScreen(() -> null);
             ctx.waitTicks(40);
-            ctx.runOnClient(mc -> { Settings.enabled = true; Settings.view = true; Settings.save(); });
+            ctx.runOnClient(mc -> { Settings.enabled = true; Settings.view = true; Settings.lighting = System.getProperty("hrmp.ohnelicht") == null; Settings.save(); });
             ctx.waitFor(mc -> HighResMapClient.store() != null && HighResMapClient.scannedChunks() > 50, 2400);
             try {
                 generate(ctx);

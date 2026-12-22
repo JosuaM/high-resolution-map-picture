@@ -4,49 +4,116 @@ package io.github.josuam.highresmap.core;
 public final class Overview {
     private Overview() {}
 
+    /** Höhen der Nachbarkacheln für die Beleuchtung; {@code dx, dz} von -1 bis 1. {@code null}: keine Kachel. */
+    public interface Neighbours {
+        short[] heights(int dx, int dz);
+    }
+
+    /** Beleuchtung an: die Schatten-Regler und, für die volle Auflösung, die Höhen ringsum. */
+    public record Shading(int strength, int length, Neighbours around) {}
+
     /** ARGB per block of the tile; unknown blocks are 0 (transparent). */
     public static int[] colors(Region region, Palette palette) {
-        int[] out = new int[Region.CELLS];
-        for (int z = 0; z < Region.SIZE; z++) {
-            for (int x = 0; x < Region.SIZE; x++) {
-                int c = column(region, palette, x, z, true);
-                if (c != 0) out[z * Region.SIZE + x] = c;
-            }
-        }
-        return out;
+        return colors(region, palette, 1, null);
+    }
+
+    public static int[] colors(Region region, Palette palette, int factor) {
+        return colors(region, palette, factor, null);
     }
 
     /**
      * ARGB of the tile with {@code factor × factor} blocks per pixel, computed directly in the small resolution: a few
      * columns of every cell stand for the whole cell, and the biome colours are not blended (invisible at this scale).
      * That is many times faster than drawing every block and merging afterwards; zoomed far out it looks the same.
+     * {@code shading}: mit {@link Light} beleuchtet; {@code null}: nur das einfache Relief.
      */
-    public static int[] colors(Region region, Palette palette, int factor) {
-        if (factor <= 1) return colors(region, palette);
-        int n = Region.SIZE / factor;
+    public static int[] colors(Region region, Palette palette, int factor, Shading shading) {
+        int f = Math.max(1, factor), n = Region.SIZE / f;
         int[] out = new int[n * n];
-        int stride = Math.max(1, factor / 4);
+        boolean full = f == 1;
+        short[] levels = shading == null || full ? null : new short[n * n];
+        int stride = Math.max(1, f / 4);
         for (int oz = 0; oz < n; oz++) {
             for (int ox = 0; ox < n; ox++) {
-                int sumR = 0, sumG = 0, sumB = 0, count = 0;
-                for (int sz = 0; sz < factor; sz += stride) {
-                    for (int sx = 0; sx < factor; sx += stride) {
-                        int c = column(region, palette, ox * factor + sx, oz * factor + sz, false);
+                if (full) {
+                    int c = column(region, palette, ox, oz, true, shading == null);
+                    if (c != 0) out[oz * n + ox] = c;
+                    continue;
+                }
+                int sumR = 0, sumG = 0, sumB = 0, count = 0, level = 0;
+                for (int sz = 0; sz < f; sz += stride) {
+                    for (int sx = 0; sx < f; sx += stride) {
+                        int c = column(region, palette, ox * f + sx, oz * f + sz, false, shading == null);
                         if (c == 0) continue;
                         sumR += (c >> 16) & 255;
                         sumG += (c >> 8) & 255;
                         sumB += c & 255;
+                        if (levels != null) level += region.surfaceHeight((oz * f + sz) * Region.SIZE + ox * f + sx, palette);
                         count++;
                     }
                 }
                 if (count > 0) out[oz * n + ox] = 0xFF000000 | ((sumR / count) << 16) | ((sumG / count) << 8) | (sumB / count);
+                // Im Kleinen zählen Höhen gedämpft, sonst wird aus jedem Hügel ein Gebirge.
+                if (levels != null) levels[oz * n + ox] = count > 0 ? (short) Math.round(level / count / Math.sqrt(f)) : Short.MIN_VALUE;
             }
         }
+        if (shading != null) light(region, palette, out, levels, n, shading);
         return out;
     }
 
-    /** The composited colour of one column, with relief light; 0 where nothing is known. {@code blend}: average biome colours with the neighbours. */
-    private static int column(Region region, Palette palette, int x, int z, boolean blend) {
+    /** Beleuchtet das fertige Bild. In voller Auflösung mit den Nachbarkacheln, sonst wird der Rand fortgesetzt. */
+    private static void light(Region region, Palette palette, int[] out, short[] levels, int n, Shading shading) {
+        int margin = Light.margin(shading.length()), side = n + 2 * margin;
+        short[] grid = new short[side * side];
+        if (levels == null) {
+            short[][] tiles = new short[9][];
+            tiles[4] = heights(region, palette);
+            for (int i = 0; i < 9; i++) if (i != 4 && shading.around() != null) tiles[i] = shading.around().heights(i % 3 - 1, i / 3 - 1);
+            for (int z = -margin; z < n + margin; z++) {
+                for (int x = -margin; x < n + margin; x++) {
+                    short[] tile = tiles[(Math.floorDiv(z, n) + 1) * 3 + Math.floorDiv(x, n) + 1];
+                    grid[(z + margin) * side + x + margin] = tile == null ? Short.MIN_VALUE : tile[Math.floorMod(z, n) * n + Math.floorMod(x, n)];
+                }
+            }
+        } else {
+            for (int z = -margin; z < n + margin; z++) {
+                for (int x = -margin; x < n + margin; x++) {
+                    grid[(z + margin) * side + x + margin] = levels[Math.max(0, Math.min(n - 1, z)) * n + Math.max(0, Math.min(n - 1, x))];
+                }
+            }
+        }
+        Light light = new Light(grid, side, margin, shading.strength(), shading.length());
+        int scale = Region.SIZE / n;
+        for (int z = 0; z < n; z++) {
+            for (int x = 0; x < n; x++) {
+                int c = out[z * n + x], h = grid[(z + margin) * side + x + margin];
+                if (c == 0 || h == Short.MIN_VALUE) continue;
+                boolean water = water(region, palette, (z * scale + scale / 2) * Region.SIZE + x * scale + scale / 2);
+                light.at(x, z, h, water, false);
+                float l = light.light(0.5f, 0.5f, 0), s = light.shade(0.5f, 0.5f);
+                out[z * n + x] = 0xFF000000 | (clamp(((c >> 16) & 255) * Light.red(l, s)) << 16)
+                        | (clamp(((c >> 8) & 255) * Light.green(l, s)) << 8) | clamp((c & 255) * Light.blue(l, s));
+            }
+        }
+    }
+
+    /** Die Höhen aller Säulen einer Kachel, wie die Beleuchtung sie braucht. */
+    public static short[] heights(Region region, Palette palette) {
+        short[] out = new short[Region.CELLS];
+        for (int i = 0; i < Region.CELLS; i++) out[i] = (short) region.surfaceHeight(i, palette);
+        return out;
+    }
+
+    private static boolean water(Region region, Palette palette, int i) {
+        Palette.Entry top = region.paletteId[0][i] == 0 ? null : palette.get(region.paletteId[0][i]);
+        return top != null && top.isWater();
+    }
+
+    /**
+     * The composited colour of one column; 0 where nothing is known. {@code blend}: average biome colours with the neighbours.
+     * {@code relief}: das einfache Relief gleich mitrechnen (ohne Beleuchtung).
+     */
+    private static int column(Region region, Palette palette, int x, int z, boolean blend, boolean relief) {
         int i = z * Region.SIZE + x;
         if (!region.isKnown(i)) return 0;
         float cr = 0, cg = 0, cb = 0, ca = 0;
@@ -85,7 +152,7 @@ public final class Overview {
         boolean flat = false;
         if (region.paletteId[0][i] != 0) { Palette.Entry top = palette.get(region.paletteId[0][i]); flat = top != null && top.isWater(); }
         float light = 1f;
-        if (!flat && h0 != Short.MIN_VALUE) {
+        if (relief && !flat && h0 != Short.MIN_VALUE) {
             int hNorth = z > 0 ? region.surfaceHeight(i - Region.SIZE, palette) : h0;
             int hWest = x > 0 ? region.surfaceHeight(i - 1, palette) : h0;
             if (hNorth == Short.MIN_VALUE) hNorth = h0;

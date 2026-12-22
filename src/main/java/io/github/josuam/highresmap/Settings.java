@@ -52,6 +52,14 @@ public final class Settings {
     public static volatile int shadowStrength = DEFAULT_SHADOW_STRENGTH;
     /** Length of the shadows in percent (100 = 45 degrees). */
     public static volatile int shadowLength = DEFAULT_SHADOW_LENGTH;
+    /** Beleuchtung der Karte ({@code core/Light}); von Haus aus an. */
+    public static volatile boolean lighting = true;
+
+    /** Ob gerade beleuchtet gezeichnet wird. Ein späterer Mini-Modus schaltet hier immer ab. */
+    public static boolean lightingOn() { return lighting; }
+
+    /** Kennzeichen für alles, was das Aussehen eines Kartenbilds bestimmt: ändert es sich, wird neu gezeichnet. */
+    static int look() { return (lightingOn() ? 1_000_000 : 0) + shadowStrength * 1000 + shadowLength; }
     /** Below a ceiling (Nether): the ground is recorded from this height downwards. */
     public static volatile int netherY = DEFAULT_NETHER_Y;
     /** Below a ceiling: show the roof instead of the ground below the height. */
@@ -136,6 +144,7 @@ public final class Settings {
         network = Boolean.parseBoolean(p.getProperty("network"));
         messung = Boolean.parseBoolean(p.getProperty("messung"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
+        lighting = Boolean.parseBoolean(p.getProperty("lighting", "true"));
         presets.clear();
         presets.addAll(presetsOf(p));
     }
@@ -196,6 +205,7 @@ public final class Settings {
         p.setProperty("target", target);
         p.setProperty("hud", Boolean.toString(hud));
         p.setProperty("ageView", Boolean.toString(ageView));
+        p.setProperty("lighting", Boolean.toString(lighting));
         int[] s = selection;
         if (s != null) p.setProperty("selection", s[0] + "," + s[1] + "," + s[2] + "," + s[3]);
         for (int i = 0; i < presets.size(); i++) {
@@ -275,6 +285,7 @@ public final class Settings {
     /** Resolution, shadows and height; your name, selection and presets stay. */
     public static void resetToDefaults() {
         pixelsPerBlock = DEFAULT_PIXELS_PER_BLOCK;
+        lighting = true;
         shadowStrength = DEFAULT_SHADOW_STRENGTH;
         shadowLength = DEFAULT_SHADOW_LENGTH;
         netherY = DEFAULT_NETHER_Y;

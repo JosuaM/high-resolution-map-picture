@@ -68,9 +68,16 @@ if (findProperty('mapShareLine')) {
 
 // The game test plays in singleplayer, which the mod otherwise never shares.
 tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.test', 'true' }
+// -Poptik: statt des normalen Tests die Vorher-/Nachher-Bilder der Beleuchtung (test/OptikScene).
+if (hasProperty('optik')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.optik', 'true' }
+}
 // -Ptempo: statt des normalen Tests die Tempo-Messung mit großen Kartendaten (test/TempoScene).
 if (hasProperty('tempo')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.tempo', 'true' }
+    if (hasProperty('ohnelicht')) { // zum Vergleich: dieselbe Messung ohne Beleuchtung
+        tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.ohnelicht', 'true' }
+    }
 }
 // -PmapOnly together with -PmapShareLine: only the map in the game with the shared map of that test server (quick to look at).
 if (findProperty('mapOnly')) {

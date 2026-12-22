@@ -60,6 +60,10 @@ public final class Messung {
     private static final Ring scanQuick = new Ring();
     /** Der erstmalige Aufbau einer Palette-Information (Cache-Treffer zählen nicht). */
     private static final Ring paletteCompute = new Ring();
+    /** Wie lange das Zeichnen eines Kartenbilds den Spiel-Thread braucht. */
+    private static final Ring karteBild = new Ring();
+    /** Sichtbare Stellen des letzten Kartenbilds ganz ohne Bild, und solche ohne das scharfe Bild. */
+    private static volatile int karteLeer, karteUnscharf;
     /** Uploads to the graphics memory, per second (their count, not a time). */
     private static final Ring uploads = new Ring();
     /** Changed columns of the background sharing, per second. */
@@ -122,6 +126,16 @@ public final class Messung {
             latencyCount[kind] = Math.min(latencyCount[kind] + 1, STUECKE);
         }
     }
+
+    /** Ein Kartenbild war gezeichnet. */
+    public static void karte(long nanos, int leer, int unscharf) {
+        karteBild.add(nanos, now());
+        karteLeer = leer;
+        karteUnscharf = unscharf;
+    }
+
+    public static int karteLeer() { return karteLeer; }
+    public static int karteUnscharf() { return karteUnscharf; }
 
     /** One upload to the graphics memory happened. */
     public static void upload() {
@@ -228,6 +242,9 @@ public final class Messung {
             out.addProperty("stueck_" + name + "_p95_ms", w[1]);
             out.addProperty("stueck_" + name + "_max_ms", w[2]);
         }
+        long[] bild60 = karteBild.window(now, 60);
+        out.addProperty("karte_bild_avg_ms", bild60[2] == 0 ? -1 : ms(bild60[0] / Math.max(1, bild60[2])));
+        out.addProperty("karte_bild_max_ms", ms(bild60[1]));
         long[] up60 = uploads.window(now, 60);
         out.addProperty("uploads_min", up60[2]);
         out.addProperty("uploads_verworfen", discarded);
@@ -259,6 +276,8 @@ public final class Messung {
         double[] kachel = stueckWerte(KACHEL), detail = stueckWerte(DETAIL);
         lines.add("Kachel: " + (kachel[0] < 0 ? "–" : (int) kachel[0] + " ms (p95 " + (int) kachel[1] + ")")
                 + "  Detail: " + (detail[0] < 0 ? "–" : (int) detail[0] + " ms (p95 " + (int) detail[1] + ")"));
+        long[] bild60 = karteBild.window(now, 60);
+        lines.add("Kartenbild: " + (bild60[2] == 0 ? "–" : ms(bild60[0] / Math.max(1, bild60[2])) + " ms (max " + ms(bild60[1]) + "), leer " + karteLeer));
         long[] up60 = uploads.window(now, 60);
         lines.add("Uploads: " + up60[2] + "/min (verworfen " + discarded + ", gestrichen " + cancelled + ")");
         lines.add("Texturen: " + Math.round(texPixels * 4.0 / 1024 / 1024 * 10.0) / 10.0 + " MB (" + texEntries + "), Spitze "

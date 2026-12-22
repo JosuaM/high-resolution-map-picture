@@ -289,6 +289,8 @@ public final class MapScreen extends CompatScreen {
         String dimension = SharedMap.shown(viewed);
         if (!dimension.equals(listedLayer)) tick();
 
+        long started = System.nanoTime();
+        int blank = 0, coarse = 0;
         MapTextures.newFrame();
         MapTextures.pump(1_000_000L);
         double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
@@ -317,13 +319,15 @@ public final class MapScreen extends CompatScreen {
                     ? MapTextures.overview(dimension, r[0], r[1], pixels <= 2 || tex == null) : null;
             if (over != null) Compat.blit(g, over, sx0, sz0, sx1 - sx0, sz1 - sz0, MapTextures.OVERVIEW, MapTextures.OVERVIEW);
             if (tex == null) {
+                coarse++;
+                if (over == null) blank++;
                 if (over == null) g.fill(sx0, sz0, sx1, sz1, 0xFF1A2128);
                 continue;
             }
             Compat.blit(g, tex.id(), sx0, sz0, sx1 - sx0, sz1 - sz0, tex.size(), tex.size());
         }
 
-        drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
+        coarse += drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
         if (Settings.ageView) drawAges(g, viewed);
         drawTarget(g, viewed);
         drawLiveAreas(g, dimension);
@@ -357,6 +361,7 @@ public final class MapScreen extends CompatScreen {
         drawWidgets(g);
         drawTopBar(g, mx, my);
         if (edgeTooltip != null) GuiStyle.tooltip(g, font, edgeTooltip, mx + 8, my + 8, width, height);
+        Messung.karte(System.nanoTime() - started, blank, coarse);
     }
 
     /** Status and pointed-at coordinates as small dark overlays at the bottom; they no longer take map space away. */
@@ -407,13 +412,14 @@ public final class MapScreen extends CompatScreen {
      * Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures.
      * The resolution follows the screen pixels per block up to 128, so high-resolution resource packs stay sharp.
      */
-    private void drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
-        if (pixels < 1.5) return;
+    /** Liefert, wie viele sichtbare Stücke noch fehlen. */
+    private int drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
+        if (pixels < 1.5) return 0;
         int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
         int x1 = Math.floorDiv((int) Math.floor(left), side), x2 = Math.floorDiv((int) Math.floor(right), side);
         int z1 = Math.floorDiv((int) Math.floor(topEdge), side), z2 = Math.floorDiv((int) Math.floor(bottomEdge), side);
         // Far out the one-pixel tiles are the right picture already; thousands of small textures would only cost the game.
-        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 1024) return;
+        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 1024) return 0;
         List<int[]> pieces = new ArrayList<>();
         for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) pieces.add(new int[] {bx, bz});
         double viewX = (left + right) / 2 / side, viewZ = (topEdge + bottomEdge) / 2 / side;
@@ -422,14 +428,19 @@ public final class MapScreen extends CompatScreen {
             double db = distance(b[0] + 0.5 - viewX, b[1] + 0.5 - viewZ);
             return Double.compare(da, db);
         });
+        int missing = 0;
         for (int[] piece : pieces) {
             int bx = piece[0], bz = piece[1];
             Identifier id = MapTextures.detail(store, layer, bx, bz, px);
-            if (id == null) continue;
+            if (id == null) {
+                missing++;
+                continue;
+            }
             int sx0 = (int) Math.round(blockToScreenX(bx * (double) side)), sx1 = (int) Math.round(blockToScreenX((bx + 1) * (double) side));
             int sz0 = (int) Math.round(blockToScreenZ(bz * (double) side)), sz1 = (int) Math.round(blockToScreenZ((bz + 1) * (double) side));
             Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, side * px, side * px);
         }
+        return missing;
     }
 
     private static double distance(double dx, double dz) {

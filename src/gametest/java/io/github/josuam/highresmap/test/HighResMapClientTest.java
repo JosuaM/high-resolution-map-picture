@@ -25,6 +25,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext ctx) {
         if (System.getProperty("hrmp.mapOnly") != null) return;
+        if (System.getProperty("hrmp.tempo") != null) {
+            TempoScene.run(ctx);
+            return;
+        }
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
             var server = world.getServer();
             // A small scene: sand patch, pond, brick house, tree made of wood and leaves.
@@ -293,6 +297,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
 
     /** Fälle, die einmal schiefgingen, in einer eigenen Welt. */
     private static void checkRobustness(ClientGameTestContext ctx) {
+        checkWebp();
         // Die Karte schaute zuletzt weit weg und anderswo: in dieser Welt muss sie bei dir aufgehen.
         ctx.runOnClient(mc -> MapScreen.lookAt(100_000, 100_000, 1));
         try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
@@ -307,6 +312,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             double off = ctx.computeOnClient(mc -> Math.abs(MapScreen.center()[0] - mc.player.getX()));
             if (off > 1000) problems.add("The map opens at the place of another world, " + (int) off + " blocks away");
             ctx.setScreen(() -> null);
+            checkOverview(ctx); // braucht eine Welt: nur dann werden fertige Bilder im Takt übernommen
             checkRedrawAfterCancel(ctx, pos, problems);
             checkTextureLimit(ctx, problems);
             problems.forEach(problem -> System.out.println("[MapTest] PROBLEM: " + problem));
@@ -324,7 +330,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             method.setAccessible(true);
             Object store = HighResMapClient.store();
             String layer = HighResMapClient.viewedLayer();
-            int pieceX = Math.floorDiv(centerX, 32), pieceZ = Math.floorDiv(centerZ, 32);
+            int pieceX = Math.floorDiv(centerX, 128), pieceZ = Math.floorDiv(centerZ, 128);
             for (int dz = -radius; dz <= radius; dz++) {
                 for (int dx = -radius; dx <= radius; dx++) {
                     method.invoke(null, store, layer, pieceX + dx, pieceZ + dz, px);
@@ -337,7 +343,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
 
     /** Ein Stück, dessen Neuzeichnen gestrichen wurde (aus dem Bild geschoben), muss beim nächsten Ansehen doch neu werden. */
     private static void checkRedrawAfterCancel(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
-        int bx = Math.floorDiv(pos[0] + 6, 32), bz = Math.floorDiv(pos[1] - 7, 32), shadows = Settings.shadowStrength;
+        int bx = Math.floorDiv(pos[0] + 6, 128), bz = Math.floorDiv(pos[1] - 7, 128), shadows = Settings.shadowStrength;
         ctx.runOnClient(mc -> Settings.shadowStrength = 80);
         ctx.waitFor(mc -> pieceReady(bx, bz), 600);
         ctx.waitTicks(20);
@@ -432,6 +438,55 @@ public class HighResMapClientTest implements FabricClientGameTest {
         world.getServer().runCommand("setblock " + (pos[0] + 2) + " 201 " + (pos[1] + 2) + " minecraft:gold_block");
         ctx.waitFor(mc -> HighResMapClient.scannedChunks() > before, 600);
         world.getServer().runCommand("setblock " + (pos[0] + 2) + " 201 " + (pos[1] + 2) + " minecraft:air");
+    }
+
+    /** Die Übersichtsbilder der Webseite sind WebP: Java muss den mitgelieferten Leser kennen. */
+    private static void checkWebp() {
+        try (var in = HighResMapClientTest.class.getResourceAsStream("/hrmp-test/uebersicht.webp")) {
+            var image = javax.imageio.ImageIO.read(in);
+            if (image == null || image.getWidth() != 64) throw new AssertionError("WebP pictures cannot be read");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Der ganze Weg eines Übersichtsbilds: entpacken, verkleinert ablegen, als Textur bereitstellen; dann aus der Ablage. */
+    private static void checkOverview(ClientGameTestContext ctx) {
+        try {
+            var folder = java.nio.file.Files.createTempDirectory("hrmp-overview");
+            var file = folder.resolve("0_0.test.bin");
+            try (var in = HighResMapClientTest.class.getResourceAsStream("/hrmp-test/uebersicht.webp")) {
+                java.nio.file.Files.copy(in, file);
+            }
+            var owner = Class.forName("io.github.josuam.highresmap.SharedMap");
+            var source = owner.getDeclaredField("overviewForTest");
+            source.setAccessible(true);
+            var textures = Class.forName("io.github.josuam.highresmap.MapTextures");
+            var overview = textures.getDeclaredMethod("overview", String.class, int.class, int.class, boolean.class);
+            overview.setAccessible(true);
+            source.set(null, file);
+            for (int round = 1; round <= 2; round++) {
+                int layer = round;
+                Object[] shown = new Object[1];
+                for (int tick = 0; tick < 100 && shown[0] == null; tick++) {
+                    ctx.runOnClient(mc -> {
+                        try {
+                            shown[0] = overview.invoke(null, "test" + layer, 0, 0, true);
+                        } catch (ReflectiveOperationException e) {
+                            throw new AssertionError(e);
+                        }
+                    });
+                    ctx.waitTicks(1);
+                }
+                if (shown[0] == null) throw new AssertionError("The overview picture never appeared (round " + round + ")");
+                if (!java.nio.file.Files.isRegularFile(folder.resolve("0_0.test.bin.small"))) throw new AssertionError("The small overview was not kept");
+                // Zweite Runde: die Quelle ist jetzt unlesbar, es darf nur noch die abgelegte Fassung gebraucht werden.
+                java.nio.file.Files.write(file, new byte[] {0});
+            }
+            source.set(null, null);
+        } catch (IOException | ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     // ----- Blick ins Innere (die geprüften Teile sind nicht öffentlich) ---------------------------------------------------------

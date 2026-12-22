@@ -17,6 +17,7 @@ public final class SelfTest {
         io.github.josuam.highresmap.share.core.SelfTest.main(args);
         Path folder = Path.of(args.length > 0 ? args[0] : "selftest");
         Files.createDirectories(folder);
+        keptImagesAndShownTiles(folder);
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();
@@ -139,8 +140,20 @@ public final class SelfTest {
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
             biome.set(Region.index(x, z), new short[] {0, 0, (short) grass}, new short[] {0, 0, 64}, new int[] {0xFFFFFF, 0xFFFFFF, x < 8 ? 0x000000 : 0x707070});
         }
-        java.util.function.BiFunction<Integer, Integer, Region> only = (x, z) -> x >= 0 && z >= 0 && x < 16 && z < 16 ? biome : null;
+        Tints.Tiles only = (x, z) -> x >= 0 && z >= 0 && x < 16 && z < 16 ? biome : null;
         if (Tints.blended(only, biome, 0, 4, 2) != 0 || Tints.blended(only, biome, 8, 4, 2) != 0x404040) throw new IllegalStateException("Blending wrong");
+        // Der schnelle Weg innerhalb der eigenen Kachel mischt wie der allgemeine über die Nachbarsuche.
+        Region mixed = new Region(0, 0);
+        java.util.Random mix = new java.util.Random(7);
+        for (int z = 90; z < 130; z++) for (int x = 90; x < 130; x++) {
+            mixed.set(Region.index(x, z), new short[] {0, 0, (short) (mix.nextBoolean() ? grass : 0)}, new short[] {0, 0, 64}, new int[] {0, 0, mix.nextInt(0xFFFFFF)});
+        }
+        for (int z = 100; z < 120; z++) for (int x = 100; x < 120; x++) {
+            // Dieselbe Säule, einmal als eigene Kachel und einmal als fremde Stelle: dann läuft die Nachbarsuche.
+            if (Tints.blended((a, b) -> mixed, mixed, x, z, 2) != Tints.blended((a, b) -> mixed, mixed, x + 7 * Region.SIZE, z, 2)) {
+                throw new IllegalStateException("Fast blending differs at " + x + " " + z);
+            }
+        }
         // Chunk times: known chunks of an older map get the age of their tile; a new look is remembered.
         Files.deleteIfExists(reloaded.root().resolve(MapStore.folderName("minecraft:overworld")).resolve("t.0.0.bin")); // from an earlier run
         ChunkTimes times = new ChunkTimes(reloaded);
@@ -275,6 +288,60 @@ public final class SelfTest {
     }
 
     /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
+    /** Abgelegte Kartenbilder gelten nur für genau den Stand der Dateien; zum Zeichnen gelesene Kacheln werden geteilt. */
+    private static void keptImagesAndShownTiles(Path folder) throws Exception {
+        if (Files.isDirectory(folder.resolve("kept"))) { // Reste eines früheren Laufs
+            try (var old = Files.walk(folder.resolve("kept"))) {
+                for (Path p : old.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(p);
+            }
+        }
+        MapStore store = new MapStore(folder.resolve("kept"), 8);
+        String dim = "minecraft_overworld", both = dim + MapStore.SHARED;
+        short stone = (short) store.palette.idFor("minecraft/block/stone", Palette.OPAQUE, 0xFF808080, "stone");
+        Region region = new Region(0, 0);
+        region.set(0, new short[] {0, 0, stone}, new short[] {0, 0, 64}, new int[] {0, 0, 0xFFFFFF});
+        store.keep(dim, region);
+        MapStore fresh = new MapStore(folder.resolve("kept"), 8);
+        long stamp = fresh.fileStamp(dim, 0, 0);
+        if (stamp == 0 || fresh.fileStamp(dim, 5, 5) != 0 || fresh.fileStamp(both, 0, 0) == 0 || fresh.fileStamp(both, 0, 0) == stamp) {
+            throw new IllegalStateException("File stamps wrong");
+        }
+        Path image = fresh.imageFile(dim, 0, 0, 4);
+        int[] pixels = new int[128 * 128];
+        for (int i = 0; i < pixels.length; i++) pixels[i] = 0xFF000000 | i;
+        ImageCache.write(image, stamp, 128, pixels);
+        if (!java.util.Arrays.equals(ImageCache.read(image, stamp, 128), pixels)) throw new IllegalStateException("Kept image differs");
+        if (ImageCache.read(image, stamp + 1, 128) != null || ImageCache.read(image, stamp, 256) != null) {
+            throw new IllegalStateException("An outdated kept image was used");
+        }
+        Files.write(image, new byte[] {1, 2, 3});
+        if (ImageCache.read(image, stamp, 128) != null) throw new IllegalStateException("A damaged kept image was used");
+        // Zum Zeichnen: dieselbe Kachel nur einmal, eine geänderte Datei neu, für „+shared“ zusammengelegt.
+        Region shown = fresh.viewRegion(dim, 0, 0);
+        if (shown != fresh.viewRegion(dim, 0, 0)) throw new IllegalStateException("The shown tile was read twice");
+        Region combined = fresh.viewRegion(both, 0, 0);
+        if (combined != fresh.viewRegion(both, 0, 0)) throw new IllegalStateException("The combined tile was built twice");
+        Region other = new Region(0, 0);
+        other.set(1, new short[] {0, 0, stone}, new short[] {0, 0, 70}, new int[] {0, 0, 0xFFFFFF});
+        other.write(folder.resolve("kept").resolve(MapStore.sharedLayer(dim)).resolve("r.0.0.hrm"));
+        Region after = fresh.viewRegion(both, 0, 0);
+        if (after == combined || !after.isKnown(1) || !after.isKnown(0)) throw new IllegalStateException("A new shared tile did not show");
+        // Sieht ein Eintrag der Farbtabelle anders aus, gelten alte Bilder nicht mehr, auch nach einem Neustart.
+        long before = fresh.fileStamp(dim, 0, 0);
+        fresh.palette.replace(stone, "minecraft/block/stone", Palette.OPAQUE, 0xFF808080);
+        if (fresh.fileStamp(dim, 0, 0) != before) throw new IllegalStateException("An unchanged colour dropped the images");
+        fresh.palette.replace(stone, "minecraft/block/stone", Palette.OPAQUE, 0xFF707070);
+        if (fresh.fileStamp(dim, 0, 0) == before) throw new IllegalStateException("A changed colour keeps the old images");
+        if (new MapStore(folder.resolve("kept"), 8).fileStamp(dim, 0, 0) != fresh.fileStamp(dim, 0, 0)) {
+            throw new IllegalStateException("The colour revision is not kept");
+        }
+        // Ungeschriebene Änderungen im Speicher: kein abgelegtes Bild darf gelten.
+        Region held = fresh.region(dim, 0, 0, false);
+        held.set(2, new short[] {0, 0, stone}, new short[] {0, 0, 65}, new int[] {0, 0, 0xFFFFFF});
+        if (fresh.fileStamp(dim, 0, 0) != 0 || fresh.fileStamp(both, 0, 0) != 0) throw new IllegalStateException("Unsaved changes are ignored");
+        if (!fresh.viewRegion(both, 0, 0).isKnown(2)) throw new IllegalStateException("A recorded column does not show");
+    }
+
     /** Die Zahlen der Messanzeige sind, was ihre Namen sagen: je Minute heißt über die letzte Minute gezählt. */
     private static void measures() {
         for (int i = 0; i < 120; i++) io.github.josuam.highresmap.Messung.scanChunk(1_000_000L);

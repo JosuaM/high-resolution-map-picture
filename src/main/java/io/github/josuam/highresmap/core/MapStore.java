@@ -25,6 +25,17 @@ public final class MapStore {
     public final Palette palette;
     private final int maxTiles;
     private final Map<String, Region> cache = new LinkedHashMap<>(32, 0.75f, true);
+    /** So viele nur zum Zeichnen gelesene Kacheln (je rund 6 MB) teilen sich die Rechenfäden. */
+    private static final int VIEW_TILES = 12;
+    private static final class Viewed {
+        long stamp;
+        Region region;
+        boolean read;
+    }
+    private final Map<String, Viewed> viewed = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Viewed> eldest) { return size() > VIEW_TILES; }
+    };
 
     public MapStore(Path root, int maxTiles) throws IOException {
         this.root = root;
@@ -68,8 +79,10 @@ public final class MapStore {
         return out;
     }
 
+    private static final Pattern UNSAFE = Pattern.compile("[^A-Za-z0-9_.-]");
+
     /** Turns a dimension name like {@code minecraft:overworld} into a folder name. */
-    public static String folderName(String dimension) { return dimension.replaceAll("[^A-Za-z0-9_.-]", "_"); }
+    public static String folderName(String dimension) { return UNSAFE.matcher(dimension).replaceAll("_"); }
 
     /** All layers that have recorded tiles, on disk or in memory. */
     public List<String> layers() {
@@ -168,6 +181,72 @@ public final class MapStore {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    /**
+     * Wie {@link #readRegion}, aber für die Kartenansicht: gelesene (und für „+shared“ zusammengelegte) Kacheln bleiben in einem
+     * kleinen Zwischenlager, das alle Rechenfäden teilen. Sonst liest beim Schieben jeder Faden dieselben Dateien und legt je
+     * Kachel 6 MB neu an, was das Spiel in Aufräumpausen treibt. Nur lesen, nie hineinschreiben.
+     */
+    public Region viewRegion(String dim, int rx, int rz) {
+        boolean both = dim.endsWith(SHARED);
+        if (!both) {
+            Region held = cachedRegion(dim, rx, rz);
+            if (held != null) return held;
+        }
+        Viewed v;
+        synchronized (viewed) { v = viewed.computeIfAbsent(key(both ? sharedTag + dim : dim, rx, rz), k -> new Viewed()); }
+        synchronized (v) { // zwei Fäden, die dieselbe Kachel wollen, lesen sie nur einmal
+            long stamp = stamp(dim, rx, rz, true);
+            if (!v.read || v.stamp != stamp) {
+                v.region = readRegion(dim, rx, rz);
+                v.stamp = stamp;
+                v.read = true;
+            }
+            return v.region;
+        }
+    }
+
+    /**
+     * Kennzeichen des Stands einer Kachel auf der Platte, für abgelegte Bilder; über einen Neustart gleich. {@code 0}: es gibt
+     * keine Datei, oder im Speicher liegen Änderungen, die noch nicht geschrieben sind, dann darf kein abgelegtes Bild gelten.
+     */
+    public long fileStamp(String dim, int rx, int rz) {
+        return stamp(dim, rx, rz, false);
+    }
+
+    /** {@code memory}: auch Kacheln im Speicher zählen mit (ihr Änderungszähler), sonst nur unveränderte Dateien. */
+    private long stamp(String dim, int rx, int rz, boolean memory) {
+        if (dim.endsWith(SHARED)) {
+            long a = stamp(own(dim), rx, rz, memory), b = stamp(sharedLayer(own(dim)), rx, rz, memory);
+            if (!memory) {
+                if (a == 0 && dirty(own(dim), rx, rz) || b == 0 && dirty(sharedLayer(own(dim)), rx, rz)) return 0;
+                if (a == 0 && b == 0) return 0;
+            }
+            return a * 1_000_003 + b + sharedLayer(own(dim)).hashCode();
+        }
+        Region held = cachedRegion(dim, rx, rz);
+        if (held != null) {
+            if (memory) return System.identityHashCode(held) * 1_000_003L + held.version + 1;
+            if (held.dirty) return 0;
+        }
+        try {
+            var file = Files.readAttributes(tileFile(dim, rx, rz), java.nio.file.attribute.BasicFileAttributes.class);
+            long stamp = (file.lastModifiedTime().to(java.util.concurrent.TimeUnit.NANOSECONDS) * 31 + file.size()) * 31 + palette.revision();
+            return stamp == 0 ? 1 : stamp;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    private boolean dirty(String dim, int rx, int rz) {
+        Region held = cachedRegion(dim, rx, rz);
+        return held != null && held.dirty;
+    }
+
+    /** Wo das fertige Bild einer Kachel in einer Vergröberung liegt. */
+    public Path imageFile(String dim, int rx, int rz, int lod) {
+        return root.resolve("images").resolve(folderName(dim)).resolve("r." + rx + "." + rz + "." + lod + ".img");
     }
 
     /** Whether there is a file for the tile (it may still be unreadable). Tells a missing tile from a read that failed. */

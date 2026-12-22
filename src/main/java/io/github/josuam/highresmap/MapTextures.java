@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.core.ImageCache;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.Textures;
 import io.github.josuam.highresmap.core.MapStore;
@@ -31,7 +32,7 @@ import net.minecraft.resources.Identifier;
  */
 final class MapTextures {
     private static final long MAX_PIXELS = 32L << 20;
-    /** Side of a small detailed piece in blocks. High-resolution pieces cover fewer blocks, so one texture stays at most about 1024 × 1024 pixels. */
+    /** Side of a detailed piece in blocks from 8 pixels per block on; see {@link #pieceBlocks}. */
     private static final int PIECE = 32;
     /** Computing threads: the tiles of a view no longer wait for each other. */
     private static final int THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
@@ -40,8 +41,12 @@ final class MapTextures {
     static int pieceBlocks(int px) {
         if (px >= 128) return 8;
         if (px >= 64) return 16;
-        return PIECE;
+        if (px >= 8) return PIECE;
+        // Weit herausgezoomt: größere Stücke. Sonst liegen hunderte winzige Texturen im Bild, jede mit eigenem Zeichenaufruf.
+        return px >= 4 ? 2 * PIECE : 4 * PIECE;
     }
+    /** Ein Bild, das nur wegen neuer Blöcke veraltet ist, wird höchstens so oft neu gezeichnet (Felder, Wasser, Live-Änderungen). */
+    private static final long REDRAW_PAUSE = 1_500_000_000L;
     /** Side of an overview image in pixels (the website's picture has 1024; it is shown far out only). */
     static final int OVERVIEW = 256;
 
@@ -57,8 +62,12 @@ final class MapTextures {
         int version = -1;
         boolean loading;
         boolean empty;
-        /** The tile was filled from outside: draw it again, even if the store no longer holds it in memory. */
+        /** Gestrichen oder verworfen: bei der nächsten Anforderung sofort neu zeichnen. */
         boolean stale;
+        /** The tile was filled from outside: draw it again (after {@link #REDRAW_PAUSE}), even if the store no longer holds it in memory. */
+        boolean changed;
+        /** Wann das Zeichnen zuletzt begann. */
+        long computedAt;
         int size;
         /** The shadow settings a detailed piece was drawn with. */
         int shadows;
@@ -165,10 +174,23 @@ final class MapTextures {
             int x = key.px() == 0 ? key.rx() : Math.floorDiv(key.rx(), Region.SIZE / side);
             int z = key.px() == 0 ? key.rz() : Math.floorDiv(key.rz(), Region.SIZE / side);
             if (x != rx || z != rz) return;
-            e.stale = true;
+            e.changed = true;
             e.empty = false;
             e.failedReads = 0;
         }));
+    }
+
+    /**
+     * Die Mod bringt den WebP-Leser für die Übersichtsbilder der Webseite mit, aber Java sucht von selbst nur in seinen eigenen
+     * Bibliotheken: ohne diese Anmeldung bliebe jedes Übersichtsbild unlesbar.
+     */
+    static void registerImageReaders() {
+        try {
+            var reader = Class.forName("com.twelvemonkeys.imageio.plugins.webp.WebPImageReaderSpi").getDeclaredConstructor().newInstance();
+            javax.imageio.spi.IIORegistry.getDefaultInstance().registerServiceProvider(reader);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            HighResMapClient.LOG.warn("Could not register the WebP reader", e);
+        }
     }
 
     /** Releases everything (on world change). Runs on the game thread, or is moved there. */
@@ -307,11 +329,13 @@ final class MapTextures {
     private static boolean prepare(MapStore store, Key key, Entry e) {
         int current = store.cachedVersion(key.dimension(), key.rx(), key.rz());
         if (e.empty && current >= 0) e.empty = false; // the tile exists by now
-        boolean outdated = current >= 0 && current != e.version;
+        long now = System.nanoTime();
+        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE;
         if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return false;
         e.loading = true;
         e.stale = false;
-        e.requestedAt = System.nanoTime();
+        e.changed = false;
+        e.computedAt = e.requestedAt = now;
         return true;
     }
 
@@ -326,6 +350,21 @@ final class MapTextures {
             if (!warm && !visible(key)) {
                 cancelCompute(mc, e);
                 return;
+            }
+            int size = Region.SIZE / key.lod();
+            // Zuerst das abgelegte Bild: gleicher Stand der Kacheldateien, dann ist nichts zu rechnen.
+            int held = Math.max(0, store.cachedVersion(key.dimension(), key.rx(), key.rz()));
+            long stamp = store.fileStamp(key.dimension(), key.rx(), key.rz());
+            Path cached = store.imageFile(key.dimension(), key.rx(), key.rz(), key.lod());
+            if (stamp != 0) {
+                int[] image = ImageCache.read(cached, stamp, size);
+                if (image != null) {
+                    (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
+                        upload(mc, key, e, image, size, held, gen, warm);
+                        e.loading = false;
+                    });
+                    return;
+                }
             }
             Region region = store.readRegion(key.dimension(), key.rx(), key.rz());
             if (region == null) {
@@ -343,11 +382,18 @@ final class MapTextures {
             }
             int version = region.version;
             int[] image = Overview.colors(region, store.palette, key.lod());
-            int size = Region.SIZE / key.lod();
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                 upload(mc, key, e, image, size, version, gen, warm);
                 e.loading = false;
             });
+            // Erst nach dem Einreihen ablegen, und nur, wenn sich die Dateien beim Zeichnen nicht geändert haben.
+            if (stamp != 0 && stamp == store.fileStamp(key.dimension(), key.rx(), key.rz())) {
+                try {
+                    ImageCache.write(cached, stamp, size, image);
+                } catch (IOException ex) {
+                    HighResMapClient.LOG.warn("Could not keep the map image", ex);
+                }
+            }
         } catch (RuntimeException ex) {
             HighResMapClient.LOG.warn("Could not compute map image", ex);
             mc.execute(() -> e.loading = false);
@@ -378,11 +424,22 @@ final class MapTextures {
                         cancelCompute(mc, e);
                         return;
                     }
-                    int[] image = overviewImage(file);
+                    // Das Entpacken der 1024er-WebP dauert spürbar: die verkleinerte Fassung liegt daneben. Der Dateiname nennt den
+                    // Stand, und beim nächsten Stand räumt die Gemeinschaftskarte beide weg.
+                    Path small = file.resolveSibling(file.getFileName() + ".small");
+                    int[] held = ImageCache.read(small, 1, OVERVIEW);
+                    int[] image = held != null ? held : overviewImage(file);
                     UPLOADS.add(() -> {
                         uploadOverview(mc, key, e, image, file, gen);
                         e.loading = false;
                     });
+                    if (held == null) {
+                        try {
+                            ImageCache.write(small, 1, OVERVIEW, image);
+                        } catch (IOException ex) {
+                            HighResMapClient.LOG.warn("Could not keep the map overview", ex);
+                        }
+                    }
                 } catch (RuntimeException ex) {
                     HighResMapClient.LOG.warn("Could not read map overview", ex);
                     e.retryAt = System.currentTimeMillis() + 10_000;
@@ -445,12 +502,15 @@ final class MapTextures {
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
         int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = shadow * 1000 + shadowLength;
-        boolean outdated = current >= 0 && current != e.version || e.id != null && e.shadows != shadows;
+        long now = System.nanoTime();
+        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
+                || e.id != null && e.shadows != shadows;
         if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
             e.loading = true;
             e.stale = false;
+            e.changed = false;
             e.shadows = shadows;
-            e.requestedAt = System.nanoTime();
+            e.computedAt = e.requestedAt = now;
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {

@@ -113,11 +113,14 @@ public final class SharedMap {
      */
     static Path overview(String layer, int rx, int rz) {
         Session s = session;
-        if (s == null) return null;
+        if (s == null) return overviewForTest;
         String own = layer.endsWith(MapStore.SHARED) ? layer.substring(0, layer.length() - MapStore.SHARED.length()) : layer;
         String dimension = s.serverDim(own);
         return dimension == null ? null : s.overviews.get(dimension + "/" + rx + "_" + rz);
     }
+
+    /** Nur für den Spieltest: ein Übersichtsbild ohne Verbindung zum Kartenserver. */
+    private static volatile Path overviewForTest;
 
     static List<Player> players() {
         Session s = session;

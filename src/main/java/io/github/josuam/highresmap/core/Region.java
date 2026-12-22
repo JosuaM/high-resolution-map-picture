@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -94,13 +95,17 @@ public final class Region {
     private void writeFile(Path target) throws IOException {
         Files.createDirectories(target.getParent());
         Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new DeflaterOutputStream(Files.newOutputStream(temp)), 1 << 16))) {
+        // Leichte Verdichtung: geschrieben wird oft (Aufnahme, Gemeinschaftskarte), die Standardstufe brauchte je Kachel 110 ms.
+        Deflater deflater = new Deflater(3);
+        try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(new DeflaterOutputStream(Files.newOutputStream(temp), deflater), 1 << 16))) {
             out.writeInt(MAGIC);
             out.writeInt(rx);
             out.writeInt(rz);
             for (int l = 0; l < LAYERS; l++) writeShorts(out, paletteId[l]);
             for (int l = 0; l < LAYERS; l++) writeShorts(out, height[l]);
             for (int l = 0; l < LAYERS; l++) writeInts(out, tint[l]);
+        } finally {
+            deflater.end();
         }
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
     }

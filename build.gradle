@@ -26,6 +26,8 @@ dependencies {
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${apiVersion}"
     // Reiner Java-WebP-Leser für die Übersichtsbilder der Webseite (hd/daten/<dim>/u/*.webp).
+    // „implementation“, damit er auch beim Entwickeln und im Spieltest da ist; „include“ legt ihn in die JAR.
+    implementation "com.twelvemonkeys.imageio:imageio-webp:3.15.3"
     include "com.twelvemonkeys.imageio:imageio-webp:3.15.3"
     include "com.twelvemonkeys.imageio:imageio-core:3.15.3"
     include "com.twelvemonkeys.imageio:imageio-metadata:3.15.3"
@@ -66,6 +68,10 @@ if (findProperty('mapShareLine')) {
 
 // The game test plays in singleplayer, which the mod otherwise never shares.
 tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.test', 'true' }
+// -Ptempo: statt des normalen Tests die Tempo-Messung mit großen Kartendaten (test/TempoScene).
+if (hasProperty('tempo')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.tempo', 'true' }
+}
 // -PmapOnly together with -PmapShareLine: only the map in the game with the shared map of that test server (quick to look at).
 if (findProperty('mapOnly')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.mapOnly', 'true' }

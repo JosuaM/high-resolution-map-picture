@@ -56,8 +56,9 @@ public final class Overview {
             Palette.Entry entry = palette.get(id);
             if (entry == null) continue;
             int avg = entry.average();
-            int tint = blend ? Tints.blended((bx, bz) -> bx >= 0 && bz >= 0 && bx < Region.SIZE && bz < Region.SIZE ? region : null, region, x, z, layer)
-                    : region.tint[layer][i];
+            // Blockstellen der Welt, damit die Mischung ihre Kachel erkennt; über den Rand hinaus wird nicht gemischt.
+            int tint = blend ? Tints.blended((bx, bz) -> Math.floorDiv(bx, Region.SIZE) == region.rx && Math.floorDiv(bz, Region.SIZE) == region.rz ? region : null,
+                    region, region.rx * Region.SIZE + x, region.rz * Region.SIZE + z, layer) : region.tint[layer][i];
             float qr = ((avg >> 16) & 255) * ((tint >> 16) & 255) / 255f;
             float qg = ((avg >> 8) & 255) * ((tint >> 8) & 255) / 255f;
             float qb = (avg & 255) * (tint & 255) / 255f;

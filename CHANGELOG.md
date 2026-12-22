@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.24.0
+**Fehlerbehebung**
+
+- Die Karte ist beim Öffnen schneller da: fertige Kartenbilder werden auf der Festplatte gemerkt.
+- Die Übersichtsbilder der Gemeinschaftskarte erscheinen jetzt wirklich, noch während die Kacheln geladen werden.
+- Weniger Ruckeln beim Verschieben: die Karte braucht deutlich weniger Speicher und Zeichenaufrufe.
+- Die Gemeinschaftskarte und deine Aufnahme speichern Kacheln viel schneller.
+
 ## 0.23.0
 **Fehlerbehebung**
 

@@ -229,15 +229,10 @@ public final class ImageRenderer {
         int height(int x, int z);
     }
 
-    /** Draws a square of {@code blocks} × {@code blocks} with its own tiles, kept for the next piece. One thread only. */
+    /** Draws a square of {@code blocks} × {@code blocks}; the tiles come from the store's shared cache. */
     public static final class Piece {
         private final MapStore store;
         private final Textures textures;
-        private final Map<String, Region> tiles = new java.util.LinkedHashMap<>(8, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Region> eldest) { return size() > 6; }
-        };
-
         public Piece(MapStore store) {
             this(store, new Textures(store));
         }
@@ -246,17 +241,6 @@ public final class ImageRenderer {
         public Piece(MapStore store, Textures textures) {
             this.store = store;
             this.textures = textures;
-        }
-
-        private Region tile(String layer, int rx, int rz) {
-            String key = layer + "/" + rx + "/" + rz;
-            Region r = tiles.get(key);
-            if (r == null || r.version != Math.max(0, store.cachedVersion(layer, rx, rz))) {
-                r = store.readRegion(layer, rx, rz);
-                if (r == null) tiles.remove(key);
-                else tiles.put(key, r);
-            }
-            return r;
         }
 
         /** ARGB pixels, {@code blocks * px} wide and high, looking the same as an exported picture. */
@@ -269,7 +253,7 @@ public final class ImageRenderer {
             Map<Long, Region> near = new HashMap<>();
             for (int rz = Math.floorDiv(z0 - MAX_SHADOW_REACH, Region.SIZE); rz <= Math.floorDiv(z0 + blocks, Region.SIZE); rz++) {
                 for (int rx = Math.floorDiv(x0 - MAX_SHADOW_REACH, Region.SIZE); rx <= Math.floorDiv(x0 + blocks, Region.SIZE); rx++) {
-                    Region r = tile(layer, rx, rz);
+                    Region r = store.viewRegion(layer, rx, rz);
                     if (r != null) near.put(((long) rx << 32) ^ (rz & 0xFFFFFFFFL), r);
                 }
             }

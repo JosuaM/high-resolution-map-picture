@@ -35,9 +35,19 @@ public final class Palette {
     private final Map<String, Integer> ids = new HashMap<>();
     /** A line could not be written: the file no longer matches the ids and is written again as a whole, never appended to. */
     private boolean unsaved;
+    /** Steigt, wenn ein vorhandener Eintrag anders aussieht: abgelegte Kartenbilder gelten dann nicht mehr. */
+    private volatile int revision;
 
     public Palette(Path file) throws IOException {
         this.file = file;
+        Path changed = revisionFile();
+        if (Files.isRegularFile(changed)) {
+            try {
+                revision = Integer.parseInt(Files.readString(changed).trim());
+            } catch (NumberFormatException damaged) {
+                revision = (int) Files.getLastModifiedTime(changed).toMillis(); // irgendein neuer Wert genügt
+            }
+        }
         entries.add(null); // id 0 = empty
         if (Files.isRegularFile(file)) {
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
@@ -115,7 +125,15 @@ public final class Palette {
         ids.putIfAbsent(key(texture, flags), id);
         unsaved = true; // if this write fails, a later one repeats it
         writeAll();
+        if (!old.texture.equals(texture) || old.flags != flags || old.average != average) {
+            revision++;
+            Files.writeString(revisionFile(), Integer.toString(revision));
+        }
     }
+
+    public int revision() { return revision; }
+
+    private Path revisionFile() { return file.resolveSibling("palette.revision"); }
 
     public Entry get(int id) {
         return id > 0 && id < entries.size() ? entries.get(id) : null;

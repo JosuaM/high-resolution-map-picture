@@ -83,6 +83,7 @@ public final class HighResMapClient implements ClientModInitializer {
     public void onInitializeClient() {
         PaletteBuilder.warmUp();
         Settings.load();
+        MapTextures.registerImageReaders();
         ShareClient.init();
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "map"));
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.high_resolution_map_picture.open", InputConstants.KEY_K, category));

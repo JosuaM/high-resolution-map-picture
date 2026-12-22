@@ -115,6 +115,7 @@ final class ChunkScanner {
      */
     void tick(Minecraft mc, ClientLevel level) {
         if (mc.player == null) return;
+        long tickStart = System.nanoTime();
         ticks++;
         ChunkPos here = mc.player.chunkPosition();
         boolean listDone = refreshPos >= refreshList.size();
@@ -141,6 +142,7 @@ final class ChunkScanner {
         while (System.nanoTime() < end && refreshPos < refreshList.size()) {
             safeRead(mc, level, refreshList.get(refreshPos++), false);
         }
+        Messung.scanTick(System.nanoTime() - tickStart);
     }
 
     /** An error in one chunk must never crash the game tick (and with it the game). */
@@ -173,6 +175,7 @@ final class ChunkScanner {
     }
 
     private void readChunk(Minecraft mc, ClientLevel level, ChunkPos p, boolean fresh) {
+        long chunkStart = System.nanoTime();
         ChunkAccess access = level.getChunk(p.x(), p.z(), ChunkStatus.FULL, false);
         if (!(access instanceof LevelChunk chunk)) return;
         int minY = level.getMinY();
@@ -197,6 +200,7 @@ final class ChunkScanner {
         if (surrounded) untinted.remove(p.pack());
         else if (recompute) untinted.add(p.pack());
         if (read) scanned++;
+        Messung.scanChunk(System.nanoTime() - chunkStart);
     }
 
     private static boolean surrounded(ClientLevel level, ChunkPos p) {

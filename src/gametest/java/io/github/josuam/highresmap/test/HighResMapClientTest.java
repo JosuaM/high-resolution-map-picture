@@ -232,6 +232,23 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
         }
         checkLobby(ctx);
+        writeMesslatte(ctx);
+    }
+
+    /**
+     * The measuring milestone in numbers: prints every value of {@link Messung#bericht()} into the log and writes them as
+     * {@code messlatte.json} next to the screenshots, so a run can be compared with the next one.
+     */
+    private static void writeMesslatte(ClientGameTestContext ctx) {
+        var report = ctx.computeOnClient(mc -> io.github.josuam.highresmap.Messung.bericht());
+        for (String key : report.keySet()) System.out.println("[Messung] " + key + " = " + report.get(key).getAsString());
+        Path out = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("messlatte.json");
+        try {
+            Files.writeString(out, new com.google.gson.GsonBuilder().setPrettyPrinting().create().toJson(report));
+            System.out.println("[Messung] written to " + out.toAbsolutePath());
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
     }
 
     /** Two different worlds behind the same server address (an island and its lobby) get a map each. */

@@ -882,6 +882,7 @@ public final class ShareClient {
                 HighResMapClient.LOG.info("Sent {} changed column(s), {} ms after the change", columns, millis);
                 Minecraft.getInstance().execute(() -> {
                     if (sender != self[0]) return;
+                    io.github.josuam.highresmap.Messung.sync(columns, millis);
                     if (millis >= 0) {
                         lastMillis = millis;
                     }
@@ -907,6 +908,7 @@ public final class ShareClient {
         sender = self[0];
         ChangeWatcher.watch(outbox, here);
         tempo();
+        io.github.josuam.highresmap.Messung.connecting();
         sender.start();
     }
 
@@ -943,7 +945,10 @@ public final class ShareClient {
         Diagnostics.note(now.name());
         HighResMapClient.LOG.info("Map sharing: {} ({})", now, detail);
         switch (now) {
-            case CONNECTED -> positionNotice();
+            case CONNECTED -> {
+                io.github.josuam.highresmap.Messung.connected();
+                positionNotice();
+            }
             case CONNECTING, UNREACHABLE, MAP_FULL, REFUSED_DATA, NO_CERTIFICATE, CERTIFICATE_EXPIRED, TOO_MANY -> {}
             case AREAS_CHANGED -> {
                 stop();

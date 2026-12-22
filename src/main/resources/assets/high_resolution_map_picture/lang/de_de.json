@@ -256,5 +256,7 @@
   "high_resolution_map_picture.help.position": "/map position on/off – Standort öffentlich zeigen.",
   "high_resolution_map_picture.help.all_team": "/map team – Karte verwalten (Besitzer und Team)",
   "high_resolution_map_picture.help.all_admin": "/map lobby set [Karte] – Admin: Lobby setzen",
-  "high_resolution_map_picture.share.join.true.position_off": "Karte verbunden · Standort aus (/map position on)"
+  "high_resolution_map_picture.share.join.true.position_off": "Karte verbunden · Standort aus (/map position on)",
+  "high_resolution_map_picture.panel.messung": "Messwerte",
+  "high_resolution_map_picture.panel.messung_tip": "Tempo der Karte: Scan, Bilder, Abgleich"
 }

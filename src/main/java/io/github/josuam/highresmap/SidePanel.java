@@ -452,6 +452,8 @@ final class SidePanel {
                 "high_resolution_map_picture.panel.hud_tip");
         toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); },
                 "high_resolution_map_picture.panel.network_tip");
+        toggle("messung", "high_resolution_map_picture.panel.messung", () -> Settings.messung, () -> { Settings.messung = !Settings.messung; Settings.save(); },
+                "high_resolution_map_picture.panel.messung_tip");
         y += 4;
         divider();
         heading("high_resolution_map_picture.panel.layers");

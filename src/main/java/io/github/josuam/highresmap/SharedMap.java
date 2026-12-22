@@ -670,6 +670,7 @@ public final class SharedMap {
             URI address = URI.create(map.socket().toString().replaceAll("/senden$", "/zusehen") + from);
             pingedAt = System.currentTimeMillis();
             connecting = true;
+            Messung.watching();
             client().newWebSocketBuilder().connectTimeout(Duration.ofSeconds(15)).buildAsync(address, new Listener()).whenComplete((ws, failure) -> submit(() -> {
                 connecting = false;
                 if (failure != null) { problem = "high_resolution_map_picture.shared.unreachable"; return; }
@@ -746,6 +747,7 @@ public final class SharedMap {
 
         private void heard(String message) {
             if (session != this) return;
+            if (!message.equals("pong")) Messung.watched();
             if (message.equals("pong")) return;
             JsonObject m = JsonParser.parseString(message).getAsJsonObject();
             if (m.has("orte")) {

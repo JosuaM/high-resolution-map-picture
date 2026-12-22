@@ -80,6 +80,8 @@ public final class Settings {
     public static volatile boolean view;
     /** The network display of the settings panel. */
     public static volatile boolean network;
+    /** The diagnostics display of the measuring values (scanning, textures, sharing) at the top left. */
+    public static volatile boolean messung;
     /** The map screen colours chunks by how long ago you saw them. */
     public static volatile boolean ageView;
     public static final List<Preset> presets = new ArrayList<>();
@@ -132,6 +134,7 @@ public final class Settings {
         hud = Boolean.parseBoolean(p.getProperty("hud", "true"));
         view = Boolean.parseBoolean(p.getProperty("view", Boolean.toString(view)));
         network = Boolean.parseBoolean(p.getProperty("network"));
+        messung = Boolean.parseBoolean(p.getProperty("messung"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
         presets.clear();
         presets.addAll(presetsOf(p));
@@ -178,6 +181,7 @@ public final class Settings {
         p.setProperty("enabled", Boolean.toString(enabled));
         p.setProperty("view", Boolean.toString(view));
         p.setProperty("network", Boolean.toString(network));
+        p.setProperty("messung", Boolean.toString(messung));
         p.setProperty(XaeroImport.MAP_SETTING, xaeroMap);
         p.setProperty("pixelsPerBlock", Integer.toString(pixelsPerBlock));
         p.setProperty("shadowStrength", Integer.toString(shadowStrength));

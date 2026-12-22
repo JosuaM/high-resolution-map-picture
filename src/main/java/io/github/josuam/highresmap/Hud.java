@@ -20,9 +20,12 @@ final class Hud {
         Minecraft mc = Minecraft.getInstance();
         if (!Settings.enabled || mc.player == null || mc.gui.screen() != null) return;
         if (Settings.network) network(g, mc.font, g.guiWidth());
-        if (!Settings.hud || HighResMapClient.store() == null) return;
         Font font = mc.font;
         int y = 4;
+        if (!Settings.hud || HighResMapClient.store() == null) {
+            if (Settings.messung) messung(g, font, y);
+            return;
+        }
         long now = System.currentTimeMillis();
         boolean rendering = HighResMapClient.rendering;
         if (wasRendering && !rendering) finished = now;
@@ -43,6 +46,20 @@ final class Hud {
             g.fill(2, y - 1, 12 + w, y + 13, 0xE0901818);
             g.outline(2, y - 1, 10 + w, 14, 0xFFFFE040);
             g.text(font, target, 7, y + 2, 0xFFFFF080);
+            y += 15;
+        }
+        if (Settings.messung) messung(g, font, y);
+    }
+
+    /** The measuring values of the map speed, one small line each, below everything else at the top left. */
+    private static void messung(GuiGraphicsExtractor g, Font font, int y) {
+        java.util.List<String> lines = Messung.zeilen();
+        int w = 0;
+        for (String line : lines) w = Math.max(w, font.width(line));
+        g.fill(2, y - 1, 6 + w, y + lines.size() * 10 - 1, 0x90101820);
+        for (String line : lines) {
+            g.text(font, line, 4, y, 0xFFC0D8E8);
+            y += 10;
         }
     }
 

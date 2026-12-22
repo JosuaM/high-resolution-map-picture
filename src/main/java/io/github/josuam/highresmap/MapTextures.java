@@ -67,6 +67,8 @@ final class MapTextures {
         /** A failed read is not tried again before this time (a missing picture plugin would spam the log otherwise). */
         volatile long retryAt;
         long lastUsed;
+        /** When this entry was asked for and the computing started (for the measure of how long a visible piece takes). */
+        long requestedAt;
     }
 
     private static final Map<Key, Entry> ENTRIES = new HashMap<>();
@@ -206,6 +208,7 @@ final class MapTextures {
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         if (prepare(store, key, e)) {
+            e.requestedAt = 0; // nobody waits for a warmed tile: it must not count as the time a visible piece takes
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             warmPool().submit(() -> computeTile(mc, store, key, e, gen, true));
@@ -223,6 +226,7 @@ final class MapTextures {
         if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return false;
         e.loading = true;
         e.stale = false;
+        e.requestedAt = System.nanoTime();
         return true;
     }
 
@@ -270,6 +274,7 @@ final class MapTextures {
         if (file == null) return e.id;
         if (needed && !e.loading && e.retryAt <= System.currentTimeMillis() && (e.id == null || !file.equals(e.source))) {
             e.loading = true;
+            e.requestedAt = System.nanoTime();
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {
@@ -308,7 +313,15 @@ final class MapTextures {
     }
 
     private static void uploadOverview(Minecraft mc, Key key, Entry e, int[] argb, Path file, int gen) {
-        if (gen != generation) return;
+        if (gen != generation) {
+            Messung.verworfen();
+            return;
+        }
+        Messung.upload();
+        if (e.requestedAt != 0) {
+            Messung.stueck(Messung.UEBERSICHT, System.nanoTime() - e.requestedAt);
+            e.requestedAt = 0;
+        }
         if (e.texture != null) {
             e.texture.update(argb);
         } else {
@@ -337,6 +350,7 @@ final class MapTextures {
             e.loading = true;
             e.stale = false;
             e.shadows = shadows;
+            e.requestedAt = System.nanoTime();
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
             pool().submit(() -> {
@@ -370,7 +384,15 @@ final class MapTextures {
     }
 
     private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen) {
-        if (gen != generation) return;
+        if (gen != generation) {
+            Messung.verworfen();
+            return;
+        }
+        Messung.upload();
+        if (e.requestedAt != 0) {
+            Messung.stueck(key.px() == 0 ? Messung.KACHEL : Messung.DETAIL, System.nanoTime() - e.requestedAt);
+            e.requestedAt = 0;
+        }
         if (e.texture != null) {
             e.texture.update(argb);
         } else {
@@ -388,6 +410,7 @@ final class MapTextures {
     private static void trim(Minecraft mc) {
         long pixels = 0;
         for (Entry e : ENTRIES.values()) pixels += (long) e.size * e.size;
+        Messung.texturen(pixels, ENTRIES.size());
         if (pixels <= MAX_PIXELS && ENTRIES.size() <= 2048) return;
         List<Map.Entry<Key, Entry>> list = new ArrayList<>(ENTRIES.entrySet());
         list.sort((a, b) -> Long.compare(a.getValue().lastUsed, b.getValue().lastUsed));

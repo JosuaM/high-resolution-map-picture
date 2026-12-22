@@ -256,5 +256,7 @@
   "high_resolution_map_picture.help.position": "/map position on/off – Show your position publicly.",
   "high_resolution_map_picture.help.all_team": "/map team – Manage the map (owner and team)",
   "high_resolution_map_picture.help.all_admin": "/map lobby set [map] – Admin: set lobby",
-  "high_resolution_map_picture.share.join.true.position_off": "Map connected · position off (/map position on)"
+  "high_resolution_map_picture.share.join.true.position_off": "Map connected · position off (/map position on)",
+  "high_resolution_map_picture.panel.messung": "Measurements",
+  "high_resolution_map_picture.panel.messung_tip": "Speed of the map: scanning, images, sharing"
 }

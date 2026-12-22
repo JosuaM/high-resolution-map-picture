@@ -1,5 +1,9 @@
 package io.github.josuam.highresmap;
 
+import net.minecraft.ChatFormatting;
+import java.nio.charset.StandardCharsets;
+import java.io.IOException;
+import io.github.josuam.highresmap.core.Changelog;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.ArgumentType;
@@ -60,6 +64,7 @@ final class Commands {
                         .then(leaf("own", ctx -> HighResMapClient.chooseWorld(true)))
                         .then(other("all", "main", "own")))
                 .then(leaf("version", ctx -> { ShareClient.versionCommand(); return 1; }))
+                .then(leaf("changelog", ctx -> changelog()))
                 .then(leaf("report", ctx -> { Diagnostics.report(); return 1; }))
                 .then(leaf("reset", ctx -> { HighResMapClient.reset(); return 1; }))
                 .then(hidden("team", Commands::team)
@@ -95,7 +100,7 @@ final class Commands {
                 // Last, so that everything above wins: anything else gets the overview instead of going to the server.
                 // Every first word of this level is named here: the catch-all leaves it to the real command, or completion
                 // would never reach anything behind it. A new command word of this level belongs in this list.
-                .then(otherHidden("all", "help", "on", "off", "connect", "join", "status", "maps", "position", "world", "version", "report", "reset"));
+                .then(otherHidden("all", "help", "on", "off", "connect", "join", "status", "maps", "position", "world", "version", "changelog", "report", "reset"));
     }
 
     /** Whether this player may see the team commands: the live right of the connection, or the last one the map server confirmed. */
@@ -219,6 +224,24 @@ final class Commands {
 
     private static int open(String section) {
         HighResMapClient.requestMap(section);
+        return 1;
+    }
+
+    /** Was die letzte Fassung mit neuen Funktionen gebracht hat ({@code CHANGELOG.md}, mit in die Mod gepackt). */
+    private static int changelog() {
+        Changelog.Entry entry = null;
+        try (var in = Commands.class.getResourceAsStream("/changelog-high-resolution-map-picture.md")) {
+            if (in != null) entry = Changelog.latestMajor(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            HighResMapClient.LOG.warn("Could not read the changelog", e);
+        }
+        if (entry == null) {
+            HighResMapClient.chat(HighResMapClient.prefixed(Component.translatable("high_resolution_map_picture.changelog.none")));
+            return 1;
+        }
+        MutableComponent text = Component.translatable("high_resolution_map_picture.changelog.title", entry.version()).withStyle(ChatFormatting.GREEN);
+        for (String line : entry.lines()) text.append(Component.literal("\n• " + line).withStyle(ChatFormatting.WHITE));
+        HighResMapClient.chat(text);
         return 1;
     }
 

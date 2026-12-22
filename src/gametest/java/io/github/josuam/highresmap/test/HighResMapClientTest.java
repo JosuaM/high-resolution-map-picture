@@ -317,6 +317,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             if (off > 1000) problems.add("The map opens at the place of another world, " + (int) off + " blocks away");
             ctx.setScreen(() -> null);
             checkOverview(ctx); // braucht eine Welt: nur dann werden fertige Bilder im Takt übernommen
+            checkChangelog(ctx);
             checkRedrawAfterCancel(ctx, pos, problems);
             checkTextureLimit(ctx, problems);
             problems.forEach(problem -> System.out.println("[MapTest] PROBLEM: " + problem));
@@ -491,6 +492,24 @@ public class HighResMapClientTest implements FabricClientGameTest {
         } catch (IOException | ReflectiveOperationException e) {
             throw new AssertionError(e);
         }
+    }
+
+    /** {@code /map changelog}: Die Änderungen reisen mit der Mod und erscheinen im Chat. */
+    private static void checkChangelog(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            try {
+                var command = Class.forName("io.github.josuam.highresmap.Commands").getDeclaredMethod("changelog");
+                command.setAccessible(true);
+                if (command.getDeclaringClass().getResource("/changelog-high-resolution-map-picture.md") == null) {
+                    throw new AssertionError("The changelog is not part of the mod");
+                }
+                command.invoke(null);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+        ctx.waitTicks(5);
+        ctx.takeScreenshot("changelog");
     }
 
     // ----- Blick ins Innere (die geprüften Teile sind nicht öffentlich) ---------------------------------------------------------

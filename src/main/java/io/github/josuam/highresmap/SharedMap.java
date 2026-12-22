@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.josuam.highresmap.core.Tracks;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.SharedFormat;
@@ -33,6 +34,8 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -65,7 +68,20 @@ public final class SharedMap {
     private static final int LAUB = 0x59AE30;
 
     /** A player of the map, where they are and whether their client reports them as afk. */
-    public record Player(String name, String dimension, int x, int z, boolean afk) {}
+    public record Player(String name, String dimension, double x, double z, boolean afk) {}
+
+    private static final Tracks TRACKS = new Tracks();
+    /** Der Kartenserver hat ein „alter“ mitgeschickt: Er ist neu genug, um Positionen mit Nachkommastellen zu nehmen. */
+    private static volatile boolean exactPlaces;
+
+    /** Ob die eigene Position mit Nachkommastellen gemeldet werden darf; ältere Kartenserver trennen dafür die Leitung. */
+    public static boolean exactPlaces() { return exactPlaces; }
+
+    /** Wo dieser Spieler jetzt zu zeichnen ist: zwischen den Meldungen gerechnet. */
+    static Tracks.Point position(Player player) {
+        Tracks.Point point = TRACKS.at(player.name(), System.currentTimeMillis());
+        return point != null ? point : new Tracks.Point(player.x(), player.z());
+    }
 
     private record View(String layer, int fromX, int toX, int fromZ, int toZ, long at) {}
 
@@ -747,6 +763,7 @@ public final class SharedMap {
             if (socket != ws) return;
             socket = null;
             players = List.of();
+            TRACKS.clear();
             greeted = false;
         }
 
@@ -754,6 +771,7 @@ public final class SharedMap {
             socket.abort();
             socket = null;
             players = List.of();
+            TRACKS.clear();
             greeted = false;
             connectAt = 0;
             pause = 2000;
@@ -766,11 +784,24 @@ public final class SharedMap {
             JsonObject m = JsonParser.parseString(message).getAsJsonObject();
             if (m.has("orte")) {
                 List<Player> list = new ArrayList<>();
-                for (JsonElement element : m.getAsJsonArray("orte")) {
-                    JsonArray p = element.getAsJsonArray();
+                JsonArray places = m.getAsJsonArray("orte");
+                JsonArray ages = m.has("alter") ? m.getAsJsonArray("alter") : null;
+                if (ages != null) exactPlaces = true;
+                long now = System.currentTimeMillis();
+                Set<String> names = new HashSet<>();
+                for (int i = 0; i < places.size(); i++) {
+                    JsonArray p = places.get(i).getAsJsonArray();
                     boolean afk = p.size() >= 5 && p.get(4).getAsBoolean();
-                    list.add(new Player(p.get(0).getAsString(), p.get(1).getAsString(), p.get(2).getAsInt(), p.get(3).getAsInt(), afk));
+                    double x = p.get(2).getAsDouble(), z = p.get(3).getAsDouble();
+                    // Ganze Zahlen sind eine Blockstelle (ältere Fassungen): gezeichnet wird die Blockmitte.
+                    if (x == Math.floor(x) && z == Math.floor(z)) { x += 0.5; z += 0.5; }
+                    Player player = new Player(p.get(0).getAsString(), p.get(1).getAsString(), x, z, afk);
+                    long age = ages != null && i < ages.size() ? Math.max(0, ages.get(i).getAsLong()) : 0;
+                    TRACKS.heard(player.name(), player.dimension(), x, z, now - age);
+                    names.add(player.name());
+                    list.add(player);
                 }
+                TRACKS.keep(names);
                 players = List.copyOf(list);
             }
             if (!m.has("e")) return;

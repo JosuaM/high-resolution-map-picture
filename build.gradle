@@ -40,6 +40,8 @@ processResources {
     def props = [version: project.version, minecraft: mc, loader: project.property("loader_min_${mc}")]
     inputs.properties props
     filesMatching('fabric.mod.json') { expand props }
+    // Für /map changelog: die Änderungen reisen mit der Mod.
+    from('CHANGELOG.md') { rename { 'changelog-high-resolution-map-picture.md' } }
 }
 
 java {

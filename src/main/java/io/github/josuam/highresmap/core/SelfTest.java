@@ -19,6 +19,8 @@ public final class SelfTest {
         Files.createDirectories(folder);
         keptImagesAndShownTiles(folder);
         lighting();
+        movement();
+        changelog();
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();
@@ -289,6 +291,35 @@ public final class SelfTest {
     }
 
     /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
+    /** Spielerköpfe gleiten ruhig zwischen den Meldungen, ziehen nach Stillstand kurz nach und springen bei großen Sprüngen. */
+    private static void movement() {
+        Tracks tracks = new Tracks();
+        for (int i = 0; i <= 3; i++) tracks.heard("a", "overworld", 10 * i, 0, 2000L * i);
+        if (Math.abs(tracks.at("a", 2000 + 3000).x() - 15) > 0.01) throw new IllegalStateException("No calm movement: " + tracks.at("a", 5000).x());
+        if (tracks.at("a", 100_000).x() != 30) throw new IllegalStateException("Does not stop at the last place");
+        tracks.heard("a", "overworld", 30, 0, 9000); // unverändert: zählt nicht
+        tracks.heard("a", "overworld", 40, 0, 60_000); // nach langem Stillstand
+        if (tracks.at("a", 59_000).x() != 30) throw new IllegalStateException("Glides slowly after standing still");
+        if (tracks.at("a", 62_000).x() != 40) throw new IllegalStateException("Does not catch up within one step");
+        tracks.heard("a", "overworld", 500, 0, 61_000);
+        if (tracks.at("a", 61_100).x() != 500) throw new IllegalStateException("A jump is not set directly");
+        tracks.heard("a", "the_nether", 501, 0, 62_000);
+        if (tracks.at("a", 62_100).x() != 501) throw new IllegalStateException("A dimension change is not set directly");
+        tracks.keep(java.util.Set.of());
+        if (tracks.at("a", 62_000) != null) throw new IllegalStateException("A player who left stays");
+    }
+
+    /** {@code /map changelog} zeigt die neueste Fassung mit neuen Funktionen; reine Fehlerbehebungen nicht. */
+    private static void changelog() throws java.io.IOException {
+        Changelog.Entry entry = Changelog.latestMajor("# Änderungen\n\n## 3\n**Fehlerbehebung**\n\n- c\n\n## 2\n**Großes Update**\n\n- b lang\n  umbrochen\n- b2\n\n## 1\n**Großes Update**\n- a\n");
+        if (entry == null || !entry.version().equals("2") || !entry.lines().equals(java.util.List.of("b lang umbrochen", "b2"))) {
+            throw new IllegalStateException("Changelog read wrong: " + entry);
+        }
+        if (Changelog.latestMajor("## 3\n**Fehlerbehebung**\n- c\n") != null) throw new IllegalStateException("A bugfix counts as major");
+        Path real = Path.of("CHANGELOG.md");
+        if (Files.exists(real) && Changelog.latestMajor(Files.readString(real)) == null) throw new IllegalStateException("The real changelog has no major entry");
+    }
+
     /** Die Beleuchtung: eben bleibt unverändert, Türme werfen Schatten nach Südosten, Gruben sind dunkler, auch über Kachelränder. */
     private static void lighting() throws Exception {
         Light flat = new Light((x, z) -> 64, 40, 100);

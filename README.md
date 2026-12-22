@@ -32,6 +32,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 |---|---|
 | `/map` | open the map |
 | `/map help` | all commands |
+| `/map changelog` | what the last version with new features brought |
 | `/map on`/`off` | the whole mod: off records, shows and sends nothing |
 | `/map connect [line]` | open the connection screen, or enter the line of a map and start sharing |
 | `/map join <host> <map>` | the command behind a discovered connection offer; asks for a personal line only after this explicit action |

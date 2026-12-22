@@ -569,6 +569,9 @@ public final class SelfTest {
         private final ServerSocket server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
         final CountDownLatch part = new CountDownLatch(1);
         final AtomicInteger connections = new AtomicInteger();
+        /** Was der Server sagt: zum Ausweis, und (wenn gesetzt) sobald ein Teil ankommt. */
+        volatile String welcome = "{\"ok\":true}", onPart;
+        final java.util.concurrent.atomic.AtomicInteger places = new java.util.concurrent.atomic.AtomicInteger();
 
         FakeServer(boolean refuse) throws IOException {
             Thread thread = new Thread(() -> {
@@ -608,14 +611,18 @@ public final class SelfTest {
                     else if (length == 127) length = in.readLong();
                     in.readFully(new byte[4 + (int) length]); // the mask and what it hides: the content does not matter here
                     if (kind == 8) return;
-                    if (kind == 2) part.countDown();
+                    if (kind == 2) {
+                        part.countDown();
+                        if (onPart != null) send(out, 1, onPart.getBytes(StandardCharsets.UTF_8));
+                    }
                     if (kind != 1) continue;
                     texts++;
                     if (texts == 1) send(out, 1, ("{\"zufall\":\"" + "ab".repeat(32) + "\"}").getBytes(StandardCharsets.UTF_8));
                     else if (texts == 2 && refuse) {
                         byte[] reason = "Ausweis ungueltig: format".getBytes(StandardCharsets.US_ASCII);
                         send(out, 8, ByteBuffer.allocate(2 + reason.length).putShort((short) 4002).put(reason).array());
-                    } else if (texts == 2) send(out, 1, "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+                    } else if (texts == 2) send(out, 1, welcome.getBytes(StandardCharsets.UTF_8));
+                    else places.incrementAndGet();
                 }
             } catch (Exception e) {
                 // the client hung up
@@ -656,6 +663,21 @@ public final class SelfTest {
             check(server.part.await(10, TimeUnit.SECONDS) && box.size() == 0, "a part is on its way");
             sender.close(2000);
             check(box.size() == 100, "closing hands the part that was on its way back to the outbox");
+        }
+        try (FakeServer server = new FakeServer(false)) {
+            server.welcome = "{\"ok\":true,\"orte\":true}";
+            server.onPart = "{\"ortTakt\":600}";
+            Outbox box = new Outbox();
+            long now = System.currentTimeMillis();
+            for (int i = 0; i < 10; i++) box.offer(aged(i, now, false));
+            Sender sender = new Sender(server.line(), "test", "w", box, who, listener).start();
+            for (int i = 0; i < 200 && sender.placeMs() != 600; i++) Thread.sleep(50);
+            check(sender.placeMs() == 600 && sender.refused() == 0, "the map server sets the pace of positions, the part stays on its way");
+            sender.place("overworld", 1.5, -2.5, false);
+            for (int i = 0; i < 100 && server.places.get() == 0; i++) Thread.sleep(50);
+            check(server.places.get() >= 1, "the position goes out");
+            sender.close(2000);
+            check(box.size() == 10, "and the part is kept");
         }
         states.clear();
         Sender.laterPauseMs = 100;

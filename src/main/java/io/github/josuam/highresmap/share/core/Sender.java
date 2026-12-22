@@ -113,8 +113,9 @@ public final class Sender implements AutoCloseable {
     private volatile int placing;
     /** The newest message about where you are that still has to go out; only the newest one counts. */
     private final AtomicReference<String> place = new AtomicReference<>();
-    /** At least this long between two of them. */
+    /** At least this long between two of them, as long as the map server does not say otherwise ({@code ortTakt}). */
     private static final long PLACE_MS = 2000;
+    private volatile long placeMs = PLACE_MS;
     private volatile int refused;
     private int connections;
     private final LinkedBlockingQueue<String> toTell = new LinkedBlockingQueue<>();
@@ -179,8 +180,13 @@ public final class Sender implements AutoCloseable {
         return placing;
     }
 
+    /** How long at least between two messages about where you are. */
+    public long placeMs() {
+        return placeMs;
+    }
+
     /** Where you are now ({@code null}: do not show me). Replaces what has not gone out yet. */
-    public void place(String dimension, Integer x, Integer z, boolean afk) {
+    public void place(String dimension, Number x, Number z, boolean afk) {
         if (placing == 0) return;
         place.set(dimension == null ? "{\"ort\":null}" : "{\"ort\":{\"d\":\"" + dimension + "\",\"x\":" + x + ",\"z\":" + z + ",\"afk\":" + afk + "}}");
     }
@@ -323,6 +329,7 @@ public final class Sender implements AutoCloseable {
             if (!welcome.has("ok")) throw new IOException("unexpected answer to the certificate");
             Map<String, Integer> known = palette(text(welcome, "palette"));
             place.set(null);
+            placeMs = PLACE_MS;
             JsonElement shows = welcome.get("orte");
             if (shows != null && shows.isJsonPrimitive() && shows.getAsBoolean()) placing = ++connections;
             report(State.CONNECTED, who.name() + " on " + line.label() + ", " + known.size() + " known blocks");
@@ -349,6 +356,7 @@ public final class Sender implements AutoCloseable {
             throws Final, IOException, ExecutionException, TimeoutException, InterruptedException {
         List<Outbox.Item> flying = null;
         long sentAt = 0, pingAt = System.currentTimeMillis() + PING_MS, notBefore = 0, placeAt = 0;
+        String placed = null;
         try {
             while (running) {
                 long now = System.currentTimeMillis();
@@ -372,7 +380,8 @@ public final class Sender implements AutoCloseable {
                     String where = place.getAndSet(null);
                     if (where != null) {
                         say(socket, where);
-                        placeAt = now + PLACE_MS;
+                        placed = where;
+                        placeAt = now + placeMs;
                     }
                 }
                 if (now >= pingAt) {
@@ -384,6 +393,16 @@ public final class Sender implements AutoCloseable {
                 if (event.closeCode() != 0) throw closed(event);
                 if (event.text().equals("pong")) continue;
                 JsonObject answer = json(event);
+                if (answer.has("ortTakt")) {
+                    // How often the map server wants to hear where you are; more often: tell it once right away.
+                    long takt = Math.max(500, Math.min(10_000, answer.get("ortTakt").getAsLong()));
+                    if (takt < placeMs && placed != null) {
+                        place.compareAndSet(null, placed);
+                        placeAt = 0;
+                    }
+                    placeMs = takt;
+                    continue;
+                }
                 if (answer.has("abgleich")) {
                     if (answer.get("abgleich").isJsonObject()) listener.sync(answer.getAsJsonObject("abgleich"));
                     continue;

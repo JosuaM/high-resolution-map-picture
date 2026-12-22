@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.share;
 
+import io.github.josuam.highresmap.SharedMap;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.share.core.Backlog;
 import io.github.josuam.highresmap.share.core.Identity;
@@ -530,12 +531,17 @@ public final class ShareClient {
             placed = "";
             placeTicks = PLACE_TICKS;
         }
-        if (++placeTicks < PLACE_TICKS) return;
+        // Im Takt, den der Kartenserver nennt (ohne Angabe alle zwei Sekunden).
+        if (++placeTicks < Math.max(10, sender.placeMs() / 50)) return;
         placeTicks = 0;
         String dimension = ChangeWatcher.dimension(mc.level);
-        int x = mc.player.getBlockX(), z = mc.player.getBlockZ();
-        boolean shown = ShareConfig.position && here.areaAt(dimension, x, z) != null;
+        int bx = mc.player.getBlockX(), bz = mc.player.getBlockZ();
+        boolean shown = ShareConfig.position && here.areaAt(dimension, bx, bz) != null;
         boolean afk = Activity.afk();
+        // Auf ein Zehntel genau, sobald der Server das nimmt: dann gleiten die Köpfe bei den anderen ruhig.
+        boolean exact = SharedMap.exactPlaces();
+        Number x = exact ? (Number) (Math.round(mc.player.getX() * 10) / 10.0) : (Number) bx;
+        Number z = exact ? (Number) (Math.round(mc.player.getZ() * 10) / 10.0) : (Number) bz;
         String now = shown ? dimension + " " + x + " " + z + " " + afk : "";
         if (now.equals(placed)) return;
         placed = now;

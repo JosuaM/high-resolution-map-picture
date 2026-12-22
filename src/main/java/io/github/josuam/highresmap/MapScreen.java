@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap;
 
+import net.minecraft.world.phys.Vec3;
+import io.github.josuam.highresmap.core.Tracks;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.josuam.highresmap.core.ChunkTimes;
 import io.github.josuam.highresmap.core.EdgeMarks;
@@ -497,9 +499,13 @@ public final class MapScreen extends CompatScreen {
         List<SharedMap.Player> all = new ArrayList<>(shared);
         all.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
         List<EdgeHit> outside = new ArrayList<>();
+        Map<String, Vec3> near = inSight(mc, dimension);
         for (SharedMap.Player other : all) {
             if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
-            double bx = blockToScreenX(other.x() + 0.5), bz = blockToScreenZ(other.z() + 0.5);
+            // In Sichtweite zählt, was der Client selbst sieht; sonst wird zwischen den Meldungen gerechnet.
+            Vec3 seen = near.get(other.name().toLowerCase(Locale.ROOT));
+            Tracks.Point at = seen != null ? new Tracks.Point(seen.x, seen.z) : SharedMap.position(other);
+            double bx = blockToScreenX(at.x()), bz = blockToScreenZ(at.z());
             int x = (int) Math.round(bx), z = (int) Math.round(bz);
             if (x >= 0 && x <= width && z >= 0 && z <= height) {
                 drawVisiblePlayer(g, other, x, z);
@@ -510,6 +516,18 @@ public final class MapScreen extends CompatScreen {
         }
         edgeGroups = EdgeMarks.group(outside, EdgeHit::x, EdgeHit::z, EDGE_APART);
         for (List<EdgeHit> group : edgeGroups) drawEdgeGroup(g, group);
+    }
+
+    /**
+     * Die Spieler, die dieser Client gerade selbst sieht (nach Name), wenn die Karte seine Dimension zeigt. Genutzt nur für
+     * Spieler, die ihren Standort ohnehin teilen: wer das nicht tut, erscheint auch in Sichtweite nicht.
+     */
+    private Map<String, Vec3> inSight(Minecraft mc, String dimension) {
+        Map<String, Vec3> near = new HashMap<>();
+        if (mc.level == null || !dimension.equals(SharedMap.serverDimension(MapStore.folderName(mc.level.dimension().identifier().toString())))) return near;
+        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        for (var player : mc.level.players()) near.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player.getPosition(partial));
+        return near;
     }
 
     /** Spieler im sichtbaren Ausschnitt: unverändert Kopf und Name an der echten Position. */

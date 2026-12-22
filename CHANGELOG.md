@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.26.0
+**Großes Update**
+
+- Andere Spieler bewegen sich auf der Karte flüssig; wer in Sichtweite ist, steht genau dort, wo du ihn siehst.
+- Neuer Befehl /map changelog: zeigt, was die letzte größere Fassung gebracht hat.
+
 ## 0.25.0
 **Großes Update**
 

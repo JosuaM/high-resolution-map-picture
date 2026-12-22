@@ -56,6 +56,9 @@ public final class Sender implements AutoCloseable {
 
         /** The map server answered a question about which chunks it needs ({@link Reconciler}). */
         default void sync(JsonObject answer) {}
+
+        /** The right the map server confirmed in its welcome: "besitzer", "team" or {@code null} for none. */
+        default void rights(String rights) {}
     }
 
     private static final long ACK_TIMEOUT_MS = 20_000;
@@ -95,6 +98,8 @@ public final class Sender implements AutoCloseable {
     private final Line line;
     /** The Minecraft server address and the world behind it this connection sends from. The map server checks both. */
     private final String address, world;
+    /** The numeric address the game is really connected to, for the automatic discovery of this world ({@code null}: unknown). */
+    private final String ip;
     private final Supplier<Identity> identity;
     private final Listener listener;
     private final Outbox outbox;
@@ -125,9 +130,14 @@ public final class Sender implements AutoCloseable {
     private long downAt = -1;
 
     public Sender(Line line, String address, String world, Outbox outbox, Supplier<Identity> identity, Listener listener) {
+        this(line, address, world, null, outbox, identity, listener);
+    }
+
+    public Sender(Line line, String address, String world, String ip, Outbox outbox, Supplier<Identity> identity, Listener listener) {
         this.line = line;
         this.address = address;
         this.world = world;
+        this.ip = ip;
         this.outbox = outbox;
         this.identity = identity;
         this.listener = listener;
@@ -293,6 +303,7 @@ public final class Sender implements AutoCloseable {
             JsonObject where = new JsonObject();
             where.addProperty("adresse", address);
             where.addProperty("kennung", world);
+            if (ip != null) where.addProperty("ip", ip);
             answer.add("welt", where);
             say(socket, answer.toString());
             JsonObject welcome;
@@ -321,6 +332,7 @@ public final class Sender implements AutoCloseable {
             if (compares != null && compares.isJsonPrimitive() && compares.getAsBoolean()) syncing = ++connections;
             JsonElement right = welcome.get("verwalten");
             if (right != null && right.isJsonPrimitive() && right.getAsString().matches("besitzer|team")) rights = right.getAsString();
+            listener.rights(rights);
             send(socket, events, known);
         } finally {
             syncing = 0;

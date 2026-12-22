@@ -34,11 +34,11 @@ final class Commands {
                 .then(literal("help").executes(ctx -> help("all"))
                         .then(hidden("team", Commands::team).executes(ctx -> help("team")))
                         .then(hidden("lobby", Commands::admin).executes(ctx -> help("lobby")))
-                        .then(other("all")))
+                        .then(otherHidden("all")))
                 .then(leaf("on", ctx -> { HighResMapClient.setEnabled(true); return 1; }))
                 .then(leaf("off", ctx -> { HighResMapClient.setEnabled(false); return 1; }))
                 .then(literal("connect")
-                        .executes(ctx -> { ShareClient.openScreen(); return 1; })
+                        .executes(ctx -> { Discovery.recheck(); ShareClient.openScreen(); return 1; })
                         .then(ClientCommands.argument("line", StringArgumentType.greedyString())
                                 .executes(ctx -> HighResMapClient.shareCommand(StringArgumentType.getString(ctx, "line")))))
                 .then(literal("join")
@@ -50,15 +50,15 @@ final class Commands {
                 .then(literal("maps")
                         .executes(ctx -> { ShareClient.mapsCommand(); return 1; })
                         .then(leaf("refresh", ctx -> { ShareClient.refreshCommand(); return 1; }))
-                        .then(other("all")))
-                .then(group("position", "position")
+                        .then(other("all", "refresh")))
+                .then(group("position", "position", "on", "off")
                         .then(leaf("on", ctx -> HighResMapClient.positionCommand(true)))
                         .then(leaf("off", ctx -> HighResMapClient.positionCommand(false))))
                 .then(literal("world")
                         .executes(ctx -> { ShareClient.tellWorld(); return 1; })
                         .then(leaf("main", ctx -> HighResMapClient.chooseWorld(false)))
                         .then(leaf("own", ctx -> HighResMapClient.chooseWorld(true)))
-                        .then(other("all")))
+                        .then(other("all", "main", "own")))
                 .then(leaf("version", ctx -> { ShareClient.versionCommand(); return 1; }))
                 .then(leaf("report", ctx -> { Diagnostics.report(); return 1; }))
                 .then(leaf("reset", ctx -> { HighResMapClient.reset(); return 1; }))
@@ -85,7 +85,7 @@ final class Commands {
                         .then(literal("worlds").executes(ctx -> help("team"))
                                 .then(ClientCommands.argument("json", StringArgumentType.greedyString())
                                         .executes(ctx -> { Manage.worlds(StringArgumentType.getString(ctx, "json")); return 1; })))
-                        .then(other("team")))
+                        .then(other("team", "add", "remove", "ban", "unban", "revert", "hide", "unhide", "key", "discover", "lobby", "worlds")))
                 .then(hidden("lobby", Commands::admin).executes(ctx -> help("lobby"))
                         .then(literal("set").executes(ctx -> { Diagnostics.setLobby(null); return 1; })
                                 .then(ClientCommands.argument("map", StringArgumentType.word()).executes(ctx -> {
@@ -93,12 +93,14 @@ final class Commands {
                                     return 1;
                                 }))))
                 // Last, so that everything above wins: anything else gets the overview instead of going to the server.
-                .then(other("all"));
+                // Every first word of this level is named here: the catch-all leaves it to the real command, or completion
+                // would never reach anything behind it. A new command word of this level belongs in this list.
+                .then(otherHidden("all", "help", "on", "off", "connect", "join", "status", "maps", "position", "world", "version", "report", "reset"));
     }
 
-    /** Whether the connected map server lets this player manage the map. Evaluated anew for every use and suggestion. */
+    /** Whether this player may see the team commands: the live right of the connection, or the last one the map server confirmed. */
     private static boolean team(FabricClientCommandSource source) {
-        return ShareClient.rights() != null;
+        return ShareClient.displayRights() != null;
     }
 
     private static boolean admin(FabricClientCommandSource source) {
@@ -167,8 +169,8 @@ final class Commands {
     }
 
     /** A command that needs a further word: without or with a wrong one, the help of its {@code topic} is shown. */
-    private static LiteralArgumentBuilder<FabricClientCommandSource> group(String name, String topic) {
-        return literal(name).executes(ctx -> help(topic)).then(other(topic));
+    private static LiteralArgumentBuilder<FabricClientCommandSource> group(String name, String topic, String... siblings) {
+        return literal(name).executes(ctx -> help(topic)).then(other(topic, siblings));
     }
 
     /** For {@code /map team hide}: stopping here shows the team help. */
@@ -176,9 +178,43 @@ final class Commands {
         return ClientCommands.argument(name, IntegerArgumentType.integer()).executes(ctx -> help("team"));
     }
 
-    /** Catches whatever nothing else understands. */
-    private static RequiredArgumentBuilder<FabricClientCommandSource, String> other(String topic) {
-        return ClientCommands.argument("other", StringArgumentType.greedyString()).executes(ctx -> help(topic));
+    /** Catches whatever nothing else understands, so that it gets the help instead of going to the server. */
+    private static RequiredArgumentBuilder<FabricClientCommandSource, String> other(String topic, String... siblings) {
+        java.util.Set<String> words = java.util.Set.of(siblings);
+        return ClientCommands.argument("other", new Fallback(words::contains)).executes(ctx -> help(topic));
+    }
+
+    /** The catch-all of a level that also has the hidden team/lobby words: those count only while their right is there. */
+    private static RequiredArgumentBuilder<FabricClientCommandSource, String> otherHidden(String topic, String... siblings) {
+        java.util.Set<String> words = java.util.Set.of(siblings);
+        return ClientCommands.argument("other", new Fallback(first -> words.contains(first)
+                || first.equals("team") && team(null)
+                || first.equals("lobby") && admin(null))).executes(ctx -> help(topic));
+    }
+
+    /**
+     * A greedy catch-all. Greedy as it is, it wins every completion after the first word, so that nothing behind a real
+     * command would ever be suggested: it refuses first words a real command of its level answers ({@code veto}); then only
+     * the real command parses and completion can descend into it. The veto must never name a word that no real command of
+     * the level answers, or such input would reach nothing at all and the game would pass it to the server.
+     */
+    private record Fallback(java.util.function.Predicate<String> veto) implements ArgumentType<String> {
+        @Override
+        public String parse(StringReader reader) throws CommandSyntaxException {
+            String remaining = reader.getRemaining();
+            int space = remaining.indexOf(' ');
+            String first = space < 0 ? remaining : remaining.substring(0, space);
+            if (!first.isEmpty() && veto.test(first)) {
+                throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherUnknownArgument().createWithContext(reader);
+            }
+            reader.setCursor(reader.getTotalLength());
+            return remaining;
+        }
+
+        @Override
+        public java.util.Collection<String> getExamples() {
+            return List.of();
+        }
     }
 
     private static int open(String section) {
@@ -189,7 +225,7 @@ final class Commands {
     private static int help(String topic) {
         MutableComponent text = Component.translatable("high_resolution_map_picture.help." + topic);
         if (topic.equals("all")) {
-            if (ShareClient.rights() != null) text.append("\n").append(Component.translatable("high_resolution_map_picture.help.all_team"));
+            if (ShareClient.displayRights() != null) text.append("\n").append(Component.translatable("high_resolution_map_picture.help.all_team"));
             if (Diagnostics.adminAvailable()) text.append("\n").append(Component.translatable("high_resolution_map_picture.help.all_admin"));
         }
         HighResMapClient.chat(text);

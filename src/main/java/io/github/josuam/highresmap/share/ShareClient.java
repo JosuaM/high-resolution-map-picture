@@ -871,7 +871,7 @@ public final class ShareClient {
         restoreBacklog(map, here);
         keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
         Sender[] self = new Sender[1];
-        self[0] = new Sender(line, address, sharingWorld, outbox, ShareClient::identity, new Sender.Listener() {
+        self[0] = new Sender(line, address, sharingWorld, currentServerIp(), outbox, ShareClient::identity, new Sender.Listener() {
             @Override
             public void state(Sender.State now, String detail) {
                 Minecraft.getInstance().execute(() -> { if (sender == self[0]) changed(now, detail); });
@@ -897,6 +897,11 @@ public final class ShareClient {
             @Override
             public void sync(JsonObject answer) {
                 Minecraft.getInstance().execute(() -> { if (sender == self[0]) MapSync.answer(answer); });
+            }
+
+            @Override
+            public void rights(String right) {
+                Minecraft.getInstance().execute(() -> { if (sender == self[0]) rememberRights(line, right); });
             }
         });
         sender = self[0];
@@ -960,6 +965,28 @@ public final class ShareClient {
     /** The right this player has on the shared map: "besitzer", "team" or {@code null}. */
     public static String rights() {
         return sender == null ? null : sender.rights();
+    }
+
+    /**
+     * The right for showing team commands: the live one of the connection, or the last one the map server confirmed for
+     * the map of the line. Only ever a display hint: what may really be done is always decided by the map server itself.
+     */
+    public static String displayRights() {
+        String live = rights();
+        if (live != null) return live;
+        Line parsed = Line.parse(ShareConfig.line);
+        if (parsed != null && !ShareConfig.rights.isEmpty() && ShareConfig.rightsMap.equals(parsed.host() + "/" + parsed.map())) return ShareConfig.rights;
+        return null;
+    }
+
+    /** The map server confirmed a right in its welcome ({@code null}: none): remembered for {@link #displayRights}. */
+    private static void rememberRights(Line line, String right) {
+        String key = line.host() + "/" + line.map();
+        if (!key.equals(ShareConfig.rightsMap) && right == null) return;
+        if (key.equals(ShareConfig.rightsMap) && (right == null ? "" : right).equals(ShareConfig.rights)) return;
+        ShareConfig.rightsMap = key;
+        ShareConfig.rights = right == null ? "" : right;
+        ShareConfig.save();
     }
 
     /**

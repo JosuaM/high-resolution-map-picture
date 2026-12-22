@@ -49,6 +49,10 @@ public final class Discovery {
     private static CompletableFuture<Offer> finding;
     private static boolean offered;
     private static long nextAt;
+    /** The offer of the running lookup, for the connect screen; {@code null} while there is none. */
+    private static volatile Offer last;
+    /** Why the last lookup ended as it did, for {@code /map report} and the connect screen. */
+    private static volatile String why = "noch nicht gesucht";
     private static final Set<String> joining = ConcurrentHashMap.newKeySet();
 
     private Discovery() {}
@@ -60,6 +64,25 @@ public final class Discovery {
         finding = null;
         offered = false;
         nextAt = 0;
+        last = null;
+        why = "noch nicht gesucht";
+    }
+
+    /** {@code /map connect}: look once more, even when this server was already looked at. Only while there is no line. */
+    public static void recheck() {
+        if (!ShareConfig.line.isBlank() || server.isEmpty()) return;
+        offered = false;
+        nextAt = 0;
+    }
+
+    /** The offer of the running lookup for the connect screen: host, map and name, or {@code null}. */
+    public static String[] offer() {
+        return last == null || !ShareConfig.line.isBlank() ? null : new String[]{last.server().authority(), last.map(), last.name()};
+    }
+
+    /** Why the last lookup ended as it did, for {@code /map report}. */
+    public static String why() {
+        return why;
     }
 
     /**
@@ -105,13 +128,17 @@ public final class Discovery {
         try {
             JsonObject index = json(fetch(http, INDEX, MOST_BYTES).body());
             JsonElement verzeichnisse = index == null ? null : index.get("verzeichnisse");
-            if (verzeichnisse == null || !verzeichnisse.isJsonArray()) return null;
+            if (verzeichnisse == null || !verzeichnisse.isJsonArray()) {
+                why = "Verzeichnis nicht lesbar";
+                return null;
+            }
             List<Server> servers = new ArrayList<>();
             for (JsonElement element : verzeichnisse.getAsJsonArray()) {
                 if (!element.isJsonPrimitive() || servers.size() >= 8) continue;
                 Server found = server(element.getAsString());
                 if (found != null) servers.add(found);
             }
+            if (servers.isEmpty()) why = "kein Verzeichnis eingetragen";
             for (Server s : servers) {
                 Offer offer = findOn(http, s, request);
                 if (offer != null) return offer;
@@ -119,6 +146,7 @@ public final class Discovery {
             return null;
         } catch (IOException | InterruptedException | RuntimeException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            why = "Verzeichnis nicht erreichbar";
             return null;
         } finally {
             http.shutdown();
@@ -127,18 +155,28 @@ public final class Discovery {
 
     private static Offer findOn(HttpClient http, Server s, Request request) throws IOException, InterruptedException {
         JsonObject answer = json(fetch(http, s.directory(), MOST_BYTES).body());
-        if (!DiscoveryCore.protocol(answer, Sender.PROTOCOL)) return null;
+        if (!DiscoveryCore.protocol(answer, Sender.PROTOCOL)) {
+            why = "Verzeichnis spricht nicht dieses Protokoll";
+            return null;
+        }
         JsonElement karten = answer.get("karten");
-        if (karten == null || !karten.isJsonArray()) return null;
+        if (karten == null || !karten.isJsonArray()) {
+            why = "Verzeichnis ohne Karten";
+            return null;
+        }
+        boolean member = false;
         for (JsonElement element : karten.getAsJsonArray()) {
             if (!element.isJsonObject()) continue;
             JsonObject karte = element.getAsJsonObject();
             String id = text(karte, "id");
-            if (!id.matches("[a-z0-9]{1,24}") || !member(karte.get("mitglieder"), request)) continue;
+            if (!id.matches("[a-z0-9]{1,24}")) continue;
+            if (!member(karte.get("mitglieder"), request)) continue;
+            member = true;
             if (!matches(karte.get("server"), request, false) && !matches(karte.get("ips"), request, true)) continue;
             String name = text(karte, "name");
             return new Offer(s, id, name.isBlank() ? id : name);
         }
+        why = member ? "Serveradresse passt zu keiner Karte" : "kein Mitglied einer angebotenen Karte";
         return null;
     }
 
@@ -159,6 +197,8 @@ public final class Discovery {
     }
 
     private static void offer(Offer offer) {
+        last = offer;
+        why = "gefunden";
         String command = "/map join " + offer.server().authority() + " " + offer.map();
         MutableComponent button = Component.translatable("high_resolution_map_picture.discover.button")
                 .withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.RunCommand(command)));

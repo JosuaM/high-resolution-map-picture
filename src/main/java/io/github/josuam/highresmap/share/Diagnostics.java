@@ -54,6 +54,7 @@ public final class Diagnostics {
         data.addProperty("chunks", ShareClient.chunksWaiting());
         var state = ShareClient.state();
         data.addProperty("stand", state == null ? "NONE" : state.name());
+        data.addProperty("entdecken", Discovery.why());
         JsonArray events = new JsonArray();
         EVENTS.forEach(events::add);
         data.add("ereignisse", events);

@@ -16,6 +16,7 @@ import net.minecraft.util.FormattedCharSequence;
 public final class ShareScreen extends CompatScreen {
     private EditBox field;
     private Button toggle;
+    private Button joinButton;
     private Component problem;
 
     public ShareScreen() {
@@ -47,8 +48,26 @@ public final class ShareScreen extends CompatScreen {
             ShareClient.showPosition(!ShareConfig.position);
             b.setMessage(positionLabel());
         }).bounds(x, y + 50, w, 20).build());
+        joinButton = null;
+        offerButton();
         addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.share.done"), b -> onClose())
                 .bounds(width / 2 - 60, Math.min(height - 24, y + 134), 120, 20).build());
+    }
+
+    /** The found connection as a button, when the lookup of {@code /map connect} comes back while the screen is open. */
+    @Override
+    public void tick() {
+        if (joinButton == null) offerButton();
+    }
+
+    private void offerButton() {
+        String[] offer = Discovery.offer();
+        if (offer == null) return;
+        int w = boxWidth(), x = (width - w) / 2, y = top() + 68;
+        joinButton = addRenderableWidget(Button.builder(Component.translatable("high_resolution_map_picture.discover.connect", offer[2]), b -> {
+            Discovery.join(offer[0], offer[1]);
+            onClose();
+        }).bounds(x, y + 74, w, 20).build());
     }
 
     /** The key behind the # stays unreadable, also on a stream or a screenshot. */
@@ -108,6 +127,10 @@ public final class ShareScreen extends CompatScreen {
         drawWidgets(g);
         Component line = problem != null ? problem : ShareClient.status();
         paragraph(g, line, x, y + 146, w, problem != null ? 0xFFE0A0A0 : ShareClient.working() ? 0xFF8FD694 : 0xFFE0D0A0);
+        // While there is no line and no offer: why the lookup found nothing, so that a missing offer can be understood here.
+        if (joinButton == null && ShareConfig.line.isBlank() && problem == null && ShareClient.currentServer() != null) {
+            paragraph(g, Component.translatable("high_resolution_map_picture.discover.state", Discovery.why()), x, y + 166, w, 0xFF9FB0C0);
+        }
     }
 
     private void paragraph(GuiGraphicsExtractor g, Component text, int x, int y, int w, int color) {

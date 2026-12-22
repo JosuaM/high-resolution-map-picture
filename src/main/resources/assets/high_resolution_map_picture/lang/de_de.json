@@ -235,6 +235,8 @@
   "high_resolution_map_picture.share.team.discover_on": "Mitglieder können diese Welt jetzt automatisch finden.",
   "high_resolution_map_picture.share.team.discover_off": "Diese Welt wird nicht mehr automatisch vorgeschlagen.",
   "high_resolution_map_picture.discover.button": "[Verbinden]",
+  "high_resolution_map_picture.discover.connect": "Mit %s verbinden",
+  "high_resolution_map_picture.discover.state": "Verbindungssuche: %s",
   "high_resolution_map_picture.discover.found": "Verbindung gefunden: %s · %s",
   "high_resolution_map_picture.discover.already": "Es ist schon eine Verbindung eingetragen. Erst /map reset, wenn du sie ersetzen willst.",
   "high_resolution_map_picture.discover.checking": "Mitgliedschaft wird geprüft …",

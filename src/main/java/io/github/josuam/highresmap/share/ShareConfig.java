@@ -40,6 +40,13 @@ public final class ShareConfig {
     public static int tempo;
     /** The last world of the map you were in, for joining a server straight into the Nether or the End ({@code Worlds#remembered}). */
     public static String lastWorld = "";
+    /**
+     * The right the map server last confirmed for {@link #rightsMap} ("besitzer"/"team"), only for showing team commands.
+     * Empty when it confirmed none. What may really be done is always decided by the map server itself.
+     */
+    public static String rights = "";
+    /** The map ({@code host/map}) the remembered right belongs to. */
+    public static String rightsMap = "";
 
     private static Path file() {
         return FabricLoader.getInstance().getConfigDir().resolve("high-resolution-map-picture-share.properties");
@@ -135,6 +142,9 @@ public final class ShareConfig {
         }
         tempo = Math.max(0, Math.min(ShareClient.TEMPO.length - 1, tempo));
         lastWorld = p.getProperty("lastWorld", "");
+        String remembered = p.getProperty("rights", "");
+        rights = remembered.matches("besitzer|team") ? remembered : "";
+        rightsMap = p.getProperty("rightsMap", "");
         // One raw answer from before there were several maps belongs to the map of the line.
         if (!worlds.isEmpty() && legacyWorlds(worlds)) {
             String body = worlds;
@@ -157,6 +167,8 @@ public final class ShareConfig {
         p.setProperty("mapPick", mapPick);
         p.setProperty("tempo", String.valueOf(tempo));
         p.setProperty("lastWorld", lastWorld);
+        p.setProperty("rights", rights);
+        p.setProperty("rightsMap", rightsMap);
         try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
             p.store(out, "High Resolution Map Picture, sharing. The line contains the key of the map server: do not pass this file on.");
         } catch (IOException e) {

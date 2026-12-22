@@ -235,6 +235,8 @@
   "high_resolution_map_picture.share.team.discover_on": "Members can now find this world automatically.",
   "high_resolution_map_picture.share.team.discover_off": "This world is no longer offered automatically.",
   "high_resolution_map_picture.discover.button": "[Connect]",
+  "high_resolution_map_picture.discover.connect": "Connect to %s",
+  "high_resolution_map_picture.discover.state": "Connection lookup: %s",
   "high_resolution_map_picture.discover.found": "Connection found: %s · %s",
   "high_resolution_map_picture.discover.already": "A connection is already stored. Use /map reset first if you want to replace it.",
   "high_resolution_map_picture.discover.checking": "Checking membership …",

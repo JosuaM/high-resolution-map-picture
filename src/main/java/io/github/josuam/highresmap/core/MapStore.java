@@ -96,11 +96,18 @@ public final class MapStore {
 
     private static String key(String dim, int rx, int rz) { return dim + "/" + rx + "/" + rz; }
 
-    /** Loads the tile, or creates it if {@code create} is set; otherwise {@code null} if there is none yet. */
-    public synchronized Region region(String dim, int rx, int rz, boolean create) {
+    /**
+     * Lädt die Kachel oder erstellt sie bei gesetztem {@code create}; sonst {@code null}, wenn es noch keine gibt.
+     * Die Datei selbst wird ohne die Sperre des Zwischenlagers gelesen: Eine langsame Platte darf den Spieltick nie aufhalten,
+     * der nur fragt, was schon im Speicher ist. Zwei parallele Lesevorgänge derselben Kachel sind harmlos; wer zuerst im Zwischenlager ist, gewinnt.
+     */
+    public Region region(String dim, int rx, int rz, boolean create) {
         String k = key(dim, rx, rz);
-        Region r = cache.get(k);
-        if (r != null) return r;
+        synchronized (this) {
+            Region r = cache.get(k);
+            if (r != null) return r;
+        }
+        Region r = null;
         Path file = tileFile(dim, rx, rz);
         if (Files.isRegularFile(file)) {
             try {
@@ -113,9 +120,18 @@ public final class MapStore {
         }
         if (r == null && create) r = new Region(rx, rz);
         if (r == null) return null;
-        cache.put(k, r);
-        evict();
+        synchronized (this) {
+            Region first = cache.get(k);
+            if (first != null) return first;
+            cache.put(k, r);
+            evict();
+        }
         return r;
+    }
+
+    /** Die Kachel, falls sie schon im Speicher ist, ohne Dateizugriff. Damit langsame Erstleser aus dem Spielthread herausbleiben. */
+    public synchronized Region cachedRegion(String dim, int rx, int rz) {
+        return cache.get(key(dim, rx, rz));
     }
 
     /** Puts a tile that was filled from outside back into memory (it may have been dropped meanwhile) and saves it. */

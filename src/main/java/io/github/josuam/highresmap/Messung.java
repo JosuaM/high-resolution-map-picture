@@ -51,6 +51,12 @@ public final class Messung {
     private static final Ring scanTick = new Ring();
     /** How long reading one chunk takes, whether it changed or not. */
     private static final Ring scanChunk = new Ring();
+    /** Das längste ununterbrochene Teilstück beim Lesen eines Chunks. */
+    private static final Ring scanChunkPiece = new Ring();
+    /** Der schnelle Fingerabdruck samt Kachelfund vor einem Chunk-Scan. */
+    private static final Ring scanQuick = new Ring();
+    /** Der erstmalige Aufbau einer Palette-Information (Cache-Treffer zählen nicht). */
+    private static final Ring paletteCompute = new Ring();
     /** Uploads to the graphics memory, per second (their count, not a time). */
     private static final Ring uploads = new Ring();
     /** Changed columns of the background sharing, per second. */
@@ -60,6 +66,8 @@ public final class Messung {
     private static final int[] latencyPos = new int[3], latencyCount = new int[3];
     /** Uploads that were thrown away because the world had moved on meanwhile. */
     private static volatile long discarded;
+    /** Rechenaufträge, die vor dem teuren Teil gestrichen wurden, weil ihr Kartenstück nicht mehr sichtbar ist. */
+    private static volatile long cancelled;
     /** The answer of the map server to a sent part: nanos from noticing its oldest change, worst and average. */
     private static volatile long syncWorst, syncCount, syncSum;
     /** From starting the share connection to "connected". */
@@ -88,6 +96,21 @@ public final class Messung {
         scanChunk.add(nanos, now());
     }
 
+    /** Das längste ununterbrochene Teilstück eines Chunk-Scans dauerte so lange. */
+    public static void scanChunkPiece(long nanos) {
+        scanChunkPiece.add(nanos, now());
+    }
+
+    /** Der schnelle Teil vor einem Chunk-Scan dauerte so lange. */
+    public static void scanQuick(long nanos) {
+        scanQuick.add(nanos, now());
+    }
+
+    /** Der erstmalige Aufbau einer Palette-Information dauerte so lange. */
+    public static void paletteCompute(long nanos) {
+        paletteCompute.add(nanos, now());
+    }
+
     /** A visible piece stood this long after it was asked for; kind is {@link #KACHEL}, {@link #DETAIL} or {@link #UEBERSICHT}. */
     public static void stueck(int kind, long nanos) {
         synchronized (latencies) {
@@ -105,6 +128,11 @@ public final class Messung {
     /** An upload was thrown away because the world had moved on meanwhile. */
     public static void verworfen() {
         discarded++;
+    }
+
+    /** Ein unsichtbar gewordener Rechenauftrag wurde vor dem teuren Teil gestrichen. */
+    public static void gestrichen() {
+        cancelled++;
     }
 
     /** The map server took {@code columns} changed columns; {@code millis} after the oldest of them was noticed. */
@@ -175,11 +203,18 @@ public final class Messung {
     public static synchronized JsonObject bericht() {
         long now = now();
         JsonObject out = new JsonObject();
-        long[] tick60 = scanTick.window(now, 60), chunk60 = scanChunk.window(now, 60);
+        long[] tick60 = scanTick.window(now, 60), chunk60 = scanChunk.window(now, 60), piece60 = scanChunkPiece.window(now, 60);
         out.addProperty("scan_tick_avg_ms", tick60[2] == 0 ? -1 : ms(tick60[0] / Math.max(1, tick60[2])));
         out.addProperty("scan_tick_max_ms", ms(tick60[1]));
         out.addProperty("scan_chunk_avg_ms", chunk60[2] == 0 ? -1 : ms(chunk60[0] / Math.max(1, chunk60[2])));
         out.addProperty("scan_chunk_max_ms", ms(chunk60[1]));
+        out.addProperty("scan_chunk_piece_avg_ms", piece60[2] == 0 ? -1 : ms(piece60[0] / Math.max(1, piece60[2])));
+        out.addProperty("scan_chunk_piece_max_ms", ms(piece60[1]));
+        long[] quick60 = scanQuick.window(now, 60), palette60 = paletteCompute.window(now, 60);
+        out.addProperty("scan_quick_avg_ms", quick60[2] == 0 ? -1 : ms(quick60[0] / Math.max(1, quick60[2])));
+        out.addProperty("scan_quick_max_ms", ms(quick60[1]));
+        out.addProperty("palette_neu_avg_ms", palette60[2] == 0 ? -1 : ms(palette60[0] / Math.max(1, palette60[2])));
+        out.addProperty("palette_neu_max_ms", ms(palette60[1]));
         out.addProperty("scan_chunks_min", Math.round(chunk60[2] / 6.0) / 10.0);
         for (int kind = 0; kind < 3; kind++) {
             String name = kind == KACHEL ? "kachel" : kind == DETAIL ? "detail" : "uebersicht";
@@ -191,6 +226,7 @@ public final class Messung {
         long[] up60 = uploads.window(now, 60);
         out.addProperty("uploads_min", Math.round(up60[2] / 6.0) / 10.0);
         out.addProperty("uploads_verworfen", discarded);
+        out.addProperty("auftraege_gestrichen", cancelled);
         out.addProperty("textur_mb", Math.round(texPixels * 4.0 / 1024 / 1024 * 10.0) / 10.0);
         out.addProperty("textur_eintraege", texEntries);
         out.addProperty("textur_spitze_mb", Math.round(texPixelsMost * 4.0 / 1024 / 1024 * 10.0) / 10.0);
@@ -219,7 +255,7 @@ public final class Messung {
         lines.add("Kachel: " + (kachel[0] < 0 ? "–" : (int) kachel[0] + " ms (p95 " + (int) kachel[1] + ")")
                 + "  Detail: " + (detail[0] < 0 ? "–" : (int) detail[0] + " ms (p95 " + (int) detail[1] + ")"));
         long[] up60 = uploads.window(now, 60);
-        lines.add("Uploads: " + Math.round(up60[2] / 6.0) / 10.0 + "/min (verworfen " + discarded + ")");
+        lines.add("Uploads: " + Math.round(up60[2] / 6.0) / 10.0 + "/min (verworfen " + discarded + ", gestrichen " + cancelled + ")");
         lines.add("Texturen: " + Math.round(texPixels * 4.0 / 1024 / 1024 * 10.0) / 10.0 + " MB (" + texEntries + "), Spitze "
                 + Math.round(texPixelsMost * 4.0 / 1024 / 1024 * 10.0) / 10.0 + " MB");
         long[] sync60 = syncColumns.window(now, 60);

@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.ImageRenderer;
+import io.github.josuam.highresmap.core.Textures;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Overview;
 import io.github.josuam.highresmap.core.Region;
@@ -14,6 +15,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,7 +34,7 @@ final class MapTextures {
     /** Side of a small detailed piece in blocks. High-resolution pieces cover fewer blocks, so one texture stays at most about 1024 × 1024 pixels. */
     private static final int PIECE = 32;
     /** Computing threads: the tiles of a view no longer wait for each other. */
-    private static final int THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 4));
+    private static final int THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
 
     /** Blocks of one detailed piece for this texture resolution (powers of two, so pieces always lie inside one map tile). */
     static int pieceBlocks(int px) {
@@ -78,7 +80,41 @@ final class MapTextures {
     private static long clock;
     /** Value of {@link #clock} at the start of the frame being drawn and of the one before; what was used since is never thrown out. */
     private static long thisFrame, previousFrame;
-    private static int generation;
+    private static volatile int generation;
+    /** In welchem Kartenbild ein Schlüssel zuletzt angefordert wurde; Helferthreads lesen das nur. */
+    private static final Map<Key, Integer> VISIBLE = new ConcurrentHashMap<>();
+    private static volatile int viewFrame;
+    private static MapStore textureStore;
+    private static Textures textureCache;
+    private static MapStore textureWarmStore;
+    private static int textureWarmSize = -1;
+
+    /** Ein Texturzwischenlager je Welt: sonst lädt und skaliert jedes sichtbare Kartenstück dieselben PNGs erneut. */
+    private static synchronized Textures texturesFor(MapStore store) {
+        if (textureStore != store) {
+            textureStore = store;
+            textureCache = new Textures(store);
+        }
+        return textureCache;
+    }
+
+    /**
+     * Liest und skaliert die Palettenbilder einmal auf dem langsamen Vorwärm-Thread. Sonst macht das erste Detailstück
+     * genau beim Öffnen der Karte für Dutzende Texturen dieselbe Arbeit. Neue Paletteneinträge wiederholen den Lauf;
+     * schon zwischengelagerte kosten dann fast nichts.
+     */
+    static void warmTextures(MapStore store) {
+        int size = store.palette.size();
+        if (textureWarmStore == store && textureWarmSize == size) return;
+        textureWarmStore = store;
+        textureWarmSize = size;
+        warmPool().submit(() -> {
+            Textures textures = texturesFor(store);
+            for (int id = 1; id < store.palette.size(); id++) {
+                if (store.palette.get(id) != null) textures.scaled(id, 2);
+            }
+        });
+    }
 
     /** The detailed pieces of one computing thread; a new one when the world (and with it the store) changes. */
     private static final class PieceHolder {
@@ -140,6 +176,10 @@ final class MapTextures {
             ENTRIES.clear();
             UPLOADS.clear();
             UPLOADS_WARM.clear();
+            textureStore = null;
+            textureCache = null;
+            textureWarmStore = null;
+            textureWarmSize = -1;
         });
     }
 
@@ -156,14 +196,44 @@ final class MapTextures {
     static void newFrame() {
         previousFrame = thisFrame;
         thisFrame = clock;
+        viewFrame++;
+        if ((viewFrame & 255) == 0) VISIBLE.values().removeIf(frame -> frame < viewFrame - 2);
+    }
+
+    private static void seen(Key key) {
+        VISIBLE.put(key, viewFrame);
+    }
+
+    /** Die Karte ist zu: nichts davon ist noch sichtbar, auch wenn keine neue Bildnummer mehr kommt. */
+    static void closeView() {
+        VISIBLE.clear();
+    }
+
+    /** Das laufende oder gerade erst vergangene Bild zählt noch als sichtbar; so kostet ein Bildwechsel keine gültigen Aufträge. */
+    private static boolean visible(Key key) {
+        Integer frame = VISIBLE.get(key);
+        return frame != null && frame >= viewFrame - 1;
+    }
+
+    /** Ein Rechenauftrag, der nie begonnen oder vor dem teuren Teil abgebrochen wurde. */
+    private static void cancelCompute(Minecraft mc, Entry e) {
+        mc.execute(() -> {
+            e.loading = false;
+            e.requestedAt = 0;
+            Messung.gestrichen();
+        });
     }
 
     /**
-     * Runs waiting uploads on the game thread, at most {@code most} of them: few while playing (the map is kept ready in
-     * the background without a single stutter), many per frame while the map is open. Also tidies the cache, once per call.
+     * Führt wartende Uploads im Spielthread innerhalb eines kleinen Zeitbudgets aus: wenig während des Spielens (die Karte
+     * wird ohne Ruckler bereitgehalten), mehr pro Bild bei geöffneter Karte. Kleine Stücke warten deshalb nicht mehr hinter
+     * einer künstlichen festen Uploadzahl. Räumt außerdem bei jedem Aufruf den Zwischenlager auf.
      */
-    static void pump(int most) {
-        for (int i = 0; i < most; i++) {
+    static void pump(long nanos) {
+        long start = System.nanoTime();
+        boolean first = true;
+        while (first || System.nanoTime() - start < nanos) {
+            first = false;
             Runnable r = UPLOADS.poll();
             if (r == null) r = UPLOADS_WARM.poll();
             if (r == null) break;
@@ -179,6 +249,7 @@ final class MapTextures {
     /** The texture of a map tile, or one of the same tile in another resolution while this one is still being computed. Call on the game thread only. */
     static Tex get(MapStore store, String dimension, int rx, int rz, int lod) {
         Key key = new Key(dimension, rx, rz, lod, 0);
+        seen(key);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         if (prepare(store, key, e)) {
@@ -238,6 +309,10 @@ final class MapTextures {
                 return;
             }
             // Read without the lock of the store: the recording on the game tick must not wait for a file.
+            if (!warm && !visible(key)) {
+                cancelCompute(mc, e);
+                return;
+            }
             Region region = store.readRegion(key.dimension(), key.rx(), key.rz());
             if (region == null) {
                 // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
@@ -248,11 +323,15 @@ final class MapTextures {
                 });
                 return;
             }
+            if (!warm && !visible(key)) {
+                cancelCompute(mc, e);
+                return;
+            }
             int version = region.version;
             int[] image = Overview.colors(region, store.palette, key.lod());
             int size = Region.SIZE / key.lod();
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
-                upload(mc, key, e, image, size, version, gen);
+                upload(mc, key, e, image, size, version, gen, warm);
                 e.loading = false;
             });
         } catch (RuntimeException ex) {
@@ -268,6 +347,7 @@ final class MapTextures {
      */
     static Identifier overview(String layer, int rx, int rz, boolean needed) {
         Key key = new Key(layer, rx, rz, -1, 0);
+        seen(key);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         Path file = SharedMap.overview(layer, rx, rz);
@@ -280,6 +360,10 @@ final class MapTextures {
             pool().submit(() -> {
                 try {
                     if (gen != generation) return;
+                    if (!visible(key)) {
+                        cancelCompute(mc, e);
+                        return;
+                    }
                     int[] image = overviewImage(file);
                     UPLOADS.add(() -> {
                         uploadOverview(mc, key, e, image, file, gen);
@@ -313,7 +397,8 @@ final class MapTextures {
     }
 
     private static void uploadOverview(Minecraft mc, Key key, Entry e, int[] argb, Path file, int gen) {
-        if (gen != generation) {
+        if (gen != generation || !visible(key)) {
+            e.requestedAt = 0;
             Messung.verworfen();
             return;
         }
@@ -338,6 +423,7 @@ final class MapTextures {
     /** The piece {@code bx, bz} (in pieces of {@link #PIECE} blocks) with real block textures; {@code null} until it is drawn. */
     static Identifier detail(MapStore store, String dimension, int bx, int bz, int px) {
         Key key = new Key(dimension, bx, bz, 1, px);
+        seen(key);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         int side = pieceBlocks(px);
@@ -359,6 +445,10 @@ final class MapTextures {
                         mc.execute(() -> e.loading = false);
                         return;
                     }
+                    if (!visible(key)) {
+                        cancelCompute(mc, e);
+                        return;
+                    }
                     int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
                     if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
                         mc.execute(() -> { e.empty = true; e.version = version; e.loading = false; });
@@ -366,12 +456,20 @@ final class MapTextures {
                     }
                     PieceHolder holder = PIECES.get();
                     if (holder.piece == null || holder.store != store) {
-                        holder.piece = new ImageRenderer.Piece(store);
+                        holder.piece = new ImageRenderer.Piece(store, texturesFor(store));
                         holder.store = store;
                     }
-                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength);
+                    if (!visible(key)) {
+                        cancelCompute(mc, e);
+                        return;
+                    }
+                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength, () -> !visible(key));
+                    if (image == null) {
+                        cancelCompute(mc, e);
+                        return;
+                    }
                     UPLOADS.add(() -> {
-                        upload(mc, key, e, image, side * px, version, gen);
+                        upload(mc, key, e, image, side * px, version, gen, false);
                         e.loading = false;
                     });
                 } catch (RuntimeException ex) {
@@ -383,8 +481,9 @@ final class MapTextures {
         return e.id;
     }
 
-    private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen) {
-        if (gen != generation) {
+    private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen, boolean warm) {
+        if (gen != generation || !warm && !visible(key)) {
+            e.requestedAt = 0;
             Messung.verworfen();
             return;
         }

@@ -2,11 +2,16 @@ package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Palette;
+import io.github.josuam.highresmap.core.PngWriter;
 import io.github.josuam.highresmap.core.Textures;
 import io.github.josuam.highresmap.core.TopView;
+import io.github.josuam.highresmap.mixin.SpriteContentsAccessor;
+import com.mojang.blaze3d.platform.NativeImage;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -30,7 +35,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -38,6 +42,7 @@ import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.material.Fluids;
 import org.joml.Vector3fc;
 
 /**
@@ -53,6 +58,9 @@ final class PaletteBuilder {
 
     private final MapStore store;
     private final Map<BlockState, Info> cache = new HashMap<>();
+    /** Durchschnittsfarben und Pixel je Textur: viele Blockzustände benutzen dieselbe Textur mit anderen Formen. */
+    private final Map<String, Integer> textureColors = new HashMap<>();
+    private final Map<TextureAtlasSprite, int[][]> spritePixels = new HashMap<>();
 
     private boolean upgraded;
 
@@ -63,11 +71,13 @@ final class PaletteBuilder {
         if (!upgraded) { upgraded = true; upgradeOldPictures(mc); upgradeGrayColors(mc); }
         Info info = cache.get(state);
         if (info == null) {
+            long start = System.nanoTime();
             try {
                 info = compute(mc, state);
             } catch (RuntimeException e) {
                 info = NOTHING; // an unknown block type must not stop the scan
             }
+            Messung.paletteCompute(System.nanoTime() - start);
             if (info == null) info = NOTHING;
             cache.put(state, info);
         }
@@ -83,7 +93,7 @@ final class PaletteBuilder {
             FluidModel fluid = mc.getModelManager().getFluidStateModelSet().get(state.getFluidState());
             sprite = fluid.stillMaterial().sprite();
             tint = fluid.tintSource();
-            flags = state.getFluidState().is(FluidTags.WATER) ? Palette.WATER : Palette.OPAQUE;
+            flags = state.getFluidState().is(Fluids.WATER) ? Palette.WATER : Palette.OPAQUE;
         } else {
             if (state.getRenderShape() == RenderShape.INVISIBLE) return null;
             // Everything that is not a full cube (plants, torches, slabs, stairs, fences …) is drawn as seen from above.
@@ -102,7 +112,7 @@ final class PaletteBuilder {
         }
         Identifier name = sprite.contents().name();
         String texture = name.getNamespace() + "/" + name.getPath();
-        int average = saveTexture(mc, name, texture);
+        int average = saveTexture(mc, name, texture, sprite);
         int id = store.palette.idFor(texture, flags, average, blockName(state));
         if (id == 0) return null;
         return new Info(id, tint, (flags & Palette.OPAQUE) != 0 || (flags & Palette.LEAVES) != 0);
@@ -168,17 +178,59 @@ final class PaletteBuilder {
 
     /** {pixels, {side length}} of a sprite of the current resource pack; empty if not readable. */
     private int[][] pixels(Minecraft mc, TextureAtlasSprite sprite) {
+        if (spritePixels.containsKey(sprite)) return spritePixels.get(sprite);
+        int[][] result = readSprite(sprite);
+        spritePixels.put(sprite, result);
         Identifier name = sprite.contents().name();
-        String texture = name.getNamespace() + "/" + name.getPath();
-        saveTexture(mc, name, texture);
+        copyTexture(mc, name, name.getNamespace() + "/" + name.getPath());
+        return result;
+    }
+
+    /** Das erste Bild der Animation, direkt aus dem ohnehin geladenen Sprite des Spiels (ARGB). */
+    private static int[][] readSprite(TextureAtlasSprite sprite) {
         try {
-            Path file = store.textureFile(texture);
-            if (!Files.isRegularFile(file)) return new int[0][];
-            int[] size = new int[1];
-            int[] pixels = Textures.readSquare(file, size);
-            return pixels == null ? new int[0][] : new int[][] {pixels, size};
-        } catch (IOException | RuntimeException e) {
+            NativeImage image = ((SpriteContentsAccessor) sprite.contents()).highresmap$originalImage();
+            if (image == null || image.isClosed()) return new int[0][];
+            int w = Math.min(sprite.contents().width(), image.getWidth());
+            int h = Math.min(Math.min(sprite.contents().height(), w), image.getHeight());
+            if (w <= 0 || h <= 0) return new int[0][];
+            int[] all = image.getPixelsABGR();
+            int[] pixels = new int[w * h];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int abgr = all[y * image.getWidth() + x];
+                    pixels[y * w + x] = (abgr & 0xFF00FF00) | ((abgr & 0xFF) << 16) | ((abgr >>> 16) & 0xFF);
+                }
+            }
+            // Nur quadratische Ausschnitte: Bei (seltenen) Bildern, die breiter als hoch sind, das linke Quadrat nehmen.
+            if (h < w) {
+                int[] square = new int[h * h];
+                for (int y = 0; y < h; y++) System.arraycopy(pixels, y * w, square, y * h, h);
+                pixels = square;
+                w = h;
+            }
+            return new int[][] {pixels, new int[] {w}};
+        } catch (RuntimeException e) {
             return new int[0][];
+        }
+    }
+
+    /** Legt die Texturdatei für späteres Zeichnen und Exportieren in den Kartenordner. */
+    private void copyTexture(Minecraft mc, Identifier name, String texture) {
+        Path target = store.textureFile(texture);
+        try {
+            if (Files.isRegularFile(target)) return;
+            Identifier source = Identifier.fromNamespaceAndPath(name.getNamespace(), "textures/" + name.getPath() + ".png");
+            Optional<Resource> resource = mc.getResourceManager().getResource(source);
+            if (resource.isEmpty()) return;
+            Files.createDirectories(target.getParent());
+            try (InputStream in = resource.get().open()) {
+                Path temp = target.resolveSibling(target.getFileName() + ".tmp");
+                Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
+                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Eine nicht kopierbare Textur ist unten grau; sie darf den Scan nicht stoppen.
         }
     }
 
@@ -191,10 +243,10 @@ final class PaletteBuilder {
         try {
             if (!Files.isRegularFile(target)) {
                 Files.createDirectories(target.getParent());
-                BufferedImage image = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-                image.setRGB(0, 0, size, size, argb, 0, size);
                 Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-                ImageIO.write(image, "png", temp.toFile());
+                try (OutputStream out = Files.newOutputStream(temp); PngWriter png = new PngWriter(out, size, size)) {
+                    for (int y = 0; y < size; y++) png.writeRow(argb, y * size);
+                }
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
             return texture;
@@ -348,24 +400,48 @@ final class PaletteBuilder {
     }
 
     /** Stores the texture file in the map folder (if not there yet) and returns its average colour. */
-    private int saveTexture(Minecraft mc, Identifier name, String texture) {
-        Path target = store.textureFile(texture);
-        try {
-            if (!Files.isRegularFile(target)) {
-                Identifier source = Identifier.fromNamespaceAndPath(name.getNamespace(), "textures/" + name.getPath() + ".png");
-                Optional<Resource> resource = mc.getResourceManager().getResource(source);
-                if (resource.isEmpty()) return FALLBACK_COLOR;
-                Files.createDirectories(target.getParent());
-                try (InputStream in = resource.get().open()) {
-                    Path temp = target.resolveSibling(target.getFileName() + ".tmp");
-                    Files.copy(in, temp, StandardCopyOption.REPLACE_EXISTING);
-                    Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-                }
+    private int saveTexture(Minecraft mc, Identifier name, String texture, TextureAtlasSprite sprite) {
+        Integer cached = textureColors.get(texture);
+        if (cached != null) return cached;
+        copyTexture(mc, name, texture);
+        int result = FALLBACK_COLOR;
+        int[][] pixels = pixels(mc, sprite);
+        if (pixels.length != 0) {
+            result = Textures.averageColor(pixels[0]);
+        } else {
+            try {
+                int[] filePixels = Textures.readSquare(store.textureFile(texture), new int[1]);
+                if (filePixels != null) result = Textures.averageColor(filePixels);
+            } catch (IOException | RuntimeException e) {
+                // Der graue Ersatzwert unten; eine kaputte Textur darf den Scan nicht stoppen.
             }
-            int[] pixels = Textures.readSquare(target, new int[1]);
-            return pixels == null ? FALLBACK_COLOR : Textures.averageColor(pixels);
-        } catch (IOException | RuntimeException e) {
-            return FALLBACK_COLOR;
         }
+        textureColors.put(texture, result);
+        return result;
     }
+
+    /** Einmalige Klassen- und Kompressorkosten des Bildwegs früh und abseits des ersten Chunk-Scans. */
+    public static void warmUp() {
+        if (warmedUp) return;
+        warmedUp = true;
+        Thread thread = new Thread(() -> {
+            try {
+                int[] pixel = {0xFF808080};
+                float[][] pos = {{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}};
+                float[][] uv = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+                TopView.draw(java.util.List.of(new TopView.Face(pos, uv, pixel, 1, false)));
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (PngWriter png = new PngWriter(bytes, 1, 1)) {
+                    png.writeRow(pixel, 0);
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // Das Aufwärmen ist nur eine Tempo-Hilfe; Fehler hier bedeuten nichts.
+            }
+        }, "hrmp-palette-warmup");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    private static volatile boolean warmedUp;
 }

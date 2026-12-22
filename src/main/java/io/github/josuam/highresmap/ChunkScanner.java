@@ -9,13 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockAndTintGetter;
@@ -24,6 +26,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -42,10 +45,21 @@ final class ChunkScanner {
     private static final int NEAR_RADIUS = 2;             // the chunks around the player, where you build
     private static final int NEAR_INTERVAL = 20;          // they are checked every second, so that a new block is noticed at once
 
+    /** Liest Kartenkacheln von der Platte (und durch Verdrängung fällige Schreibarbeit) abseits des Spielthreads. */
+    private static final ExecutorService REGION_LOADS = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "hrmp-region-load");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        return thread;
+    });
+
     private final MapStore store;
     private final PaletteBuilder palette;
     private final ArrayDeque<ChunkPos> queue = new ArrayDeque<>();
     private final Set<Long> queued = new HashSet<>();
+    /** Die nahen Chunks der laufenden Sekunde, über die nächsten Ticks verteilt statt auf einmal teuer. */
+    private final ArrayDeque<ChunkPos> nearQueue = new ArrayDeque<>();
+    private final Set<Long> nearQueued = new HashSet<>();
     private List<ChunkPos> refreshList = new ArrayList<>();
     private int refreshPos;
     private ChunkPos listCenter;
@@ -54,6 +68,11 @@ final class ChunkScanner {
     private final Map<Long, long[]> state = new HashMap<>();
     /** Chunks whose biome colours were read while a neighbour was still missing; they are read again once all are there. */
     private final Set<Long> untinted = new HashSet<>();
+    /** Chunks, deren Kachel gerade im Hintergrund gelesen wird; sobald sie im Speicher ist, geht es weiter. */
+    private final Map<Long, ChunkPos> waitingForRegion = new HashMap<>();
+    private final Set<String> loadingRegions = ConcurrentHashMap.newKeySet();
+    /** Der Chunk, dessen genaues Lesen über mehrere Ticks verteilt ist; höchstens einer, damit nichts doppelt läuft. */
+    private ScanWork active;
     private int ticks;
     private String dimension = "";
     /** The recorded layers of the current dimension: one, or roof and ground below a height (dimensions with a ceiling). */
@@ -85,6 +104,8 @@ final class ChunkScanner {
         if (level.dimensionType().hasCeiling()) adoptOldGround(dim, wanted.get(1));
         queue.clear();
         queued.clear();
+        nearQueue.clear();
+        nearQueued.clear();
         refreshList = new ArrayList<>();
         refreshPos = 0;
         ticks = 0;
@@ -92,6 +113,8 @@ final class ChunkScanner {
         listCenter = null;
         state.clear();
         untinted.clear();
+        waitingForRegion.clear();
+        active = null;
     }
 
     /** Before version 0.4.0 there was one layer below the ceiling; it becomes the layer below the chosen height. */
@@ -106,12 +129,14 @@ final class ChunkScanner {
 
     void chunkLoaded(ChunkPos pos) {
         state.remove(pos.pack()); // a freshly loaded chunk is always read completely
+        if (active != null && active.pos.pack() == pos.pack()) active = null;
         if (queued.add(pos.pack())) queue.add(pos);
     }
 
     /**
-     * Called once per game tick. New chunks come first (with more time on a large backlog); the rest of the budget is used to
-     * check in turn whether the loaded chunks have changed. Unchanged chunks cost almost nothing.
+     * Einmal je Spieltick. Neue Chunks kommen zuerst (mit mehr Zeit bei einem großen Rückstau); mit dem Rest des Budgets
+     * wird der Reihe nach geprüft, ob geladene Chunks sich geändert haben. Unveränderte Chunks kosten fast nichts. Ein geänderter
+     * Chunk wird Spalte für Spalte gelesen und darf im nächsten Tick fortgesetzt werden: Ein teurer Chunk blockiert den Spielthread nicht mehr am Stück.
      */
     void tick(Minecraft mc, ClientLevel level) {
         if (mc.player == null) return;
@@ -126,21 +151,54 @@ final class ChunkScanner {
         long start = System.nanoTime();
         long budget = queue.size() >= BACKLOG_FROM ? BUDGET_BACKLOG : queue.isEmpty() ? BUDGET_IDLE : BUDGET_NEW;
         long end = start + budget;
-        while (System.nanoTime() < end && !queue.isEmpty()) {
-            ChunkPos p = queue.poll();
-            queued.remove(p.pack());
-            safeRead(mc, level, p, true);
-        }
         if (ticks % NEAR_INTERVAL == 0) {
             for (int dz = -NEAR_RADIUS; dz <= NEAR_RADIUS; dz++) {
                 for (int dx = -NEAR_RADIUS; dx <= NEAR_RADIUS; dx++) {
-                    if (System.nanoTime() < end + BUDGET_IDLE) safeRead(mc, level, new ChunkPos(here.x() + dx, here.z() + dz), false);
+                    ChunkPos p = new ChunkPos(here.x() + dx, here.z() + dz);
+                    if (nearQueued.add(p.pack())) nearQueue.add(p);
                 }
             }
         }
-        // Use the rest of the budget to re-check in turn (near before far).
-        while (System.nanoTime() < end && refreshPos < refreshList.size()) {
-            safeRead(mc, level, refreshList.get(refreshPos++), false);
+        while (System.nanoTime() < end) {
+            if (active != null) {
+                continueScan(mc, level, end);
+                if (active != null) break;
+                continue;
+            }
+            if (!waitingForRegion.isEmpty()) {
+                ChunkPos ready = null;
+                var waiting = waitingForRegion.entrySet().iterator();
+                while (waiting.hasNext()) {
+                    var entry = waiting.next();
+                    if (regionsInMemory(entry.getValue())) {
+                        ready = entry.getValue();
+                        waiting.remove();
+                        break;
+                    }
+                    preloadRegions(entry.getValue()); // after a failed read the next tick tries again
+                }
+                if (ready != null) {
+                    safeRead(mc, level, ready, false);
+                    continue;
+                }
+            }
+            if (!queue.isEmpty()) {
+                ChunkPos p = queue.poll();
+                queued.remove(p.pack());
+                safeRead(mc, level, p, true);
+                continue;
+            }
+            if (!nearQueue.isEmpty()) {
+                ChunkPos p = nearQueue.poll();
+                nearQueued.remove(p.pack());
+                safeRead(mc, level, p, false);
+                continue;
+            }
+            if (refreshPos < refreshList.size()) {
+                safeRead(mc, level, refreshList.get(refreshPos++), false);
+                continue;
+            }
+            break;
         }
         Messung.scanTick(System.nanoTime() - tickStart);
     }
@@ -150,6 +208,7 @@ final class ChunkScanner {
         try {
             readChunk(mc, level, p, fresh);
         } catch (RuntimeException e) {
+            active = null; // do not try the same half-read chunk for ever
             if (reportedErrors++ < 5) HighResMapClient.LOG.warn("Could not scan chunk {}", p, e);
         }
     }
@@ -174,6 +233,43 @@ final class ChunkScanner {
         lastListBuild = ticks;
     }
 
+    /** Das genaue Lesen eines Chunks, über mehrere Ticks verteilt. Jede Spalte ist unabhängig; die Arrays werden nur hier wiederverwendet. */
+    private static final class ScanWork {
+        final ChunkPos pos;
+        final long[] now;
+        final boolean surrounded, recompute;
+        final Region[] regions;
+        final int[] upperLimits, minLimits;
+        final boolean[] scanLayer;
+        final BlockAndTintGetter biomeColors;
+        final short[] ids = new short[Region.LAYERS];
+        final short[] heights = new short[Region.LAYERS];
+        final int[] tints = new int[Region.LAYERS];
+        int layer, column;
+        /** Höhe und durchsichtige Lagen einer halb gelesenen Spalte; erst am Spaltenende wird sie in die Region geschrieben. */
+        int scanY = Integer.MIN_VALUE, seeThrough;
+        long nanos, worstPiece;
+
+        ScanWork(ChunkPos pos, long[] now, boolean surrounded, boolean recompute, Region[] regions, int[] upperLimits, int[] minLimits,
+                boolean[] scanLayer, BlockAndTintGetter biomeColors, long nanos) {
+            this.pos = pos;
+            this.now = now;
+            this.surrounded = surrounded;
+            this.recompute = recompute;
+            this.regions = regions;
+            this.upperLimits = upperLimits;
+            this.minLimits = minLimits;
+            this.scanLayer = scanLayer;
+            this.biomeColors = biomeColors;
+            this.nanos = nanos;
+            this.worstPiece = nanos;
+        }
+    }
+
+    /**
+     * Der Schnellcheck eines Chunks: Er nimmt den Fingerabdruck jeder Schicht auf und merkt sich die Sichtung. Nur ein geänderter
+     * (oder fälliger) Chunk wird ein {@link ScanWork}; ein unveränderter ist hier fertig und kostet einen Bruchteil einer Millisekunde.
+     */
     private void readChunk(Minecraft mc, ClientLevel level, ChunkPos p, boolean fresh) {
         long chunkStart = System.nanoTime();
         ChunkAccess access = level.getChunk(p.x(), p.z(), ChunkStatus.FULL, false);
@@ -186,49 +282,96 @@ final class ChunkScanner {
         boolean repaint = surrounded && untinted.contains(p.pack());
         boolean full = previous == null || fresh || repaint || ticks - previous[0] > FULL_READ_AFTER_TICKS;
         boolean recompute = previous == null || fresh || repaint;
-        long[] now = new long[layers.size() + 1];
-        now[0] = full ? ticks : previous[0];
-        boolean read = false;
-        for (int n = 0; n < layers.size(); n++) {
-            Integer below = Names.belowY(layers.get(n));
-            int upperLimit = below == null ? maxY : Math.min(maxY, below);
-            Integer from = Names.fromY(layers.get(n));
-            now[n + 1] = readLayer(mc, level, chunk, p, layers.get(n), upperLimit, from == null ? minY : Math.max(minY, from), maxY, full, previous == null ? null : previous[n + 1], recompute, surrounded);
-            if (full || previous == null || previous[n + 1] != now[n + 1]) read = true;
-        }
-        state.put(p.pack(), now);
-        if (surrounded) untinted.remove(p.pack());
-        else if (recompute) untinted.add(p.pack());
-        if (read) scanned++;
-        Messung.scanChunk(System.nanoTime() - chunkStart);
-    }
-
-    private static boolean surrounded(ClientLevel level, ChunkPos p) {
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if ((dx != 0 || dz != 0) && !(level.getChunk(p.x() + dx, p.z() + dz, ChunkStatus.FULL, false) instanceof LevelChunk)) return false;
+        int count = layers.size();
+        int rx = Math.floorDiv(p.x(), 32), rz = Math.floorDiv(p.z(), 32);
+        Region[] regions = new Region[count];
+        boolean waiting = false;
+        for (int n = 0; n < count; n++) {
+            regions[n] = store.cachedRegion(layers.get(n), rx, rz);
+            if (regions[n] == null) {
+                preloadRegion(layers.get(n), rx, rz);
+                waiting = true;
             }
         }
+        if (waiting) {
+            // Eine Kachel von mehreren Megabyte wird nie im Spielthread entpackt. Der Chunk kommt dran, sobald das langsame Lesen fertig ist.
+            waitingForRegion.put(p.pack(), p);
+            return;
+        }
+        long[] now = new long[count + 1];
+        now[0] = full ? ticks : previous[0];
+        int[] upperLimits = new int[count], minLimits = new int[count];
+        boolean read = false;
+        boolean[] scanLayer = new boolean[count];
+        for (int n = 0; n < count; n++) {
+            String layerId = layers.get(n);
+            Integer below = Names.belowY(layerId);
+            int upperLimit = below == null ? maxY : Math.min(maxY, below);
+            Integer from = Names.fromY(layerId);
+            int lowerLimit = from == null ? minY : Math.max(minY, from);
+            int[] cut = Settings.slice(HighResMapClient.worldKey(), layerId, p.x(), p.z());
+            if (cut != null) {
+                upperLimit = Math.min(upperLimit, cut[1]);
+                lowerLimit = Math.max(lowerLimit, cut[0]);
+            }
+            now[n + 1] = fingerprint(chunk, p, upperLimit, lowerLimit, maxY, cut);
+            int rxTime = regions[n].rx, rzTime = regions[n].rz;
+            long seenAt = System.currentTimeMillis() / 1000;
+            if (times.loaded(layerId, rxTime, rzTime) != null) {
+                times.mark(layerId, regions[n], p.x(), p.z(), seenAt);
+            } else {
+                // Erst ein kleines Zeitbild je Karte lesen: Datei und Erstaufbau gehören nicht in den Spieltick.
+                Region timeRegion = regions[n];
+                REGION_LOADS.submit(() -> times.mark(layerId, timeRegion, p.x(), p.z(), seenAt));
+            }
+            upperLimits[n] = upperLimit;
+            minLimits[n] = lowerLimit;
+            scanLayer[n] = full || previous == null || previous[n + 1] != now[n + 1];
+            if (scanLayer[n]) read = true;
+        }
+        long elapsed = System.nanoTime() - chunkStart;
+        Messung.scanQuick(elapsed);
+        if (!read) {
+            state.put(p.pack(), now);
+            if (surrounded) untinted.remove(p.pack());
+            else if (recompute) untinted.add(p.pack());
+            Messung.scanChunk(elapsed);
+            Messung.scanChunkPiece(elapsed);
+            return;
+        }
+        active = new ScanWork(p, now, surrounded, recompute, regions, upperLimits, minLimits, scanLayer, BiomeColors.of(level, p, surrounded), elapsed);
+    }
+
+    /** Ob alle Schichtkacheln dieses Chunks schon im Speicher sind. */
+    private boolean regionsInMemory(ChunkPos p) {
+        int rx = Math.floorDiv(p.x(), 32), rz = Math.floorDiv(p.z(), 32);
+        for (String layer : layers) if (store.cachedRegion(layer, rx, rz) == null) return false;
         return true;
     }
 
-    /** Reads one layer of a chunk (unless its surface is unchanged) and returns the fingerprint of its surface. */
-    private long readLayer(Minecraft mc, ClientLevel level, LevelChunk chunk, ChunkPos p, String layerId, int upperLimit, int minY, int maxY,
-            boolean full, Long before, boolean recomputeTints, boolean surrounded) {
+    private void preloadRegions(ChunkPos p) {
+        int rx = Math.floorDiv(p.x(), 32), rz = Math.floorDiv(p.z(), 32);
+        for (String layer : layers) if (store.cachedRegion(layer, rx, rz) == null) preloadRegion(layer, rx, rz);
+    }
+
+    /** Liest eine Kachel einmal auf dem langsamen Thread; danach fragt der Spielthread nur noch den Speicherzwischenlager. */
+    private void preloadRegion(String layer, int rx, int rz) {
+        String key = layer + "/" + rx + "/" + rz;
+        if (!loadingRegions.add(key)) return;
+        REGION_LOADS.submit(() -> {
+            try {
+                store.region(layer, rx, rz, true);
+            } catch (RuntimeException e) {
+                HighResMapClient.LOG.warn("Could not read map tile {} {}", layer, rx + "/" + rz, e);
+            } finally {
+                loadingRegions.remove(key);
+            }
+        });
+    }
+
+    /** Schnellcheck: Oberflächenhöhe und oberster Block jeder Spalte, genau wie vor einem genauen Lesen. */
+    private static long fingerprint(LevelChunk chunk, ChunkPos p, int upperLimit, int minY, int maxY, int[] cut) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        // Colours come from the biome itself, unblended; the renderer blends them (see core/Tints).
-        BlockAndTintGetter biomeColors = BiomeColors.of(level, p, surrounded);
-
-        // An area with a height range (set by the owner of the map, not the usual rule) is a cross-section: only the blocks from its
-        // lower to its upper height count, as if the roof above were taken off.
-        int[] cut = Settings.slice(HighResMapClient.worldKey(), layerId, p.x(), p.z());
-        if (cut != null) {
-            upperLimit = Math.min(upperLimit, cut[1]);
-            minY = Math.max(minY, cut[0]);
-        }
-
-        // Quick check: same surface (height and top block per column) as at the last read? Then nothing has changed.
-        // In a cross-section the first block below the upper height counts instead (what is above is cut away).
         long fingerprint = 1125899906842597L;
         if (cut != null) fingerprint = fingerprint * 31 + cut[0] * 1000L + cut[1];
         for (int lz = 0; lz < 16; lz++) {
@@ -238,10 +381,9 @@ final class ChunkScanner {
                 pos.set(p.x() * 16 + lx, top, p.z() * 16 + lz);
                 BlockState first = chunk.getBlockState(pos);
                 if (cut != null) {
-                    while (top > minY && first.isAir()) {
-                        pos.setY(--top);
-                        first = chunk.getBlockState(pos);
-                    }
+                    top = firstNonAir(chunk, pos, top, minY);
+                    pos.setY(top);
+                    first = chunk.getBlockState(pos);
                     fingerprint = fingerprint * 31 + top;
                 } else {
                     fingerprint = fingerprint * 31 + start;
@@ -249,57 +391,156 @@ final class ChunkScanner {
                 fingerprint = fingerprint * 31 + first.hashCode();
             }
         }
-        Region region = store.region(layerId, Math.floorDiv(p.x(), 32), Math.floorDiv(p.z(), 32), true);
-        times.mark(layerId, region, p.x(), p.z(), System.currentTimeMillis() / 1000);
-        if (!full && before != null && before == fingerprint) return fingerprint;
+        return fingerprint;
+    }
 
-        // A chunk that is already on the map keeps its tints (biomes do not change) as long as block and height are the same.
-        // Tinting by biome is the most expensive step. A freshly loaded chunk recomputes everything, but only once all neighbours
-        // are there: at the edge of the view the biome is only a guess and would replace a correct colour.
-        short[] ids = new short[Region.LAYERS];
-        short[] heights = new short[Region.LAYERS];
-        int[] tints = new int[Region.LAYERS];
-        for (int lz = 0; lz < 16; lz++) {
-            for (int lx = 0; lx < 16; lx++) {
-                int wx = p.x() * 16 + lx, wz = p.z() * 16 + lz;
-                int idx = Region.index(wx, wz);
-                Arrays.fill(ids, (short) 0);
-                Arrays.fill(heights, (short) 0);
-                Arrays.fill(tints, 0);
-                // WORLD_SURFACE is the first free height above the topmost block.
-                int start = Math.min(upperLimit, Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz)));
-                int seeThrough = 0;
-                for (int y = start; y >= minY; y--) {
-                    pos.set(wx, y, wz);
-                    BlockState blockState = chunk.getBlockState(pos);
-                    PaletteBuilder.Info info = palette.info(mc, blockState);
-                    if (info == null) continue;
-                    int layer;
-                    if (info.opaque()) {
-                        layer = Region.LAYERS - 1;
-                    } else {
-                        if (seeThrough >= Region.LAYERS - 1) continue;
-                        // Water under water (and the same plant twice in a row) only counts once.
-                        if (seeThrough > 0 && ids[seeThrough - 1] == info.paletteId()) continue;
-                        layer = seeThrough;
-                    }
-                    int tint;
-                    if (info.tint() == null) {
-                        tint = 0xFFFFFF;
-                    } else if (!(recomputeTints && surrounded) && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
-                        tint = region.tint[layer][idx];
-                    } else {
-                        tint = info.tint().colorInWorld(blockState, biomeColors, pos) & 0xFFFFFF;
-                    }
-                    ids[layer] = (short) info.paletteId();
-                    heights[layer] = (short) y;
-                    tints[layer] = tint;
-                    if (info.opaque()) break;
-                    seeThrough++;
-                }
-                region.set(idx, ids, heights, tints);
+    /** Höchster nichtleerer Block ab {@code top}; leere Sektionen werden als Ganzes übersprungen. */
+    private static int firstNonAir(LevelChunk chunk, BlockPos.MutableBlockPos pos, int top, int minY) {
+        int y = top;
+        while (y > minY) {
+            int sectionIndex = chunk.getSectionIndex(y);
+            int sectionBottom = Math.max(minY, chunk.getSectionYFromSectionIndex(sectionIndex) * 16);
+            LevelChunkSection section = chunk.getSection(sectionIndex);
+            if (section == null || section.hasOnlyAir()) {
+                y = sectionBottom - 1;
+                continue;
+            }
+            while (y >= sectionBottom) {
+                pos.setY(y);
+                if (!chunk.getBlockState(pos).isAir()) return y;
+                if (y == minY) return minY;
+                y--;
             }
         }
-        return fingerprint;
+        return minY;
+    }
+
+    /** Setzt das aktive genaue Lesen fort, bis das Zeitbudget aufgebraucht ist. */
+    private void continueScan(Minecraft mc, ClientLevel level, long end) {
+        ScanWork work = active;
+        if (work == null) return;
+        long pieceStart = System.nanoTime();
+        ChunkAccess access = level.getChunk(work.pos.x(), work.pos.z(), ChunkStatus.FULL, false);
+        if (!(access instanceof LevelChunk chunk)) {
+            active = null; // the next load starts the chunk afresh
+            return;
+        }
+        while (work.layer < work.regions.length && System.nanoTime() < end) {
+            if (!work.scanLayer[work.layer]) {
+                work.layer++;
+                continue;
+            }
+            if (!scanColumn(mc, chunk, work, end)) break;
+            work.column++;
+            if (work.column >= 256) {
+                work.column = 0;
+                work.layer++;
+            }
+        }
+        long piece = System.nanoTime() - pieceStart;
+        work.nanos += piece;
+        work.worstPiece = Math.max(work.worstPiece, piece);
+        if (work.layer >= work.regions.length) finishScan(work);
+    }
+
+    private void finishScan(ScanWork work) {
+        state.put(work.pos.pack(), work.now);
+        if (work.surrounded) untinted.remove(work.pos.pack());
+        else if (work.recompute) untinted.add(work.pos.pack());
+        scanned++;
+        Messung.scanChunk(work.nanos);
+        Messung.scanChunkPiece(work.worstPiece);
+        active = null;
+    }
+
+    /**
+     * Liest eine Spalte der aktiven Schicht oder das nächste Stück davon bis {@code end}. Leere Sektionen werden als Ganzes
+     * übersprungen, statt jeden Luftblock einzeln anzusehen. {@code true}: Die Spalte ist fertig und geschrieben.
+     */
+    private boolean scanColumn(Minecraft mc, LevelChunk chunk, ScanWork work, long end) {
+        int lx = work.column & 15, lz = work.column >> 4;
+        int wx = work.pos.x() * 16 + lx, wz = work.pos.z() * 16 + lz;
+        int idx = Region.index(wx, wz);
+        // WORLD_SURFACE ist die erste freie Höhe über dem obersten Block.
+        int start = Math.min(work.upperLimits[work.layer], chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz));
+        int minY = work.minLimits[work.layer];
+        Region region = work.regions[work.layer];
+        int y = work.scanY;
+        if (y == Integer.MIN_VALUE) {
+            for (int i = 0; i < Region.LAYERS; i++) {
+                work.ids[i] = 0;
+                work.heights[i] = 0;
+                work.tints[i] = 0;
+            }
+            work.seeThrough = 0;
+            y = start;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        boolean covered = false;
+        while (!covered && y >= minY) {
+            int sectionIndex = chunk.getSectionIndex(y);
+            int sectionBottom = Math.max(minY, chunk.getSectionYFromSectionIndex(sectionIndex) * 16);
+            LevelChunkSection section = chunk.getSection(sectionIndex);
+            if (section == null || section.hasOnlyAir()) {
+                y = sectionBottom - 1;
+                continue;
+            }
+            while (!covered && y >= sectionBottom) {
+                pos.set(wx, y, wz);
+                BlockState blockState = chunk.getBlockState(pos);
+                if (!blockState.isAir()) {
+                    // Der teure Teil ist der erste Paletteneintrag eines Blocks. Vorher prüfen, damit selbst eine Spalte
+                    // mit mehreren neuen Pflanzen hier pausieren kann statt das ganze Tickbudget zu reißen.
+                    if (System.nanoTime() >= end) {
+                        work.scanY = y;
+                        return false;
+                    }
+                    PaletteBuilder.Info info = palette.info(mc, blockState);
+                    if (info != null) {
+                        int layer;
+                        if (info.opaque()) {
+                            layer = Region.LAYERS - 1;
+                        } else {
+                            if (work.seeThrough < Region.LAYERS - 1 && (work.seeThrough == 0 || work.ids[work.seeThrough - 1] != info.paletteId())) {
+                                layer = work.seeThrough;
+                            } else {
+                                layer = -1;
+                            }
+                        }
+                        if (layer >= 0) {
+                            int tint;
+                            if (info.tint() == null) {
+                                tint = 0xFFFFFF;
+                            } else if (!(work.recompute && work.surrounded) && region.paletteId[layer][idx] == info.paletteId() && region.height[layer][idx] == y) {
+                                tint = region.tint[layer][idx];
+                            } else {
+                                tint = info.tint().colorInWorld(blockState, work.biomeColors, pos) & 0xFFFFFF;
+                            }
+                            work.ids[layer] = (short) info.paletteId();
+                            work.heights[layer] = (short) y;
+                            work.tints[layer] = tint;
+                            if (info.opaque()) {
+                                covered = true;
+                            } else {
+                                work.seeThrough++;
+                            }
+                        }
+                    }
+                }
+                y--;
+            }
+        }
+        region.set(idx, work.ids, work.heights, work.tints);
+        work.scanY = Integer.MIN_VALUE;
+        return true;
+    }
+
+    private static boolean surrounded(ClientLevel level, ChunkPos p) {
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if ((dx != 0 || dz != 0) && !(level.getChunk(p.x() + dx, p.z() + dz, ChunkStatus.FULL, false) instanceof LevelChunk)) return false;
+            }
+        }
+        return true;
     }
 }

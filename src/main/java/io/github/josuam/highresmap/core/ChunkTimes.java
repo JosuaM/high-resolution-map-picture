@@ -1,7 +1,5 @@
 package io.github.josuam.highresmap.core;
 
-import java.io.DataInputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,8 +53,12 @@ public final class ChunkTimes {
         Path file = store.root().resolve(key);
         int[] seconds = new int[SIDE * SIDE];
         if (Files.isRegularFile(file)) {
-            try (DataInputStream in = new DataInputStream(Files.newInputStream(file))) {
-                for (int i = 0; i < seconds.length; i++) seconds[i] = in.readInt();
+            try {
+                if (Files.size(file) != seconds.length * 4L) throw new IOException("Wrong size: " + file);
+                byte[] bytes = Files.readAllBytes(file);
+                for (int i = 0; i < seconds.length; i++) {
+                    seconds[i] = (bytes[i * 4] << 24) | ((bytes[i * 4 + 1] & 0xFF) << 16) | ((bytes[i * 4 + 2] & 0xFF) << 8) | (bytes[i * 4 + 3] & 0xFF);
+                }
                 return new Tile(seconds);
             } catch (IOException e) {
                 // Damaged: rebuilt from the map below.
@@ -114,9 +116,15 @@ public final class ChunkTimes {
             try {
                 Files.createDirectories(file.getParent());
                 Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-                try (DataOutputStream out = new DataOutputStream(new java.io.BufferedOutputStream(Files.newOutputStream(temp)))) {
-                    for (int v : tile.seconds) out.writeInt(v);
+                byte[] bytes = new byte[tile.seconds.length * 4];
+                for (int i = 0; i < tile.seconds.length; i++) {
+                    int v = tile.seconds[i];
+                    bytes[i * 4] = (byte) (v >>> 24);
+                    bytes[i * 4 + 1] = (byte) (v >>> 16);
+                    bytes[i * 4 + 2] = (byte) (v >>> 8);
+                    bytes[i * 4 + 3] = (byte) v;
                 }
+                Files.write(temp, bytes);
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
             } catch (IOException x) {
                 tile.dirty = true;

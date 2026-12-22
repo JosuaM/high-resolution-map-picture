@@ -98,11 +98,32 @@ public final class Region {
             out.writeInt(MAGIC);
             out.writeInt(rx);
             out.writeInt(rz);
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeShort(paletteId[l][i]);
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeShort(height[l][i]);
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) out.writeInt(tint[l][i]);
+            for (int l = 0; l < LAYERS; l++) writeShorts(out, paletteId[l]);
+            for (int l = 0; l < LAYERS; l++) writeShorts(out, height[l]);
+            for (int l = 0; l < LAYERS; l++) writeInts(out, tint[l]);
         }
         Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** Schreibt das ganze Feld in einem Stück: Millionen Einzelaufrufe kosten im Spielthread sonst zig Millisekunden. */
+    private static void writeShorts(DataOutputStream out, short[] values) throws IOException {
+        byte[] bytes = new byte[values.length * 2];
+        for (int i = 0; i < values.length; i++) {
+            bytes[i * 2] = (byte) (values[i] >>> 8);
+            bytes[i * 2 + 1] = (byte) values[i];
+        }
+        out.write(bytes);
+    }
+
+    private static void writeInts(DataOutputStream out, int[] values) throws IOException {
+        byte[] bytes = new byte[values.length * 4];
+        for (int i = 0; i < values.length; i++) {
+            bytes[i * 4] = (byte) (values[i] >>> 24);
+            bytes[i * 4 + 1] = (byte) (values[i] >>> 16);
+            bytes[i * 4 + 2] = (byte) (values[i] >>> 8);
+            bytes[i * 4 + 3] = (byte) values[i];
+        }
+        out.write(bytes);
     }
 
     public static Region read(Path source, int rx, int rz) throws IOException {
@@ -112,10 +133,24 @@ public final class Region {
             int z = in.readInt();
             if (x != rx || z != rz) throw new IOException("Wrong tile in " + source);
             Region r = new Region(rx, rz);
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.paletteId[l][i] = in.readShort();
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.height[l][i] = in.readShort();
-            for (int l = 0; l < LAYERS; l++) for (int i = 0; i < CELLS; i++) r.tint[l][i] = in.readInt();
+            for (int l = 0; l < LAYERS; l++) readShorts(in, r.paletteId[l]);
+            for (int l = 0; l < LAYERS; l++) readShorts(in, r.height[l]);
+            for (int l = 0; l < LAYERS; l++) readInts(in, r.tint[l]);
             return r;
+        }
+    }
+
+    private static void readShorts(DataInputStream in, short[] values) throws IOException {
+        byte[] bytes = new byte[values.length * 2];
+        in.readFully(bytes);
+        for (int i = 0; i < values.length; i++) values[i] = (short) ((bytes[i * 2] << 8) | (bytes[i * 2 + 1] & 0xFF));
+    }
+
+    private static void readInts(DataInputStream in, int[] values) throws IOException {
+        byte[] bytes = new byte[values.length * 4];
+        in.readFully(bytes);
+        for (int i = 0; i < values.length; i++) {
+            values[i] = (bytes[i * 4] << 24) | ((bytes[i * 4 + 1] & 0xFF) << 16) | ((bytes[i * 4 + 2] & 0xFF) << 8) | (bytes[i * 4 + 3] & 0xFF);
         }
     }
 }

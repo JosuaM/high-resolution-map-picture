@@ -70,13 +70,19 @@ public final class SelfTest {
         for (int dz = 0; dz < 6; dz++) for (int dx = 0; dx < 8; dx++) {
             region.set(Region.index(90 + dx, 100 + dz), new short[] {(short) bricks, 0, 0}, new short[] {90, 0, 0}, new int[] {0xFFFFFF, 0, 0});
         }
+        // Negative Höhen (der tiefe Untergrund) müssen die Datei ebenfalls exakt überstehen.
+        region.set(Region.index(4, 4), new short[] {0, 0, (short) stone}, new short[] {0, 0, -61}, new int[] {0, 0, 0xFFFFFF});
         store.saveAll();
 
         // Load again, so that saving and reading are tested as well.
         MapStore reloaded = new MapStore(folder.resolve("world"), 8);
         Region loaded = reloaded.region("minecraft:overworld", 0, 0, false);
         if (loaded == null) throw new IllegalStateException("Tile was not loaded again");
-        if (loaded.paletteId[2][Region.index(30, 30)] != region.paletteId[2][Region.index(30, 30)]) throw new IllegalStateException("Data changed");
+        for (int layer = 0; layer < Region.LAYERS; layer++) {
+            if (!Arrays.equals(loaded.paletteId[layer], region.paletteId[layer])) throw new IllegalStateException("Palette ids changed in layer " + layer);
+            if (!Arrays.equals(loaded.height[layer], region.height[layer])) throw new IllegalStateException("Heights changed in layer " + layer);
+            if (!Arrays.equals(loaded.tint[layer], region.tint[layer])) throw new IllegalStateException("Tints changed in layer " + layer);
+        }
 
         for (int px : new int[] {4, 16}) {
             Path image = folder.resolve("test-" + px + ".png");

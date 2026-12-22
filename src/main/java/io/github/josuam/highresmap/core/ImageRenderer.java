@@ -25,6 +25,7 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BooleanSupplier;
 
 /**
  * Draws a rectangular area of the recorded map as a top-down PNG, using the real block textures, height relief, shadows and
@@ -238,8 +239,13 @@ public final class ImageRenderer {
         };
 
         public Piece(MapStore store) {
+            this(store, new Textures(store));
+        }
+
+        /** Wie oben, aber mit einem gemeinsamen Texturzwischenlager für mehrere Kartenstücke. */
+        public Piece(MapStore store, Textures textures) {
             this.store = store;
-            this.textures = new Textures(store);
+            this.textures = textures;
         }
 
         private Region tile(String layer, int rx, int rz) {
@@ -255,6 +261,11 @@ public final class ImageRenderer {
 
         /** ARGB pixels, {@code blocks * px} wide and high, looking the same as an exported picture. */
         public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength) {
+            return draw(layer, x0, z0, blocks, px, shadow, shadowLength, () -> false);
+        }
+
+        /** Wie oben; {@code cancelled} wird zwischen den Blöcken gefragt und beendet das Stück dann ohne Bild ({@code null}). */
+        public int[] draw(String layer, int x0, int z0, int blocks, int px, int shadow, int shadowLength, BooleanSupplier cancelled) {
             Map<Long, Region> near = new HashMap<>();
             for (int rz = Math.floorDiv(z0 - MAX_SHADOW_REACH, Region.SIZE); rz <= Math.floorDiv(z0 + blocks, Region.SIZE); rz++) {
                 for (int rx = Math.floorDiv(x0 - MAX_SHADOW_REACH, Region.SIZE); rx <= Math.floorDiv(x0 + blocks, Region.SIZE); rx++) {
@@ -279,6 +290,7 @@ public final class ImageRenderer {
             Scratch k = new Scratch(px);
             for (int bz = 0; bz < blocks; bz++) {
                 for (int bx = 0; bx < blocks; bx++) {
+                    if ((bx & 3) == 0 && cancelled.getAsBoolean()) return null;
                     Region region = ground.full(x0 + bx, z0 + bz);
                     if (!drawBlock(store.palette, textures, ground, region, x0 + bx, z0 + bz, px, 0, px, shadow, shadowLength, k)) continue;
                     for (int py = 0; py < px; py++) {

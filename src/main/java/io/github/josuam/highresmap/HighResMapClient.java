@@ -81,6 +81,7 @@ public final class HighResMapClient implements ClientModInitializer {
     static volatile boolean renderCancelled;
     @Override
     public void onInitializeClient() {
+        PaletteBuilder.warmUp();
         Settings.load();
         ShareClient.init();
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "map"));
@@ -322,7 +323,7 @@ public final class HighResMapClient implements ClientModInitializer {
             ChunkTimes t = times;
             Thread.ofPlatform().daemon().priority(Thread.MIN_PRIORITY).name("hrmp-save").start(() -> { s.saveAll(); t.save(); });
         }
-        MapTextures.pump(2);
+        MapTextures.pump(200_000L);
         if (ticks % 40 == 0) warmAround(mc);
         Guide.tick(mc);
     }
@@ -336,6 +337,7 @@ public final class HighResMapClient implements ClientModInitializer {
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) MapTextures.warm(store, layer, rx + dx, rz + dz, 1);
         }
+        MapTextures.warmTextures(store);
     }
 
     private static FileChannel mapLock;

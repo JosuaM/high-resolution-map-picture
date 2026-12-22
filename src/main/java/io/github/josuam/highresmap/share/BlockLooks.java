@@ -24,7 +24,6 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.AbstractBannerBlock;
@@ -42,6 +41,7 @@ import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
 import org.joml.Vector3fc;
 
 /**
@@ -90,7 +90,7 @@ final class BlockLooks {
         if (state.isAir()) return null;
         // Nothing to see of the block itself (a bubble column, for example): the water in it is still water, not a hole.
         if (state.getRenderShape() == RenderShape.INVISIBLE && !(state.getBlock() instanceof LiquidBlock) && !portal(state)) {
-            return state.getFluidState().is(FluidTags.WATER) ? of(mc, Blocks.WATER.defaultBlockState()) : null;
+            return state.getFluidState().is(Fluids.WATER) ? of(mc, Blocks.WATER.defaultBlockState()) : null;
         }
         TextureAtlasSprite sprite;
         BlockTintSource tint = null;
@@ -99,7 +99,7 @@ final class BlockLooks {
             FluidModel fluid = mc.getModelManager().getFluidStateModelSet().get(state.getFluidState());
             sprite = fluid.stillMaterial().sprite();
             tint = fluid.tintSource();
-            flags = state.getFluidState().is(FluidTags.WATER) ? Tex.WATER : Tex.OPAQUE;
+            flags = state.getFluidState().is(Fluids.WATER) ? Tex.WATER : Tex.OPAQUE;
         } else {
             // Everything that is not a full cube (plants, torches, slabs, stairs, fences …) is drawn as seen from above.
             if (!state.is(BlockTags.LEAVES) && !state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) {

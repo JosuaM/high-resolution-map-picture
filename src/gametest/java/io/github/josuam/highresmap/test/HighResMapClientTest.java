@@ -85,6 +85,19 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 8));
             ctx.waitTicks(50);
             ctx.takeScreenshot("map-detail");
+            // Ein schneller Sprung aus einer frisch geöffneten Detailansicht: nicht mehr sichtbare Stücke müssen
+            // gestrichen werden statt erst zu Ende gerechnet zu werden. Der Sprung ist weit genug für disjunkte Stücke.
+            long cancelledBefore = ctx.computeOnClient(mc -> io.github.josuam.highresmap.Messung.bericht().get("auftraege_gestrichen").getAsLong());
+            double wideZoom = ctx.computeOnClient(mc -> 1.51 / mc.getWindow().getGuiScale());
+            ctx.runOnClient(mc -> {
+                MapScreen.lookAt(pos[0] + 350, pos[1] + 350, wideZoom);
+                requestDetailPieces(pos[0] + 350, pos[1] + 350, 10, 2);
+            });
+            ctx.runOnClient(mc -> MapScreen.lookAt(pos[0] + 1000, pos[1] + 1000, wideZoom));
+            ctx.waitTicks(30);
+            long cancelledAfter = ctx.computeOnClient(mc -> io.github.josuam.highresmap.Messung.bericht().get("auftraege_gestrichen").getAsLong());
+            System.out.println("[MapTest] Gestrichene versteckte Stücke nach dem Sprung: " + (cancelledAfter - cancelledBefore));
+            if (cancelledAfter <= cancelledBefore) throw new AssertionError("Versteckte Stücke wurden gerechnet statt gestrichen");
             ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 1));
 
             ctx.runOnClient(mc -> HighResMapClient.startRender(new ImageRenderer.Request(pos[0] - 20, pos[1] - 20, pos[0] + 20, pos[1] + 20, 16, 40)));
@@ -233,6 +246,26 @@ public class HighResMapClientTest implements FabricClientGameTest {
         }
         checkLobby(ctx);
         writeMesslatte(ctx);
+    }
+
+    /** Fordert bewusst eine große Teilansicht an: Auf diesem schnellen Prüfrechner wäre ein einzelnes normales Kartenbild oft schon fertig, bevor der Sprung die Streichung prüfen kann. */
+    private static void requestDetailPieces(int centerX, int centerZ, int radius, int px) {
+        try {
+            Class<?> type = Class.forName("io.github.josuam.highresmap.MapTextures");
+            Class<?> storeType = Class.forName("io.github.josuam.highresmap.core.MapStore");
+            var method = type.getDeclaredMethod("detail", storeType, String.class, int.class, int.class, int.class);
+            method.setAccessible(true);
+            Object store = HighResMapClient.store();
+            String layer = HighResMapClient.viewedLayer();
+            int pieceX = Math.floorDiv(centerX, 32), pieceZ = Math.floorDiv(centerZ, 32);
+            for (int dz = -radius; dz <= radius; dz++) {
+                for (int dx = -radius; dx <= radius; dx++) {
+                    method.invoke(null, store, layer, pieceX + dx, pieceZ + dz, px);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Detailstücke konnten nicht angefordert werden", e);
+        }
     }
 
     /**

@@ -264,15 +264,25 @@ public final class MapScreen extends CompatScreen {
         if (!dimension.equals(listedLayer)) tick();
 
         MapTextures.newFrame();
-        MapTextures.pump(3);
+        MapTextures.pump(1_000_000L);
         double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
         g.enableScissor(0, 0, width, height);
         int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
         double left = screenToBlockX(0), right = screenToBlockX(width);
         double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(height);
+        List<int[]> shown = new ArrayList<>();
         for (int[] r : regions) {
             double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
-            if (x0 > right || x0 + Region.SIZE < left || z0 > bottomEdge || z0 + Region.SIZE < topEdge) continue;
+            if (x0 <= right && x0 + Region.SIZE >= left && z0 <= bottomEdge && z0 + Region.SIZE >= topEdge) shown.add(r);
+        }
+        double viewX = (left + right) / 2, viewZ = (topEdge + bottomEdge) / 2;
+        shown.sort((a, b) -> {
+            double da = distance((a[0] + 0.5) * Region.SIZE - viewX, (a[1] + 0.5) * Region.SIZE - viewZ);
+            double db = distance((b[0] + 0.5) * Region.SIZE - viewX, (b[1] + 0.5) * Region.SIZE - viewZ);
+            return Double.compare(da, db);
+        });
+        for (int[] r : shown) {
+            double x0 = r[0] * (double) Region.SIZE, z0 = r[1] * (double) Region.SIZE;
             MapTextures.Tex tex = MapTextures.get(store, dimension, r[0], r[1], lod);
             int sx0 = (int) Math.round(blockToScreenX(x0)), sx1 = (int) Math.round(blockToScreenX(x0 + Region.SIZE));
             int sz0 = (int) Math.round(blockToScreenZ(z0)), sz1 = (int) Math.round(blockToScreenZ(z0 + Region.SIZE));
@@ -375,15 +385,26 @@ public final class MapScreen extends CompatScreen {
         int z1 = Math.floorDiv((int) Math.floor(topEdge), side), z2 = Math.floorDiv((int) Math.floor(bottomEdge), side);
         // Far out the one-pixel tiles are the right picture already; thousands of small textures would only cost the game.
         if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 1024) return;
-        for (int bz = z1; bz <= z2; bz++) {
-            for (int bx = x1; bx <= x2; bx++) {
-                Identifier id = MapTextures.detail(store, layer, bx, bz, px);
-                if (id == null) continue;
-                int sx0 = (int) Math.round(blockToScreenX(bx * (double) side)), sx1 = (int) Math.round(blockToScreenX((bx + 1) * (double) side));
-                int sz0 = (int) Math.round(blockToScreenZ(bz * (double) side)), sz1 = (int) Math.round(blockToScreenZ((bz + 1) * (double) side));
-                Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, side * px, side * px);
-            }
+        List<int[]> pieces = new ArrayList<>();
+        for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) pieces.add(new int[] {bx, bz});
+        double viewX = (left + right) / 2 / side, viewZ = (topEdge + bottomEdge) / 2 / side;
+        pieces.sort((a, b) -> {
+            double da = distance(a[0] + 0.5 - viewX, a[1] + 0.5 - viewZ);
+            double db = distance(b[0] + 0.5 - viewX, b[1] + 0.5 - viewZ);
+            return Double.compare(da, db);
+        });
+        for (int[] piece : pieces) {
+            int bx = piece[0], bz = piece[1];
+            Identifier id = MapTextures.detail(store, layer, bx, bz, px);
+            if (id == null) continue;
+            int sx0 = (int) Math.round(blockToScreenX(bx * (double) side)), sx1 = (int) Math.round(blockToScreenX((bx + 1) * (double) side));
+            int sz0 = (int) Math.round(blockToScreenZ(bz * (double) side)), sz1 = (int) Math.round(blockToScreenZ((bz + 1) * (double) side));
+            Compat.blit(g, id, sx0, sz0, sx1 - sx0, sz1 - sz0, side * px, side * px);
         }
+    }
+
+    private static double distance(double dx, double dz) {
+        return dx * dx + dz * dz;
     }
 
     /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
@@ -721,6 +742,7 @@ public final class MapScreen extends CompatScreen {
     @Override
     public void removed() {
         panel.leave();
+        MapTextures.closeView();
         super.removed();
     }
 }

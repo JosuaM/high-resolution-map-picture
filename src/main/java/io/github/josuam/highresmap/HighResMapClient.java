@@ -195,11 +195,9 @@ public final class HighResMapClient implements ClientModInitializer {
 
     public static String viewedLayer() { return pickedLayer == null ? currentLayer() : pickedLayer; }
 
-    /** Every layer of this world that can be shown. */
-    static List<String> layers() {
-        TreeSet<String> all = new TreeSet<>();
-        MapStore s = store;
-        if (s != null) all.addAll(s.layers());
+    /** Jede zeigbare Ebene dieser Welt; {@code recorded}: die mit Kacheln ({@link MapStore#layers}, liest die Platte). */
+    static List<String> layers(List<String> recorded) {
+        TreeSet<String> all = new TreeSet<>(recorded);
         all.removeIf(layer -> layer.startsWith("shared_")); // the shared map lies on top of the own layers, it is none of its own
         all.add(currentLayer());
         ClientLevel level = Minecraft.getInstance().level;

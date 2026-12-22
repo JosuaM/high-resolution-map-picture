@@ -80,6 +80,10 @@ final class MapTextures {
     private static long clock;
     /** Value of {@link #clock} at the start of the frame being drawn and of the one before; what was used since is never thrown out. */
     private static long thisFrame, previousFrame;
+    /** Ob gerade Kartenbilder gezeichnet werden; ohne sie sind nur die zuletzt genutzten wenigen geschützt. */
+    private static boolean viewOpen;
+    /** Bei geschlossener Karte werden so viele zuletzt genutzte Texturen nie verworfen (die Kacheln ringsum und ein paar). */
+    private static final int KEPT_CLOSED = 16;
     private static volatile int generation;
     /** In welchem Kartenbild ein Schlüssel zuletzt angefordert wurde; Helferthreads lesen das nur. */
     private static final Map<Key, Integer> VISIBLE = new ConcurrentHashMap<>();
@@ -180,7 +184,14 @@ final class MapTextures {
             textureCache = null;
             textureWarmStore = null;
             textureWarmSize = -1;
+            releaseThreads();
         });
+    }
+
+    /** Die Rechenfäden behalten Kacheln der alten Welt (je rund 40 MB): neue Fäden beginnen ohne sie. */
+    private static synchronized void releaseThreads() {
+        if (pool != null) pool.shutdown(); // was noch wartet, sieht die neue Generation und endet sofort
+        pool = null;
     }
 
     private static void release(Minecraft mc, Entry e) {
@@ -197,6 +208,7 @@ final class MapTextures {
         previousFrame = thisFrame;
         thisFrame = clock;
         viewFrame++;
+        viewOpen = true;
         if ((viewFrame & 255) == 0) VISIBLE.values().removeIf(frame -> frame < viewFrame - 2);
     }
 
@@ -206,6 +218,7 @@ final class MapTextures {
 
     /** Die Karte ist zu: nichts davon ist noch sichtbar, auch wenn keine neue Bildnummer mehr kommt. */
     static void closeView() {
+        viewOpen = false;
         VISIBLE.clear();
     }
 
@@ -219,6 +232,7 @@ final class MapTextures {
     private static void cancelCompute(Minecraft mc, Entry e) {
         mc.execute(() -> {
             e.loading = false;
+            e.stale = true; // wieder angefordert, wird neu gerechnet: sonst bliebe ein altes Bild für immer
             e.requestedAt = 0;
             Messung.gestrichen();
         });
@@ -483,6 +497,7 @@ final class MapTextures {
 
     private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen, boolean warm) {
         if (gen != generation || !warm && !visible(key)) {
+            e.stale = true; // verworfen: die nächste Anforderung rechnet es neu
             e.requestedAt = 0;
             Messung.verworfen();
             return;
@@ -511,11 +526,14 @@ final class MapTextures {
         for (Entry e : ENTRIES.values()) pixels += (long) e.size * e.size;
         Messung.texturen(pixels, ENTRIES.size());
         if (pixels <= MAX_PIXELS && ENTRIES.size() <= 2048) return;
+        // Solange die Karte gezeichnet wird, bleibt, was die letzten Bilder nutzten. Geschlossen rückt kein Bild diese Marke
+        // weiter: sie schützte dann jede unterwegs vorbereitete Kachel und die Texturen wüchsen endlos.
+        long kept = viewOpen ? previousFrame : clock - KEPT_CLOSED;
         List<Map.Entry<Key, Entry>> list = new ArrayList<>(ENTRIES.entrySet());
         list.sort((a, b) -> Long.compare(a.getValue().lastUsed, b.getValue().lastUsed));
         for (var entry : list) {
             if (pixels <= MAX_PIXELS * 3 / 4 && ENTRIES.size() <= 2048) break;
-            if (entry.getValue().loading || entry.getValue().lastUsed > previousFrame) continue;
+            if (entry.getValue().loading || entry.getValue().lastUsed > kept) continue;
             pixels -= (long) entry.getValue().size * entry.getValue().size;
             release(mc, entry.getValue());
             ENTRIES.remove(entry.getKey());

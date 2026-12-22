@@ -17,6 +17,9 @@ public final class SelfTest {
         io.github.josuam.highresmap.share.core.SelfTest.main(args);
         Path folder = Path.of(args.length > 0 ? args[0] : "selftest");
         Files.createDirectories(folder);
+        measures();
+        savingDoesNotBlock(folder);
+        edgeMarks();
         MapStore store = new MapStore(folder.resolve("world"), 8);
 
         writeNoiseTexture(store, "minecraft/block/grass_block_top", 0x6fa843, 22);
@@ -272,6 +275,82 @@ public final class SelfTest {
     }
 
     /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
+    /** Die Zahlen der Messanzeige sind, was ihre Namen sagen: je Minute heißt über die letzte Minute gezählt. */
+    private static void measures() {
+        for (int i = 0; i < 120; i++) io.github.josuam.highresmap.Messung.scanChunk(1_000_000L);
+        for (int i = 0; i < 30; i++) io.github.josuam.highresmap.Messung.upload();
+        io.github.josuam.highresmap.Messung.sync(500, 10);
+        io.github.josuam.highresmap.Messung.sync(300, 10);
+        var report = io.github.josuam.highresmap.Messung.bericht();
+        expect("chunks " + report.get("scan_chunks_min").getAsInt(), "chunks 120");
+        expect("uploads " + report.get("uploads_min").getAsInt(), "uploads 30");
+        expect("columns " + report.get("sync_spalten_min").getAsInt(), "columns 800");
+    }
+
+    /**
+     * Writing a tile takes a tenth of a second. The game thread asks the store every frame what is in memory and must not
+     * wait for that.
+     */
+    private static void savingDoesNotBlock(Path folder) throws Exception {
+        MapStore store = new MapStore(folder.resolve("busy"), 8);
+        Region region = new Region(0, 0);
+        Random random = new Random(1);
+        for (int i = 0; i < Region.CELLS; i++) {
+            region.set(i, new short[] {0, 0, (short) (1 + random.nextInt(40))}, new short[] {0, 0, (short) (60 + random.nextInt(12))},
+                    new int[] {0, 0, random.nextInt(8)});
+        }
+        long[] writing = new long[1];
+        Throwable[] failed = new Throwable[1];
+        Thread writer = new Thread(() -> {
+            long from = System.nanoTime();
+            try {
+                for (int i = 0; i < 5; i++) store.keep("minecraft_overworld", region);
+            } catch (Exception e) {
+                failed[0] = e;
+            }
+            writing[0] = (System.nanoTime() - from) / 5;
+        });
+        writer.start();
+        long worst = 0;
+        while (writer.isAlive()) {
+            long from = System.nanoTime();
+            store.cachedVersion("minecraft_overworld", 0, 0);
+            worst = Math.max(worst, System.nanoTime() - from);
+            Thread.sleep(1);
+        }
+        writer.join();
+        if (failed[0] != null) throw new IllegalStateException("Saving failed", failed[0]);
+        System.out.println("writing a tile " + writing[0] / 1_000_000 + " ms, longest wait of the game thread " + worst / 1_000_000 + " ms");
+        if (worst > writing[0] / 2) throw new IllegalStateException("The game thread waits while a tile is written: " + worst / 1_000_000 + " ms");
+        Region loaded = new MapStore(folder.resolve("busy"), 8).region("minecraft_overworld", 0, 0, false);
+        if (loaded == null || !Arrays.equals(loaded.paletteId[2], region.paletteId[2])) throw new IllegalStateException("The kept tile was not saved");
+    }
+
+    /** Marken am Kartenrand verdecken sich nie, wo auch immer die Spieler stehen. */
+    private static void edgeMarks() {
+        // Zwei mit einem Punkt Abstand gehören zusammen, auch wo ein festes Raster seine Grenze hätte.
+        var near = EdgeMarks.group(java.util.List.of(new double[] {100, 85.9}, new double[] {100, 86.1}), p -> p[0], p -> p[1], 38);
+        expect("groups " + near.size(), "groups 1");
+        Random random = new Random(3);
+        java.util.List<double[]> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 200; i++) many.add(new double[] {random.nextInt(2) * 370 + 28, 48 + random.nextDouble() * 150});
+        var groups = EdgeMarks.group(many, p -> p[0], p -> p[1], 38);
+        int members = 0;
+        for (var group : groups) {
+            members += group.size();
+            for (var other : groups) {
+                double[] a = group.get(0), b = other.get(0);
+                if (group != other && Math.abs(a[0] - b[0]) < 38 && Math.abs(a[1] - b[1]) < 38) throw new IllegalStateException("Two edge markers overlap");
+            }
+        }
+        expect("players " + members, "players 200");
+        // Seitenfeld auf schmalem Schirm: die freie Fläche endet links der Mitte. Nordost zeigt trotzdem Nordost.
+        double[] at = EdgeMarks.place(1100, 20, 213, 120, 28, 183, 48, 206);
+        if (at == null || at[0] != 183 || at[1] >= 127) throw new IllegalStateException("Marker to the north east: " + Arrays.toString(at));
+        at = EdgeMarks.place(1100, 120, 213, 120, 28, 399, 48, 206);
+        expect(Math.round(at[0]) + " " + Math.round(at[1]), "399 120");
+    }
+
     private static void sharedMap(Path folder) throws Exception {
         int n = 3 * SharedFormat.CELLS;
         java.nio.ByteBuffer base = little(8 * n);

@@ -149,7 +149,9 @@ final class ChunkScanner {
         if (movedAway || (listDone && ticks - lastListBuild >= REFRESH_INTERVAL) || ticks - lastListBuild >= 6 * REFRESH_INTERVAL) buildRefreshList(mc, level);
 
         long start = System.nanoTime();
-        long budget = queue.size() >= BACKLOG_FROM ? BUDGET_BACKLOG : queue.isEmpty() ? BUDGET_IDLE : BUDGET_NEW;
+        // Chunks, die auf ihre Kartenkachel warten, sind auch offene Arbeit: nach einem Teleport ist die Schlange lange vorher leer.
+        int open = queue.size() + waitingForRegion.size();
+        long budget = open >= BACKLOG_FROM ? BUDGET_BACKLOG : open == 0 ? BUDGET_IDLE : BUDGET_NEW;
         long end = start + budget;
         if (ticks % NEAR_INTERVAL == 0) {
             for (int dz = -NEAR_RADIUS; dz <= NEAR_RADIUS; dz++) {
@@ -161,7 +163,11 @@ final class ChunkScanner {
         }
         while (System.nanoTime() < end) {
             if (active != null) {
-                continueScan(mc, level, end);
+                try {
+                    continueScan(mc, level, end);
+                } catch (RuntimeException e) {
+                    failed(active.pos, e);
+                }
                 if (active != null) break;
                 continue;
             }
@@ -204,12 +210,16 @@ final class ChunkScanner {
     }
 
     /** An error in one chunk must never crash the game tick (and with it the game). */
+    private void failed(ChunkPos p, RuntimeException e) {
+        active = null; // denselben halb gelesenen Chunk nicht endlos neu versuchen
+        if (reportedErrors++ < 5) HighResMapClient.LOG.warn("Could not scan chunk {}", p, e);
+    }
+
     private void safeRead(Minecraft mc, ClientLevel level, ChunkPos p, boolean fresh) {
         try {
             readChunk(mc, level, p, fresh);
         } catch (RuntimeException e) {
-            active = null; // do not try the same half-read chunk for ever
-            if (reportedErrors++ < 5) HighResMapClient.LOG.warn("Could not scan chunk {}", p, e);
+            failed(p, e);
         }
     }
 
@@ -249,9 +259,12 @@ final class ChunkScanner {
         /** Höhe und durchsichtige Lagen einer halb gelesenen Spalte; erst am Spaltenende wird sie in die Region geschrieben. */
         int scanY = Integer.MIN_VALUE, seeThrough;
         long nanos, worstPiece;
+        /** Der Tick der Schnellprüfung: was im selben Tick folgt, läuft ohne Pause weiter. */
+        final int startedTick;
 
         ScanWork(ChunkPos pos, long[] now, boolean surrounded, boolean recompute, Region[] regions, int[] upperLimits, int[] minLimits,
-                boolean[] scanLayer, BlockAndTintGetter biomeColors, long nanos) {
+                boolean[] scanLayer, BlockAndTintGetter biomeColors, long nanos, int startedTick) {
+            this.startedTick = startedTick;
             this.pos = pos;
             this.now = now;
             this.surrounded = surrounded;
@@ -339,7 +352,7 @@ final class ChunkScanner {
             Messung.scanChunkPiece(elapsed);
             return;
         }
-        active = new ScanWork(p, now, surrounded, recompute, regions, upperLimits, minLimits, scanLayer, BiomeColors.of(level, p, surrounded), elapsed);
+        active = new ScanWork(p, now, surrounded, recompute, regions, upperLimits, minLimits, scanLayer, BiomeColors.of(level, p, surrounded), elapsed, ticks);
     }
 
     /** Ob alle Schichtkacheln dieses Chunks schon im Speicher sind. */
@@ -439,7 +452,7 @@ final class ChunkScanner {
         }
         long piece = System.nanoTime() - pieceStart;
         work.nanos += piece;
-        work.worstPiece = Math.max(work.worstPiece, piece);
+        work.worstPiece = Math.max(work.worstPiece, ticks == work.startedTick ? work.nanos : piece);
         if (work.layer >= work.regions.length) finishScan(work);
     }
 

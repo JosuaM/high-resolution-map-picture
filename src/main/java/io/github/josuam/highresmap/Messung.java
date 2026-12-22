@@ -8,8 +8,8 @@ import java.util.List;
 /**
  * The measure of "fast": small counters and time rings, fed where the work happens (scanning, texture uploads, sharing),
  * read by the game test, the diagnostics display in the game and the report of the measuring milestone. Always on, but
- * cheap: a few longs per event, no strings, no objects in the hot path. Everything is fed on the game thread; the report
- * is read there, too.
+ * cheap: a few longs per event, no strings, no objects in the hot path. The rings are safe to feed from any thread; the
+ * report is read on the game thread.
  */
 public final class Messung {
     /** How many seconds the per-second rings keep (same span as the network display). */
@@ -20,6 +20,8 @@ public final class Messung {
     /** One second of a ring: sum and worst of a time, plus how often it happened. */
     private static final class Ring {
         final long[] second = new long[SECONDS], sum = new long[SECONDS], most = new long[SECONDS], count = new long[SECONDS];
+        /** Der schlechteste Wert seit dem Start, auch lange nachdem seine Sekunde aus dem Ring gefallen ist. */
+        volatile long ever;
 
         synchronized void add(long nanos, long now) {
             int i = (int) (now % SECONDS);
@@ -30,6 +32,7 @@ public final class Messung {
             sum[i] += nanos;
             most[i] = Math.max(most[i], nanos);
             count[i]++;
+            ever = Math.max(ever, nanos);
         }
 
         /** {sum, worst, count} over the last {@code span} seconds. */
@@ -215,7 +218,9 @@ public final class Messung {
         out.addProperty("scan_quick_max_ms", ms(quick60[1]));
         out.addProperty("palette_neu_avg_ms", palette60[2] == 0 ? -1 : ms(palette60[0] / Math.max(1, palette60[2])));
         out.addProperty("palette_neu_max_ms", ms(palette60[1]));
-        out.addProperty("scan_chunks_min", Math.round(chunk60[2] / 6.0) / 10.0);
+        out.addProperty("scan_tick_max_gesamt_ms", ms(scanTick.ever));
+        out.addProperty("scan_chunk_max_gesamt_ms", ms(scanChunk.ever));
+        out.addProperty("scan_chunks_min", chunk60[2]); // über die letzte Minute gezählt
         for (int kind = 0; kind < 3; kind++) {
             String name = kind == KACHEL ? "kachel" : kind == DETAIL ? "detail" : "uebersicht";
             double[] w = stueckWerte(kind);
@@ -224,7 +229,7 @@ public final class Messung {
             out.addProperty("stueck_" + name + "_max_ms", w[2]);
         }
         long[] up60 = uploads.window(now, 60);
-        out.addProperty("uploads_min", Math.round(up60[2] / 6.0) / 10.0);
+        out.addProperty("uploads_min", up60[2]);
         out.addProperty("uploads_verworfen", discarded);
         out.addProperty("auftraege_gestrichen", cancelled);
         out.addProperty("textur_mb", Math.round(texPixels * 4.0 / 1024 / 1024 * 10.0) / 10.0);
@@ -232,7 +237,7 @@ public final class Messung {
         out.addProperty("textur_spitze_mb", Math.round(texPixelsMost * 4.0 / 1024 / 1024 * 10.0) / 10.0);
         out.addProperty("textur_spitze_eintraege", texEntriesMost);
         long[] sync60 = syncColumns.window(now, 60);
-        out.addProperty("sync_spalten_min", Math.round(sync60[2] / 6.0) / 10.0);
+        out.addProperty("sync_spalten_min", sync60[0]); // die Summe der Spalten, nicht die Zahl der Antworten
         out.addProperty("sync_antwort_avg_ms", syncCount == 0 ? -1 : Math.round(syncSum * 10.0 / syncCount) / 10.0);
         out.addProperty("sync_antwort_max_ms", syncWorst);
         long[] netto = NetStats.total();
@@ -250,16 +255,16 @@ public final class Messung {
         List<String> lines = new ArrayList<>();
         long[] tick60 = scanTick.window(now, 60), chunk60 = scanChunk.window(now, 60);
         lines.add("Scan/Tick: " + (tick60[2] == 0 ? "–" : ms(tick60[0] / Math.max(1, tick60[2])) + " ms (max " + ms(tick60[1]) + ")"));
-        lines.add("Scan/Chunk: " + (chunk60[2] == 0 ? "–" : ms(chunk60[0] / Math.max(1, chunk60[2])) + " ms, " + Math.round(chunk60[2] / 6.0) / 10.0 + "/min"));
+        lines.add("Scan/Chunk: " + (chunk60[2] == 0 ? "–" : ms(chunk60[0] / Math.max(1, chunk60[2])) + " ms, " + chunk60[2] + "/min"));
         double[] kachel = stueckWerte(KACHEL), detail = stueckWerte(DETAIL);
         lines.add("Kachel: " + (kachel[0] < 0 ? "–" : (int) kachel[0] + " ms (p95 " + (int) kachel[1] + ")")
                 + "  Detail: " + (detail[0] < 0 ? "–" : (int) detail[0] + " ms (p95 " + (int) detail[1] + ")"));
         long[] up60 = uploads.window(now, 60);
-        lines.add("Uploads: " + Math.round(up60[2] / 6.0) / 10.0 + "/min (verworfen " + discarded + ", gestrichen " + cancelled + ")");
+        lines.add("Uploads: " + up60[2] + "/min (verworfen " + discarded + ", gestrichen " + cancelled + ")");
         lines.add("Texturen: " + Math.round(texPixels * 4.0 / 1024 / 1024 * 10.0) / 10.0 + " MB (" + texEntries + "), Spitze "
                 + Math.round(texPixelsMost * 4.0 / 1024 / 1024 * 10.0) / 10.0 + " MB");
         long[] sync60 = syncColumns.window(now, 60);
-        lines.add("Sync: " + Math.round(sync60[2] / 6.0) / 10.0 + " Spalten/min, Antwort "
+        lines.add("Sync: " + sync60[0] + " Spalten/min, Antwort "
                 + (syncCount == 0 ? "–" : Math.round(syncSum * 10.0 / syncCount) / 10.0 + " ms"));
         lines.add("Verbinden: " + (connectLast < 0 ? "–" : connectLast + " ms") + "  Zusehen: " + (watchLast < 0 ? "–" : watchLast + " ms"));
         return lines;

@@ -2,6 +2,7 @@ package io.github.josuam.highresmap;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.josuam.highresmap.core.ChunkTimes;
+import io.github.josuam.highresmap.core.EdgeMarks;
 import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
@@ -12,7 +13,6 @@ import io.github.josuam.highresmap.share.core.Worlds;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,13 +39,17 @@ public final class MapScreen extends CompatScreen {
             RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
     private static final int UI_TOP = 6, ICON = 20, ICON_GAP = 4, DROP_X = 6, DROP_W = 150, DROP_ROW = 18, DROP_ROWS = 8;
     /** Innerer Rand für projizierte Spieler; oben und unten bleiben samt Kopfgröße und Pfeil die Bedienzeilen frei. */
-    private static final int EDGE = 28, EDGE_TOP = 48, EDGE_BOTTOM = 34, EDGE_BUCKET = 38;
+    private static final int EDGE = 28, EDGE_TOP = 48, EDGE_BOTTOM = 34;
+    /** Randmarken, die näher beieinander lägen, werden eine: sonst überdecken sie sich. */
+    private static final int EDGE_APART = 38;
     private static final int PLAYER_ONLINE = 0xFF5AD18A, PLAYER_AFK = 0xFFD9A23A;
 
     /** Centre and zoom (screen pixels per block) are kept when the screen is opened again. */
     private static double centerX = Double.NaN, centerZ, zoom = 1.0;
     /** Dimension the centre belongs to (nether coordinates are an eighth of overworld coordinates). */
     private static String centerDimension = "";
+    /** Welt, zu der die Kartenmitte gehört: in einer anderen geht die Karte bei dir auf. */
+    private static String centerWorld = "";
 
     private boolean draggingMap, draggingSelection;
     private List<int[]> regions = List.of();
@@ -56,6 +60,11 @@ public final class MapScreen extends CompatScreen {
     private int listedBuilds;
     /** A folder search for the tiles is already running in the background. */
     private boolean listingRunning;
+    /** Die Ebenen mit Kacheln, aus derselben Suche: je Bild nachzusehen las in jedem Bild alle Ordner. */
+    private List<String> recordedLayers = List.of();
+    /** Die Randmarken des Bildes und die Namen unter der Maus, am Ende über allem gezeichnet. */
+    private List<List<EdgeHit>> edgeGroups = List.of();
+    private String edgeTooltip;
     private final SidePanel panel = new SidePanel(this);
     /** Who the heads of the other players belong to; their skin is looked up once. */
     private final Map<String, ResolvableProfile> profiles = new HashMap<>();
@@ -66,11 +75,8 @@ public final class MapScreen extends CompatScreen {
     private boolean layerOpen;
     private int layerScroll;
 
-    /** Treffer eines außerhalb liegenden Spielers auf dem inneren Kartenrand. */
-    private record EdgeHit(double x, double z, double dx, double dz, String side, int bucket) {}
-
-    /** Mehrere Spieler eines kurzen Randabschnitts, gemeinsam gezeichnet. */
-    private record EdgeGroup(List<SharedMap.Player> players, double x, double z, double dx, double dz) {}
+    /** Ein außerhalb liegender Spieler: seine Stelle auf dem inneren Kartenrand und seine Richtung (Länge 1). */
+    private record EdgeHit(SharedMap.Player player, double x, double z, double dx, double dz) {}
 
     /** Sets the selection rectangle from outside (for automated tests). */
     public static void setSelection(int x1, int z1, int x2, int z2) {
@@ -84,6 +90,7 @@ public final class MapScreen extends CompatScreen {
         centerZ = z;
         zoom = pixelsPerBlock;
         centerDimension = Names.dimensionOf(HighResMapClient.currentLayer());
+        centerWorld = HighResMapClient.worldKey();
     }
 
     /** What the floating panel shows, or {@code none} (for automated tests). */
@@ -111,6 +118,10 @@ public final class MapScreen extends CompatScreen {
     @Override
     protected void init() {
         Minecraft mc = Minecraft.getInstance();
+        if (!centerWorld.equals(HighResMapClient.worldKey())) {
+            centerWorld = HighResMapClient.worldKey();
+            centerX = Double.NaN;
+        }
         if (Double.isNaN(centerX) && mc.player != null) {
             centerX = mc.player.getX();
             centerZ = mc.player.getZ();
@@ -161,7 +172,7 @@ public final class MapScreen extends CompatScreen {
 
     /** Jumps to a live area of the map server. Its coordinates already belong to the dimension the server names. */
     void useLiveArea(Worlds.Area area) {
-        String layer = layerFor(area);
+        String layer = layerFor(area, HighResMapClient.layers(recordedLayers));
         if (layer == null) return;
         showLayer(layer);
         centerX = (area.x1() + (double) area.x2()) / 2;
@@ -174,7 +185,7 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** The layer on which an area of the server is shown. Without a recorded Nether the roof still exists as a view for the shared map. */
-    private static String layerFor(Worlds.Area area) {
+    private static String layerFor(Worlds.Area area, List<String> layers) {
         String wanted = switch (area.dimension()) {
             case "nether" -> "minecraft_the_nether";
             case "end" -> "minecraft_the_end";
@@ -182,7 +193,6 @@ public final class MapScreen extends CompatScreen {
         };
         String viewed = HighResMapClient.viewedLayer();
         if (Names.dimensionOf(viewed).equals(wanted)) return viewed;
-        List<String> layers = HighResMapClient.layers();
         String fallback = null;
         for (String layer : layers) {
             if (!Names.dimensionOf(layer).equals(wanted)) continue;
@@ -240,18 +250,24 @@ public final class MapScreen extends CompatScreen {
                 listingRunning = true;
                 String own = HighResMapClient.viewedLayer();
                 Guide.WORKER.submit(() -> {
-                    List<int[]> list = store.regions(layer);
-                    Set<String> shared = Set.of();
-                    if (layer.endsWith(MapStore.SHARED)) {
-                        shared = new HashSet<>();
-                        for (int[] r : store.regions(MapStore.sharedLayer(own))) shared.add(r[0] + "/" + r[1]);
+                    try {
+                        List<int[]> list = store.regions(layer);
+                        Set<String> shared = new HashSet<>();
+                        if (layer.endsWith(MapStore.SHARED)) {
+                            for (int[] r : store.regions(MapStore.sharedLayer(own))) shared.add(r[0] + "/" + r[1]);
+                        }
+                        List<String> recorded = store.layers();
+                        Minecraft.getInstance().execute(() -> {
+                            regions = list;
+                            sharedRegions = shared;
+                            recordedLayers = recorded;
+                            listingRunning = false;
+                        });
+                    } catch (RuntimeException e) {
+                        // Ein beim Lesen geänderter Ordner: die nächste Suche beginnt neu, statt nie mehr.
+                        HighResMapClient.LOG.warn("Could not list the map tiles", e);
+                        Minecraft.getInstance().execute(() -> listingRunning = false);
                     }
-                    Set<String> found = shared;
-                    Minecraft.getInstance().execute(() -> {
-                        regions = list;
-                        sharedRegions = found;
-                        listingRunning = false;
-                    });
                 });
             }
         }
@@ -322,7 +338,8 @@ public final class MapScreen extends CompatScreen {
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40A0FF);
         }
 
-        drawOthers(g, viewed, mx, my);
+        edgeTooltip = null;
+        drawOthers(g, viewed);
 
         // You, with your own head
         Minecraft mc = Minecraft.getInstance();
@@ -333,11 +350,13 @@ public final class MapScreen extends CompatScreen {
             PlayerFaceExtractor.extractRenderState(g, mc.player.getSkin(), px - 5, pz - 5, 10);
         }
         g.disableScissor();
+        findEdgeTooltip(mx, my);
 
         drawBottomLine(g, mx, my, viewed, sel);
         panel.draw(g, mx, my);
         drawWidgets(g);
         drawTopBar(g, mx, my);
+        if (edgeTooltip != null) GuiStyle.tooltip(g, font, edgeTooltip, mx + 8, my + 8, width, height);
     }
 
     /** Status and pointed-at coordinates as small dark overlays at the bottom; they no longer take map space away. */
@@ -456,7 +475,8 @@ public final class MapScreen extends CompatScreen {
      * Die anderen Spieler der Karte: sichtbar wie bisher mit Kopf und Name; außerhalb des Ausschnitts als kleine,
      * gruppierbare Randmarke. Die Liste kommt schon rechtegeprüft vom Kartenserver, die Randlogik erweitert keine Sichtbarkeit.
      */
-    private void drawOthers(GuiGraphicsExtractor g, String layer, int mouseX, int mouseY) {
+    private void drawOthers(GuiGraphicsExtractor g, String layer) {
+        edgeGroups = List.of();
         Minecraft mc = Minecraft.getInstance();
         // The name the map server gives the dimension, with the world prefix if the world has one.
         String dimension = SharedMap.serverDimension(layer), me = mc.getUser().getName();
@@ -464,9 +484,7 @@ public final class MapScreen extends CompatScreen {
         if (dimension == null || shared.isEmpty()) return;
         List<SharedMap.Player> all = new ArrayList<>(shared);
         all.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
-        Map<String, List<SharedMap.Player>> grouped = new LinkedHashMap<>();
-        Map<String, EdgeHit> firstHit = new HashMap<>();
-        Map<String, double[]> sums = new HashMap<>();
+        List<EdgeHit> outside = new ArrayList<>();
         for (SharedMap.Player other : all) {
             if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
             double bx = blockToScreenX(other.x() + 0.5), bz = blockToScreenZ(other.z() + 0.5);
@@ -475,31 +493,11 @@ public final class MapScreen extends CompatScreen {
                 drawVisiblePlayer(g, other, x, z);
                 continue;
             }
-            EdgeHit hit = edgeHit(bx, bz);
-            if (hit == null) continue;
-            String key = hit.side() + "/" + hit.bucket();
-            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(other);
-            firstHit.putIfAbsent(key, hit);
-            double[] sum = sums.computeIfAbsent(key, k -> new double[4]);
-            sum[0] += hit.x();
-            sum[1] += hit.z();
-            double length = Math.hypot(hit.dx(), hit.dz());
-            if (length > 0) {
-                sum[2] += hit.dx() / length;
-                sum[3] += hit.dz() / length;
-            }
+            EdgeHit hit = edgeHit(other, bx, bz);
+            if (hit != null) outside.add(hit);
         }
-        for (Map.Entry<String, List<SharedMap.Player>> entry : grouped.entrySet()) {
-            List<SharedMap.Player> players = entry.getValue();
-            double[] sum = sums.get(entry.getKey());
-            EdgeHit first = firstHit.get(entry.getKey());
-            double dx = sum[2], dz = sum[3];
-            if (dx == 0 && dz == 0) {
-                dx = first.dx();
-                dz = first.dz();
-            }
-            drawEdgeGroup(g, new EdgeGroup(players, sum[0] / players.size(), sum[1] / players.size(), dx, dz), mouseX, mouseY);
-        }
+        edgeGroups = EdgeMarks.group(outside, EdgeHit::x, EdgeHit::z, EDGE_APART);
+        for (List<EdgeHit> group : edgeGroups) drawEdgeGroup(g, group);
     }
 
     /** Spieler im sichtbaren Ausschnitt: unverändert Kopf und Name an der echten Position. */
@@ -513,41 +511,46 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** Erster Schnitt des Strahls Kartenmitte → Spieler mit dem freien inneren Bildrand. */
-    private EdgeHit edgeHit(double x, double z) {
+    private EdgeHit edgeHit(SharedMap.Player player, double x, double z) {
         int right = panel.section == null ? EDGE : SidePanel.WIDTH + 24;
         double minX = EDGE, maxX = width - right, minY = EDGE_TOP, maxY = height - EDGE_BOTTOM;
         if (maxX <= minX + 30) { minX = EDGE; maxX = width - EDGE; }
         if (maxY <= minY + 30) { minY = EDGE_TOP; maxY = height - EDGE_BOTTOM; }
-        double cx = width / 2.0, cz = height / 2.0, dx = x - cx, dz = z - cz;
-        if (dx == 0 && dz == 0) return null;
-        double zx = dx < 0 ? minX : maxX, zz = dz < 0 ? minY : maxY;
-        double sx = dx == 0 ? Double.POSITIVE_INFINITY : (zx - cx) / dx;
-        double sz = dz == 0 ? Double.POSITIVE_INFINITY : (zz - cz) / dz;
-        double scale = Math.min(sx, sz);
-        boolean vertical = sx < sz;
-        double rx = cx + dx * scale, rz = cz + dz * scale;
-        String side = vertical ? dx < 0 ? "links" : "rechts" : dz < 0 ? "oben" : "unten";
-        double along = vertical ? rz : rx, start = vertical ? minY : minX;
-        int bucket = Math.max(0, (int) Math.floor((along - start) / EDGE_BUCKET));
-        return new EdgeHit(rx, rz, dx, dz, side, bucket);
+        double[] at = EdgeMarks.place(x, z, width / 2.0, height / 2.0, minX, maxX, minY, maxY);
+        double dx = x - width / 2.0, dz = z - height / 2.0, length = Math.hypot(dx, dz);
+        return at == null || length == 0 ? null : new EdgeHit(player, at[0], at[1], dx / length, dz / length);
+    }
+
+    private static int edgeBox(int count) {
+        return count == 1 ? 18 : 22;
     }
 
     /** Eine kompakte Randmarke: bis zu drei Köpfe, Mengenabzeichen und ein Pfeil in Richtung der Spieler. */
-    private void drawEdgeGroup(GuiGraphicsExtractor g, EdgeGroup group, int mouseX, int mouseY) {
-        int x = (int) Math.round(group.x()), z = (int) Math.round(group.z()), count = group.players().size();
+    private void drawEdgeGroup(GuiGraphicsExtractor g, List<EdgeHit> group) {
+        EdgeHit first = group.get(0);
+        int x = (int) Math.round(first.x()), z = (int) Math.round(first.z()), count = group.size();
         boolean afk = true;
-        for (SharedMap.Player player : group.players()) afk &= player.afk();
+        double dx = 0, dz = 0;
+        for (EdgeHit hit : group) {
+            afk &= hit.player().afk();
+            dx += hit.dx();
+            dz += hit.dz();
+        }
+        if (Math.hypot(dx, dz) < 0.01) {
+            dx = first.dx();
+            dz = first.dz();
+        }
         int color = afk ? PLAYER_AFK : PLAYER_ONLINE;
-        int box = count == 1 ? 18 : 22;
+        int box = edgeBox(count);
         g.fill(x - box / 2 - 1, z - box / 2 - 1, x + box / 2 + 1, z + box / 2 + 1, 0xE0000000);
         g.fill(x - box / 2, z - box / 2, x + box / 2, z + box / 2, color);
         if (count == 1) {
-            drawHead(g, group.players().get(0).name(), x - 6, z - 6, 12);
+            drawHead(g, first.player().name(), x - 6, z - 6, 12);
         } else {
             int[][] places = {{-9, -4, 9}, {-4, -7, 9}, {1, -10, 9}};
             int shown = Math.min(3, count);
             for (int i = 0; i < shown; i++) {
-                drawHead(g, group.players().get(i).name(), x + places[i][0], z + places[i][1], places[i][2]);
+                drawHead(g, group.get(i).player().name(), x + places[i][0], z + places[i][1], places[i][2]);
             }
             String number = count > 99 ? "99+" : String.valueOf(count);
             int nw = font.width(number) + 3;
@@ -555,35 +558,33 @@ public final class MapScreen extends CompatScreen {
             g.text(font, number, x + box / 2 - nw + 2, z + box / 2 - 7, 0xFFFFFFFF);
         }
 
-        double length = Math.hypot(group.dx(), group.dz());
-        if (length > 0) {
-            int ax = clamp((int) Math.round(x + group.dx() / length * 15), 5, width - 5);
-            int az = clamp((int) Math.round(z + group.dz() / length * 15), 7, height - 4);
-            String arrow = arrowFor(group.dx(), group.dz());
-            int aw = font.width(arrow);
-            g.fill(ax - aw / 2 - 2, az - 2, ax + aw / 2 + 2, az + 8, 0xD0000000);
-            g.centeredText(font, arrow, ax, az, color);
-        }
-        if (Math.abs(mouseX - x) <= box / 2 + 4 && Math.abs(mouseY - z) <= box / 2 + 4) {
+        double length = Math.hypot(dx, dz);
+        int ax = clamp((int) Math.round(x + dx / length * 15), 5, width - 5);
+        int az = clamp((int) Math.round(z + dz / length * 15), 7, height - 4);
+        // Die Kartenrichtung: Norden ist oben, nicht die Blickrichtung des eigenen Spielers.
+        String arrow = Guide.arrow(Math.toDegrees(Math.atan2(dx, -dz)));
+        int aw = font.width(arrow);
+        g.fill(ax - aw / 2 - 2, az - 2, ax + aw / 2 + 2, az + 8, 0xD0000000);
+        g.centeredText(font, arrow, ax, az, color);
+    }
+
+    private void findEdgeTooltip(int mouseX, int mouseY) {
+        for (List<EdgeHit> group : edgeGroups) {
+            EdgeHit first = group.get(0);
+            int reach = edgeBox(group.size()) / 2 + 4;
+            if (Math.abs(mouseX - Math.round(first.x())) > reach || Math.abs(mouseY - Math.round(first.z())) > reach) continue;
             StringBuilder names = new StringBuilder();
-            for (int i = 0; i < Math.min(3, count); i++) {
+            for (int i = 0; i < Math.min(3, group.size()); i++) {
                 if (i > 0) names.append(", ");
-                names.append(group.players().get(i).name());
+                names.append(group.get(i).player().name());
             }
-            if (count > 3) names.append(" +").append(count - 3);
-            GuiStyle.tooltip(g, font, names.toString(), mouseX + 8, mouseY + 8, width, height);
+            if (group.size() > 3) names.append(" +").append(group.size() - 3);
+            edgeTooltip = names.toString();
         }
     }
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
-    }
-
-    /** Pfeil der Kartenrichtung: Norden ist oben, nicht die Blickrichtung des eigenen Spielers. */
-    private static String arrowFor(double dx, double dz) {
-        String[] arrows = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
-        int index = Math.floorMod((int) Math.round(Math.toDegrees(Math.atan2(dx, -dz)) / 45), 8);
-        return arrows[index];
     }
 
     /** Kopf eines Spielers: online aus der Spielerliste, sonst einmal je Name über das Profil nachgesehen. */
@@ -694,11 +695,12 @@ public final class MapScreen extends CompatScreen {
 
     /** Layers of your own map, plus the dimensions for which the server has live areas even if you have not been there yet. */
     private List<String> dropdownLayers() {
-        List<String> layers = new ArrayList<>(HighResMapClient.layers());
+        List<String> own = HighResMapClient.layers(recordedLayers);
+        List<String> layers = new ArrayList<>(own);
         Worlds.World world = liveWorld;
         if (world != null) {
             for (Worlds.Area area : world.areas()) {
-                String layer = layerFor(area);
+                String layer = layerFor(area, own);
                 if (layer != null && !layers.contains(layer)) layers.add(layer);
             }
         }

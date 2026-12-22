@@ -91,9 +91,24 @@ public class HighResMapClientTest implements FabricClientGameTest {
                     new SharedMap.Player("Cleo", "overworld", pos[0] + 800, pos[1] - 500, false),
                     new SharedMap.Player("Dana", "overworld", pos[0] + 900, pos[1] - 600, false),
                     new SharedMap.Player("Emil", "overworld", pos[0] + 1000, pos[1] - 700, false),
-                    new SharedMap.Player("Fiona", "overworld", pos[0] - 900, pos[1] + 100, true))));
+                    new SharedMap.Player("Fiona", "overworld", pos[0] - 900, pos[1] + 100, true),
+                    // Fast dieselbe Richtung wie Ben: die beiden Marken müssen eine werden statt sich zu verdecken.
+                    new SharedMap.Player("Gina", "overworld", pos[0] + 900, pos[1] + 4, false))));
             ctx.waitTicks(5);
             ctx.takeScreenshot("map-edge-heads");
+            // Mit offenem Seitenfeld und der Maus auf einer Marke: die Namen stehen über dem Feld, Nordost bleibt Nordost.
+            ctx.setScreen(() -> new MapScreen("picture"));
+            ctx.waitTicks(5);
+            double[] spot = ctx.computeOnClient(mc -> {
+                double scale = mc.getWindow().getGuiScale();
+                return new double[] {(mc.getWindow().getGuiScaledWidth() - 244) * scale, (mc.getWindow().getGuiScaledHeight() / 2 + 3) * scale};
+            });
+            ctx.getInput().setCursorPos(spot[0], spot[1]);
+            ctx.waitTicks(5);
+            ctx.takeScreenshot("map-edge-panel");
+            ctx.getInput().setCursorPos(0, 0);
+            ctx.setScreen(MapScreen::new);
+            ctx.waitTicks(5);
             ctx.runOnClient(mc -> SharedMap.playersForTest(java.util.List.of()));
             // Zoomed in, the map draws the real block textures instead of only the one-pixel overview.
             ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 8));
@@ -272,6 +287,32 @@ public class HighResMapClientTest implements FabricClientGameTest {
         }
         checkLobby(ctx);
         writeMesslatte(ctx);
+        // Erst nach dem Schreiben der Messwerte: diese Prüfungen belasten die Mod und würden die Zahlen verfälschen.
+        checkRobustness(ctx);
+    }
+
+    /** Fälle, die einmal schiefgingen, in einer eigenen Welt. */
+    private static void checkRobustness(ClientGameTestContext ctx) {
+        // Die Karte schaute zuletzt weit weg und anderswo: in dieser Welt muss sie bei dir aufgehen.
+        ctx.runOnClient(mc -> MapScreen.lookAt(100_000, 100_000, 1));
+        try (TestSingleplayerContext world = ctx.worldBuilder().create()) {
+            // Ein Haus neben dem Spieler, das Schatten wirft.
+            world.getServer().runCommand("execute as @p at @s run fill ~3 ~ ~-10 ~10 ~5 ~-4 minecraft:bricks hollow");
+            ctx.waitFor(mc -> HighResMapClient.store() != null && HighResMapClient.scannedChunks() > 50, 1200);
+            ctx.waitTicks(100);
+            int[] pos = ctx.computeOnClient(mc -> new int[] {mc.player.getBlockX(), mc.player.getBlockZ()});
+            java.util.List<String> problems = new java.util.ArrayList<>();
+            ctx.setScreen(MapScreen::new);
+            ctx.waitTicks(5);
+            double off = ctx.computeOnClient(mc -> Math.abs(MapScreen.center()[0] - mc.player.getX()));
+            if (off > 1000) problems.add("The map opens at the place of another world, " + (int) off + " blocks away");
+            ctx.setScreen(() -> null);
+            checkRedrawAfterCancel(ctx, pos, problems);
+            checkTextureLimit(ctx, problems);
+            problems.forEach(problem -> System.out.println("[MapTest] PROBLEM: " + problem));
+            checkScanError(ctx, world, pos, problems);
+            if (!problems.isEmpty()) throw new AssertionError(String.join("\n", problems));
+        }
     }
 
     /** Fordert bewusst eine große Teilansicht an: Auf diesem schnellen Prüfrechner wäre ein einzelnes normales Kartenbild oft schon fertig, bevor der Sprung die Streichung prüfen kann. */
@@ -291,6 +332,147 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("Detailstücke konnten nicht angefordert werden", e);
+        }
+    }
+
+    /** Ein Stück, dessen Neuzeichnen gestrichen wurde (aus dem Bild geschoben), muss beim nächsten Ansehen doch neu werden. */
+    private static void checkRedrawAfterCancel(ClientGameTestContext ctx, int[] pos, java.util.List<String> problems) {
+        int bx = Math.floorDiv(pos[0] + 6, 32), bz = Math.floorDiv(pos[1] - 7, 32), shadows = Settings.shadowStrength;
+        ctx.runOnClient(mc -> Settings.shadowStrength = 80);
+        ctx.waitFor(mc -> pieceReady(bx, bz), 600);
+        ctx.waitTicks(20);
+        byte[] shaded = ctx.computeOnClient(mc -> piecePixels(bx, bz));
+        // Das neue Bild anfordern und im selben Moment wegsehen: die Arbeit wird gestrichen oder ihr Ergebnis verworfen.
+        ctx.runOnClient(mc -> {
+            Settings.shadowStrength = 0;
+            pieceReady(bx, bz);
+            mapTextures("closeView");
+        });
+        ctx.waitTicks(20);
+        ctx.runOnClient(mc -> pieceReady(bx, bz));
+        ctx.waitTicks(60);
+        byte[] flat = ctx.computeOnClient(mc -> piecePixels(bx, bz));
+        if (java.util.Arrays.equals(shaded, flat)) problems.add("A cancelled piece keeps its old shadows for ever");
+        ctx.runOnClient(mc -> Settings.shadowStrength = shadows);
+    }
+
+    /** Fordert ein Detailstück an wie die Kartenansicht; wahr, sobald es gezeichnet ist. */
+    private static boolean pieceReady(int bx, int bz) {
+        mapTextures("detail", HighResMapClient.store(), HighResMapClient.viewedLayer(), bx, bz, 2);
+        Object entry = entry("rx=" + bx + ", rz=" + bz + ", lod=1, px=2]");
+        return entry != null && field(entry, "texture") != null && !(Boolean) field(entry, "loading");
+    }
+
+    private static byte[] piecePixels(int bx, int bz) {
+        return ((byte[]) field(field(entry("rx=" + bx + ", rz=" + bz + ", lod=1, px=2]"), "texture"), "rgba")).clone();
+    }
+
+    /** Bei geschlossener Karte werden unterwegs die Kacheln ringsum bereitgehalten: sie dürfen sich nicht endlos stapeln. */
+    private static void checkTextureLimit(ClientGameTestContext ctx, java.util.List<String> problems) {
+        Path root = HighResMapClient.store().root().resolve("minecraft_overworld");
+        java.util.List<Path> files = new java.util.ArrayList<>();
+        for (int rz = 0; rz < 12; rz++) {
+            for (int rx = 2000; rx < 2012; rx++) {
+                Region region = new Region(rx, rz);
+                region.set(0, new short[] {0, 0, 1}, new short[] {0, 0, 64}, new int[] {0, 0, 0xFFFFFF});
+                Path file = root.resolve("r." + rx + "." + rz + ".hrm");
+                try {
+                    region.write(file);
+                } catch (IOException e) {
+                    throw new AssertionError(e);
+                }
+                files.add(file);
+            }
+        }
+        // 144 Kacheln zu je 1 MB, wie auf einer Reise immer ein paar auf einmal angefordert.
+        for (int rz = 0; rz < 12; rz++) {
+            int row = rz;
+            ctx.runOnClient(mc -> {
+                for (int rx = 2000; rx < 2012; rx++) mapTextures("warm", HighResMapClient.store(), "minecraft_overworld", rx, row, 1);
+            });
+            ctx.waitFor(mc -> idle(), 1200);
+        }
+        ctx.waitTicks(20);
+        double mb = ctx.computeOnClient(mc -> io.github.josuam.highresmap.Messung.bericht().get("textur_mb").getAsDouble());
+        System.out.println("[MapTest] Textures after a long journey with the map closed: " + mb + " MB");
+        if (mb > 129) problems.add("The textures grow without limit while the map is closed: " + mb + " MB");
+        ctx.runOnClient(mc -> mapTextures("discardAll"));
+        files.forEach(file -> file.toFile().delete());
+    }
+
+    private static boolean idle() {
+        for (Object entry : entries().values()) if ((Boolean) field(entry, "loading")) return false;
+        return true;
+    }
+
+    /** Ein Fehler beim Lesen eines Chunks (etwa eine kaputte Farbe einer anderen Mod) darf das Spiel nicht abstürzen lassen. */
+    private static void checkScanError(ClientGameTestContext ctx, TestSingleplayerContext world, int[] pos, java.util.List<String> problems) {
+        Object broken = ctx.computeOnClient(mc -> {
+            try {
+                Object scanner = field(HighResMapClient.class, null, "scanner");
+                @SuppressWarnings("unchecked")
+                var cache = (java.util.Map<Object, Object>) field(field(scanner, "palette"), "cache");
+                Class<?> tint = Class.forName("net.minecraft.client.color.block.BlockTintSource");
+                Object failing = java.lang.reflect.Proxy.newProxyInstance(tint.getClassLoader(), new Class<?>[] {tint}, (proxy, method, args) -> {
+                    throw new IllegalStateException("broken colour (game test)");
+                });
+                var info = Class.forName("io.github.josuam.highresmap.PaletteBuilder$Info").getDeclaredConstructors()[0];
+                info.setAccessible(true);
+                cache.put(net.minecraft.world.level.block.Blocks.EMERALD_BLOCK.defaultBlockState(), info.newInstance(1, failing, true));
+                return cache;
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        });
+        world.getServer().runCommand("setblock " + (pos[0] + 2) + " 200 " + (pos[1] + 2) + " minecraft:emerald_block");
+        ctx.waitTicks(100);
+        world.getServer().runCommand("setblock " + (pos[0] + 2) + " 200 " + (pos[1] + 2) + " minecraft:air");
+        ctx.runOnClient(mc -> ((java.util.Map<?, ?>) broken).remove(net.minecraft.world.level.block.Blocks.EMERALD_BLOCK.defaultBlockState()));
+        long before = HighResMapClient.scannedChunks();
+        world.getServer().runCommand("setblock " + (pos[0] + 2) + " 201 " + (pos[1] + 2) + " minecraft:gold_block");
+        ctx.waitFor(mc -> HighResMapClient.scannedChunks() > before, 600);
+        world.getServer().runCommand("setblock " + (pos[0] + 2) + " 201 " + (pos[1] + 2) + " minecraft:air");
+    }
+
+    // ----- Blick ins Innere (die geprüften Teile sind nicht öffentlich) ---------------------------------------------------------
+
+    private static Object mapTextures(String name, Object... args) {
+        try {
+            for (var method : Class.forName("io.github.josuam.highresmap.MapTextures").getDeclaredMethods()) {
+                if (!method.getName().equals(name) || method.getParameterCount() != args.length) continue;
+                method.setAccessible(true);
+                return method.invoke(null, args);
+            }
+            throw new AssertionError("No method " + name);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static java.util.Map<?, ?> entries() {
+        try {
+            return (java.util.Map<?, ?>) field(Class.forName("io.github.josuam.highresmap.MapTextures"), null, "ENTRIES");
+        } catch (ClassNotFoundException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static Object entry(String keyEnd) {
+        for (var e : entries().entrySet()) if (e.getKey().toString().endsWith(keyEnd)) return e.getValue();
+        return null;
+    }
+
+    private static Object field(Object owner, String name) {
+        return field(owner.getClass(), owner, name);
+    }
+
+    private static Object field(Class<?> type, Object owner, String name) {
+        try {
+            var field = type.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(owner);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 

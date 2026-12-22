@@ -80,7 +80,8 @@ final class Guide {
             int px = mc.player.chunkPosition().x(), pz = mc.player.chunkPosition().z();
             WORKER.submit(() -> {
                 try {
-                    coverage = compute(times, area, px, pz);
+                    Coverage found = compute(times, area, px, pz);
+                    if (HighResMapClient.times() == times) coverage = found; // nicht die Lücken der verlassenen Welt
                 } catch (RuntimeException | OutOfMemoryError e) {
                     HighResMapClient.LOG.warn("Could not look for gaps", e);
                 } finally {
@@ -186,11 +187,8 @@ final class Guide {
         if (c.count() == 0) return Component.translatable("high_resolution_map_picture.hud.target_done", c.area().name());
         if (!here(c.area()) || c.nearest() == null) return Component.translatable("high_resolution_map_picture.hud.target_elsewhere", c.area().name(), c.percent());
         double dx = c.nearest()[0] * 16 + 8 - mc.player.getX(), dz = c.nearest()[1] * 16 + 8 - mc.player.getZ();
-        // Relative to where you look: 0 = ahead, clockwise.
-        double turn = Math.toDegrees(Math.atan2(-dx, dz)) - mc.player.getYRot();
-        String[] arrows = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
-        String arrow = arrows[Math.floorMod((int) Math.round(turn / 45), 8)];
-        return Component.translatable("high_resolution_map_picture.hud.target", c.area().name(), c.percent(), Math.round(Math.hypot(dx, dz)), arrow);
+        return Component.translatable("high_resolution_map_picture.hud.target", c.area().name(), c.percent(), Math.round(Math.hypot(dx, dz)),
+                ahead(mc, dx, dz));
     }
 
     /** Sehr kurze Angabe für das Spiel selbst: Zielsymbol, Richtung und Entfernung; die Karte zeigt weiter die ausführliche Zeile. */
@@ -201,10 +199,18 @@ final class Guide {
         if (c.count() == 0) return Component.translatable("high_resolution_map_picture.hud.target_done_compact");
         if (!here(c.area()) || c.nearest() == null) return Component.translatable("high_resolution_map_picture.hud.target_elsewhere_compact", c.percent());
         double dx = c.nearest()[0] * 16 + 8 - mc.player.getX(), dz = c.nearest()[1] * 16 + 8 - mc.player.getZ();
-        double turn = Math.toDegrees(Math.atan2(-dx, dz)) - mc.player.getYRot();
+        return Component.translatable("high_resolution_map_picture.hud.target_compact", ahead(mc, dx, dz), Math.round(Math.hypot(dx, dz)));
+    }
+
+    /** Wo etwas liegt, bezogen auf die Blickrichtung. */
+    private static String ahead(Minecraft mc, double dx, double dz) {
+        return arrow(Math.toDegrees(Math.atan2(-dx, dz)) - mc.player.getYRot());
+    }
+
+    /** Einer von acht Pfeilen; 0 Grad zeigt nach oben, im Uhrzeigersinn. */
+    static String arrow(double degrees) {
         String[] arrows = {"↑", "↗", "→", "↘", "↓", "↙", "←", "↖"};
-        String arrow = arrows[Math.floorMod((int) Math.round(turn / 45), 8)];
-        return Component.translatable("high_resolution_map_picture.hud.target_compact", arrow, Math.round(Math.hypot(dx, dz)));
+        return arrows[Math.floorMod((int) Math.round(degrees / 45), 8)];
     }
 
     /** Markers in the world: the border of the area, the unseen chunks nearby and a beam towards the next one. */

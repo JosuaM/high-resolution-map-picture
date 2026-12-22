@@ -134,11 +134,21 @@ public final class MapStore {
         return cache.get(key(dim, rx, rz));
     }
 
-    /** Puts a tile that was filled from outside back into memory (it may have been dropped meanwhile) and saves it. */
-    public synchronized void keep(String dim, Region r) throws IOException {
-        cache.put(key(dim, r.rx, r.rz), r);
-        r.write(tileFile(dim, r.rx, r.rz));
-        evict();
+    /**
+     * Speichert eine von außen gefüllte Kachel und legt sie wieder in den Speicher (sie kann inzwischen verdrängt sein).
+     * Das Schreiben dauert eine Zehntelsekunde und geschieht ohne Sperre: der Spiel-Thread fragt in jedem Bild, was im
+     * Speicher liegt. Erst schreiben, damit diese Kachel gewinnt, falls inzwischen jemand die alte Datei gelesen hat.
+     */
+    public void keep(String dim, Region r) throws IOException {
+        try {
+            r.write(tileFile(dim, r.rx, r.rz));
+        } finally {
+            // Auch wenn das Schreiben scheiterte: die Kachel bleibt als geändert markiert, der nächste Durchgang speichert sie.
+            synchronized (this) {
+                cache.put(key(dim, r.rx, r.rz), r);
+                evict();
+            }
+        }
     }
 
     /**

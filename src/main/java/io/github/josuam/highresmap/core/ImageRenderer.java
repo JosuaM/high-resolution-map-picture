@@ -294,12 +294,44 @@ public final class ImageRenderer {
                     if ((bx & 3) == 0 && cancelled.getAsBoolean()) return null;
                     Region region = ground.full(x0 + bx, z0 + bz);
                     if (!drawBlock(store.palette, textures, ground, region, x0 + bx, z0 + bz, px, 0, px, shadow, shadowLength, light, x0, z0, k)) continue;
+                    // Weit herausgezoomt ergäbe das wiederholte Muster auf großen gleichen Flächen ein Raster: dort eine Farbe.
+                    if (px <= FLAT_UP_TO && uniform(ground, x0 + bx, z0 + bz)) flatten(k, px * px);
                     for (int py = 0; py < px; py++) {
                         for (int q = 0; q < px; q++) out[(bz * px + py) * side + bx * px + q] = argb(k, py * px + q);
                     }
                 }
             }
             return out;
+        }
+    }
+
+    /** Bis zu so vielen Bildpunkten je Block werden große gleichförmige Flächen ohne Blockmuster gezeichnet. */
+    private static final int FLAT_UP_TO = 8;
+
+    /** Ob der Block samt seinen acht Nachbarn aus denselben Schichten in derselben Höhe besteht. */
+    private static boolean uniform(Ground ground, int x, int z) {
+        Region middle = ground.full(x, z);
+        if (middle == null) return false;
+        int i = Region.index(x, z);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                Region other = ground.full(x + dx, z + dz);
+                if (other == null) return false;
+                int j = Region.index(x + dx, z + dz);
+                for (int layer = 0; layer < Region.LAYERS; layer++) {
+                    if (other.paletteId[layer][j] != middle.paletteId[layer][i] || other.height[layer][j] != middle.height[layer][i]) return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Alle Bildpunkte des Blocks bekommen ihren Mittelwert. */
+    private static void flatten(Scratch k, int count) {
+        for (float[] channel : new float[][] {k.pr, k.pg, k.pb, k.pa}) {
+            float sum = 0;
+            for (int p = 0; p < count; p++) sum += channel[p];
+            Arrays.fill(channel, 0, count, sum / count);
         }
     }
 

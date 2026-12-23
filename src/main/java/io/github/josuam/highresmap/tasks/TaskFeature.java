@@ -309,9 +309,13 @@ public final class TaskFeature implements Feature {
     private static void marker(GuiGraphicsExtractor g, MapView view, int blockX, int blockZ, String symbol, boolean marked, int rim) {
         int x = (int) Math.round(view.screenX(blockX + 0.5)), y = (int) Math.round(view.screenZ(blockZ + 0.5));
         if (x < -10 || y < -10 || x > view.width() + 10 || y > view.height() + 10) return;
-        g.fill(x - 8, y - 8, x + 8, y + 8, marked ? GuiStyle.WHITE : rim);
-        g.fill(x - 7, y - 7, x + 7, y + 7, 0xFF202020);
-        Icons.draw(g, symbol, x - 6, y - 6);
+        g.pose().pushMatrix();
+        g.pose().translate(x, y);
+        g.pose().scale(0.7f, 0.7f);
+        g.fill(-8, -8, 8, 8, marked ? GuiStyle.WHITE : rim);
+        g.fill(-7, -7, 7, 7, 0xFF202020);
+        Icons.draw(g, symbol, -6, -6);
+        g.pose().popMatrix();
     }
 
     @Override

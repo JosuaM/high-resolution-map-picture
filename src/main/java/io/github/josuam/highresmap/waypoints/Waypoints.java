@@ -239,21 +239,28 @@ public final class Waypoints implements Feature {
     // ----- Ändern ------------------------------------------------------------------------------------------------------------
 
     /** Schickt eine Änderung; bei Erfolg steht sie sofort hier, sonst sagt der Chat, warum nicht. */
+    /** Die letzte Ablehnung; der Reiter zeigt sie, denn den Chat sieht man bei offener Karte nicht. */
+    static Component error;
+
     static void send(JsonObject request, Consumer<JsonObject> done) {
+        error = null;
         var answer = ShareClient.object(request);
         if (answer == null) {
-            say(Component.translatable("hrmp_waypoints.error.nicht_verbunden"));
+            error = Component.translatable("hrmp_waypoints.error.nicht_verbunden");
+            say(error);
             return;
         }
         Minecraft mc = Minecraft.getInstance();
         answer.whenComplete((result, failure) -> mc.execute(() -> {
             if (result == null || !result.has("ok") || !result.get("ok").getAsBoolean()) {
-                String error = result != null && result.has("fehler") ? result.get("fehler").getAsString() : "nicht_verbunden";
+                String code = result != null && result.has("fehler") ? result.get("fehler").getAsString() : "nicht_verbunden";
+                if (result != null && result.has("hinweis")) code += " (" + io.github.josuam.highresmap.feature.Text.plain(result.get("hinweis").getAsString(), 80) + ")";
                 if (result != null && result.has("aktuellesObjekt") && result.get("aktuellesObjekt").isJsonObject()) {
                     apply(result.getAsJsonObject("aktuellesObjekt"));
                 }
-                String key = List.of("konflikt", "limit", "rate", "kein_recht", "nicht_gefunden", "nicht_verbunden").contains(error) ? error : "other";
-                say(Component.translatable("hrmp_waypoints.error." + key, error).withStyle(ChatFormatting.RED));
+                String key = List.of("konflikt", "limit", "rate", "kein_recht", "nicht_gefunden", "nicht_verbunden").contains(code) ? code : "other";
+                Waypoints.error = Component.translatable("hrmp_waypoints.error." + key, code);
+                say(Waypoints.error.copy().withStyle(ChatFormatting.RED));
                 return;
             }
             if ("loeschen".equals(request.get("aktion").getAsString())) {
@@ -311,9 +318,9 @@ public final class Waypoints implements Feature {
             int x = (int) Math.round(view.screenX(pos.x() + 0.5)), y = (int) Math.round(view.screenZ(pos.z() + 0.5));
             if (x < -60 || y < -10 || x > view.width() + 60 || y > view.height() + 10) continue;
             boolean marked = hovered != null && point.id().equals(hovered.id()) || point.id().equals(moving);
-            g.fill(x - 4, y - 4, x + 4, y + 4, marked ? GuiStyle.WHITE : 0xFF101010);
-            g.fill(x - 3, y - 3, x + 3, y + 3, 0xFF000000 | Colors.rgb(Colors.of(point.color())));
-            if (marked || view.zoom() >= 0.5) {
+            g.fill(x - 3, y - 3, x + 3, y + 3, marked ? GuiStyle.WHITE : 0xFF101010);
+            g.fill(x - 2, y - 2, x + 2, y + 2, 0xFF000000 | Colors.rgb(Colors.of(point.color())));
+            if (marked) {
                 int w = view.font().width(point.title());
                 g.fill(x - w / 2 - 2, y + 6, x + w / 2 + 2, y + 17, 0xB0000000);
                 g.text(view.font(), point.title(), x - w / 2, y + 8, GuiStyle.WHITE);

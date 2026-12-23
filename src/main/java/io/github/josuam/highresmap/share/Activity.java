@@ -37,6 +37,16 @@ public final class Activity {
         pitch = x;
     }
 
+    /** Seconds since the last input or head movement. */
+    public static long idleSeconds() {
+        return (System.nanoTime() - lastInput) / 1_000_000_000L;
+    }
+
+    /** {@link System#nanoTime} of the last input. */
+    public static long lastInput() {
+        return lastInput;
+    }
+
     /** Three minutes without a new input or head movement. */
     public static boolean afk() {
         return System.nanoTime() - lastInput >= AFK_AFTER_NS;

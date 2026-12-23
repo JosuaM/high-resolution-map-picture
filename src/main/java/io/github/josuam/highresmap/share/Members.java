@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.share;
 
+import io.github.josuam.highresmap.help.HelpFeature;
 import com.google.gson.JsonObject;
 import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.share.core.MapObjects;
@@ -177,7 +178,7 @@ public final class Members {
         if (dying && !dead && now != 0 && !locked) {
             JsonObject data = place(more, dimension, at);
             data.addProperty("clientZeit", System.currentTimeMillis());
-            sender.object(request("anlegen", "death", data));
+            HelpFeature.died(sender.object(request("anlegen", "death", data)));
         }
         dead = dying;
 

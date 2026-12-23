@@ -70,14 +70,14 @@ public final class FriendsFeature implements Feature {
             if (name != null && members.contains(name.toLowerCase(Locale.ROOT))) continue;
             int x = (int) Math.round(view.screenX(friend.x())), z = (int) Math.round(view.screenZ(friend.z()));
             if (x < -8 || z < -8 || x > view.width() + 8 || z > view.height() + 8) continue;
-            g.fill(x - 7, z - 7, x + 7, z + 7, 0xFF000000);
-            g.fill(x - 6, z - 6, x + 6, z + 6, FRAME);
+            g.fill(x - 5, z - 5, x + 5, z + 5, 0xFF000000);
+            g.fill(x - 4, z - 4, x + 4, z + 4, FRAME);
             PlayerFaceExtractor.extractRenderState(g, info != null ? info.getSkin()
-                    : mc.playerSkinRenderCache().getOrDefault(ResolvableProfile.createUnresolved(friend.id())).playerSkin(), x - 5, z - 5, 10);
-            if (name == null) continue;
+                    : mc.playerSkinRenderCache().getOrDefault(ResolvableProfile.createUnresolved(friend.id())).playerSkin(), x - 3, z - 3, 6);
+            if (name == null || Math.abs(mouseX - x) > 6 || Math.abs(mouseY - z) > 6) continue;
             int w = view.font().width(name);
-            g.fill(x - w / 2 - 2, z + 9, x + w / 2 + 2, z + 19, 0xC0000000);
-            g.centeredText(view.font(), name, x, z + 10, 0xFFFFFFFF);
+            g.fill(x - w / 2 - 2, z + 7, x + w / 2 + 2, z + 17, 0xC0000000);
+            g.centeredText(view.font(), name, x, z + 8, 0xFFFFFFFF);
         }
     }
 }

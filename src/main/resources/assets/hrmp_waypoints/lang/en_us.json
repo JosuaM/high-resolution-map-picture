@@ -54,5 +54,8 @@
   "hrmp_waypoints.error.nicht_gefunden": "That is gone.",
   "hrmp_waypoints.error.nicht_verbunden": "No connection to the map server.",
   "hrmp_waypoints.error.other": "The map server refused (%s).",
-  "hrmp_waypoints.help": "/map waypoints [set] – get waypoints into Xaero, /map coords [set] – show them"
+  "hrmp_waypoints.help": "/map waypoints [set] – get waypoints into Xaero, /map coords [set] – show them",
+  "hrmp_waypoints.default_name": "Waypoint",
+  "hrmp_waypoints.default_set": "Waypoints",
+  "hrmp_waypoints.error.numbers": "X, Y and Z must be whole numbers."
 }

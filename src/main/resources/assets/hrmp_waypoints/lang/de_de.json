@@ -54,5 +54,8 @@
   "hrmp_waypoints.error.nicht_gefunden": "Das gibt es nicht mehr.",
   "hrmp_waypoints.error.nicht_verbunden": "Keine Verbindung zum Kartenserver.",
   "hrmp_waypoints.error.other": "Der Kartenserver hat abgelehnt (%s).",
-  "hrmp_waypoints.help": "/map waypoints [Set] – Wegpunkte in Xaero holen, /map coords [Set] – anzeigen"
+  "hrmp_waypoints.help": "/map waypoints [Set] – Wegpunkte in Xaero holen, /map coords [Set] – anzeigen",
+  "hrmp_waypoints.default_name": "Wegpunkt",
+  "hrmp_waypoints.default_set": "Wegpunkte",
+  "hrmp_waypoints.error.numbers": "X, Y und Z müssen ganze Zahlen sein."
 }

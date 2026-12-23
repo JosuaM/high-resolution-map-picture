@@ -8,6 +8,8 @@ import static io.github.josuam.highresmap.SidePanel.ROW;
 import io.github.josuam.highresmap.AutoJoin;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.ModLanguage;
+import io.github.josuam.highresmap.help.HelpFeature;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.Features;
@@ -81,6 +83,14 @@ public final class SettingsPanel extends PanelTab {
                 "high_resolution_map_picture.panel.messung_tip");
         panel.toggle("seen", "high_resolution_map_picture.panel.seen", Settings::seenShown,
                 () -> Settings.setOption("seen", Settings.seenShown() ? null : "on"));
+        panel.toggle("help_call", "high_resolution_map_picture.panel.help_call", HelpFeature::enabled,
+                () -> Settings.setOption("help", HelpFeature.enabled() ? "off" : null), "high_resolution_map_picture.panel.help_call_tip");
+        String language = ModLanguage.chosen();
+        panel.button("language", null, SidePanel.text("high_resolution_map_picture.panel.language",
+                SidePanel.text("high_resolution_map_picture.panel.language." + (language.isEmpty() ? "game" : language))), () -> {
+            ModLanguage.choose(ModLanguage.CHOICES.get((ModLanguage.CHOICES.indexOf(language) + 1) % ModLanguage.CHOICES.size()));
+            panel.rebuild();
+        }, null);
         autoJoin(panel);
         Features.each(feature -> feature.settings(panel));
         if (Minecraft.getInstance().level != null) layers(panel);

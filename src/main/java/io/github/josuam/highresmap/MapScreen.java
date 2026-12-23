@@ -1290,15 +1290,29 @@ public final class MapScreen extends CompatScreen implements MapView {
             }
         }
         if (panel.contains(x, y)) { panel.scroll(scrollY); return true; }
+        zoomAt(x, y, Math.pow(1.32, scrollY));
+        return true;
+    }
+
+    /** Die Fingergeste des Touchpads: {@code factor} über 1 holt näher heran, um die Stelle unter der Maus. */
+    public void pinch(float factor) {
+        if (!(factor > 0) || Float.isInfinite(factor)) return;
+        var mc = Minecraft.getInstance();
+        double x = mc.mouseHandler.getScaledXPos(mc.getWindow()), y = mc.mouseHandler.getScaledYPos(mc.getWindow());
+        if (panel.contains(x, y)) return;
+        closeMenu();
+        zoomAt(x, y, factor);
+    }
+
+    private void zoomAt(double x, double y, double factor) {
         double before = zoom;
         // As on the website: from the whole island (64 blocks per screen pixel) to 128 screen pixels per block, in the same steps.
         double scale = Minecraft.getInstance().getWindow().getGuiScale();
-        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, zoom * Math.pow(1.32, scrollY)));
+        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, zoom * factor));
         // The block under the mouse stays under the mouse.
         double blockX = centerX + (x - middleX()) / before, blockZ = centerZ + (y - middleZ()) / before;
         centerX = blockX - (x - middleX()) / zoom;
         centerZ = blockZ - (y - middleZ()) / zoom;
-        return true;
     }
 
     @Override

@@ -6,6 +6,7 @@ import io.github.josuam.highresmap.commands.TeamCommands;
 import io.github.josuam.highresmap.daynight.DayNightFeature;
 import io.github.josuam.highresmap.drawing.DrawingFeature;
 import io.github.josuam.highresmap.friends.FriendsFeature;
+import io.github.josuam.highresmap.help.HelpFeature;
 import io.github.josuam.highresmap.inbox.InboxFeature;
 import io.github.josuam.highresmap.report.ReportFeature;
 import io.github.josuam.highresmap.tasks.TaskFeature;
@@ -18,7 +19,7 @@ import java.util.function.Consumer;
 public final class Features {
     private static final List<Feature> ALL = List.of(new TeamCommands(), new Waypoints(), new ReportFeature(), new FriendsFeature(),
             new InboxFeature(), new DrawingFeature(), new DayNightFeature(), new TaskFeature(),
-            new TrailFeature());
+            new TrailFeature(), new HelpFeature());
 
     private Features() {}
 

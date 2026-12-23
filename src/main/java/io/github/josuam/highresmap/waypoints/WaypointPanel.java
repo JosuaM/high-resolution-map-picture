@@ -38,6 +38,7 @@ public final class WaypointPanel extends PanelTab {
     private String newSet = "";
     private int newVisibility = 1;
     private String seen = "";
+    private Component shownError;
 
     public WaypointPanel() {
         super("waypoints", "hrmp_waypoints.title", "waypoint");
@@ -52,7 +53,7 @@ public final class WaypointPanel extends PanelTab {
 
     @Override
     public void tick(SidePanel panel) {
-        if (Waypoints.pending != null || form == null && choosing == null && !now().equals(seen)) panel.rebuild();
+        if (Waypoints.pending != null || form == null && choosing == null && !now().equals(seen) || form != null && shownError != Waypoints.error) panel.rebuild();
     }
 
     @Override
@@ -75,6 +76,7 @@ public final class WaypointPanel extends PanelTab {
     }
 
     private void edit(Waypoints.Edit edit) {
+        Waypoints.error = null;
         choosing = null;
         asking = null;
         form = new Form();
@@ -266,6 +268,8 @@ public final class WaypointPanel extends PanelTab {
                 panel.rebuild();
             });
         }
+        shownError = Waypoints.error;
+        if (shownError != null) panel.note(shownError.getString(), 0xFFFF8080);
         panel.button("wp_save", "check", "hrmp_waypoints.save", () -> save(panel));
         panel.button("wp_cancel", "back", "hrmp_waypoints.cancel", () -> close(panel));
         if (point != null) {
@@ -291,13 +295,18 @@ public final class WaypointPanel extends PanelTab {
     private void save(SidePanel panel) {
         Form form = this.form;
         Integer x = number(form.x), z = number(form.z), y = number(form.y);
-        String title = form.title.trim();
-        if (x == null || z == null || title.isEmpty() || y == null && !form.y.isBlank()) return;
+        // Ohne Namen heißt der Punkt „Wegpunkt“: Speichern tut immer etwas.
+        String title = form.title.isBlank() ? SidePanel.text("hrmp_waypoints.default_name") : form.title.trim();
+        if (x == null || z == null || y == null && !form.y.isBlank()) {
+            Waypoints.error = Component.translatable("hrmp_waypoints.error.numbers");
+            return;
+        }
         Points.Pos pos = new Points.Pos(x, y, z);
         if (form.point == null) {
             if (form.group != null) create(panel, form.group, title, form.dimension, pos);
-            else if (!form.newGroup.isBlank()) {
-                Waypoints.send(Points.createGroup(form.newGroup.trim(), VISIBILITIES.get(form.visibility), Members.world()),
+            else {
+                String set = form.newGroup.isBlank() ? SidePanel.text("hrmp_waypoints.default_set") : form.newGroup.trim();
+                Waypoints.send(Points.createGroup(set, VISIBILITIES.get(form.visibility), Members.world()),
                         answer -> create(panel, answer.getAsJsonObject("objekt").get("id").getAsString(), title, form.dimension, pos));
             }
             return;

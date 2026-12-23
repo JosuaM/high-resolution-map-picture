@@ -434,11 +434,12 @@ public final class DrawingFeature implements Feature {
             }
             return;
         }
-        if (line.failed || line.id == null) {
+        if (line.id == null) {
             pending.remove(line.preview);
-            if (line.id == null) send(line.preview.object.get("dimension").getAsString(), line.form, line.points);
+            send(line.preview.object.get("dimension").getAsString(), line.form, line.points);
             return;
         }
+        // Auch nach einem Fehler beim Wachsen den Rest noch einmal senden: sonst fehlte er, ohne dass es jemand sagt.
         push(line, line.points, true);
     }
 

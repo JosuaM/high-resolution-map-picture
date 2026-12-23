@@ -387,8 +387,10 @@ public final class MapStore {
             }
         }
         synchronized (this) {
-            for (Region r : cache.values()) {
-                if (seen.add(r.rx + "/" + r.rz)) result.add(new int[] {r.rx, r.rz});
+            // Nur die Kacheln dieser Ebene: im Speicher liegen die aller Ebenen nebeneinander.
+            for (var held : cache.entrySet()) {
+                Region r = held.getValue();
+                if (folderName(dimensionOf(held.getKey())).equals(folderName(dim)) && seen.add(r.rx + "/" + r.rz)) result.add(new int[] {r.rx, r.rz});
             }
         }
         return result;

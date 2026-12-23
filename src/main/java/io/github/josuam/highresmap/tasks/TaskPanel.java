@@ -51,6 +51,8 @@ public final class TaskPanel extends PanelTab {
             return;
         }
         form = false;
+        // Sonst stünden Titel und Beschreibung der bearbeiteten Aufgabe später im Formular für eine neue.
+        if (editing != null) title = description = "";
         editing = null;
         status = null;
         TaskFeature.selected = "";

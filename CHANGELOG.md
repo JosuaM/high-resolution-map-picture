@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.38.1
+**Fehlerbehebung**
+
+- Wartende Änderungen gehen beim Wechsel in eine andere Welt nicht mehr verloren.
+- Ein Absturz beim Speichern kann die Zeile des Kartenservers nicht mehr löschen.
+- Behoben: Die Verwaltung speichert kein falsches Gebiet mehr und überträgt keine Discord-ID auf den nächsten Spieler.
+- Behoben: Schnelle Zeichenstriche, der eigene Verlauf und Aufgaben-Formulare verlieren nichts mehr.
+- Stabiler bei beschädigten Dateien, hängenden Kartenkacheln, sehr großen Aufgabenbildern und beim Weltwechsel.
+- Die Galerie hängt nicht mehr, wenn sich ein Bildausschnitt nicht lesen lässt.
+
 ## 0.38.0
 **Großes Update**
 

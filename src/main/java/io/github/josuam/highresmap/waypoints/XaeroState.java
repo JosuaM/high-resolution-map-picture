@@ -31,16 +31,17 @@ public final class XaeroState {
         public boolean live;
         /** Mit dem ganzen Set geholt: folgt dessen Namen und dessen Live-Wahl. */
         public boolean follows;
-        public final Map<String, Side> sides = new LinkedHashMap<>();
+        public Map<String, Side> sides = new LinkedHashMap<>();
     }
 
+    // Nicht „final“: Gson setzt die Felder beim Laden, was Java bei finalen Feldern künftig verbietet.
     public static final class Scope {
         /** Geholte Sets und ob sie live nachgezogen werden. */
-        public final Map<String, Boolean> groups = new LinkedHashMap<>();
-        public final Map<String, Entry> points = new LinkedHashMap<>();
+        public Map<String, Boolean> groups = new LinkedHashMap<>();
+        public Map<String, Entry> points = new LinkedHashMap<>();
     }
 
-    private final Map<String, Scope> scopes = new LinkedHashMap<>();
+    private Map<String, Scope> scopes = new LinkedHashMap<>();
     /** In dieses Set kam zuletzt ein einzelner Punkt. */
     public String lastSet;
 

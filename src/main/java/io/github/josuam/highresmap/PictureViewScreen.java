@@ -13,9 +13,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -29,6 +32,8 @@ import net.minecraft.resources.Identifier;
  */
 public final class PictureViewScreen extends CompatScreen {
     private static final int MOST_BYTES = 1 << 20, MOST_SIDE = 2048;
+    /** Mehr Bildpunkte wird nicht entpackt: ein kleines PNG kann riesig sein und den Speicher des Spiels sprengen. */
+    private static final long MOST_PIXELS = 4096L * 4096;
 
     private final Screen back;
     private final List<String> ids;
@@ -95,8 +100,19 @@ public final class PictureViewScreen extends CompatScreen {
     /** Höchstens {@link #MOST_SIDE} Punkte je Seite; {@code null}: kein Bild. */
     private static BufferedImage decode(byte[] data) {
         try {
-            BufferedImage source = ImageIO.read(new ByteArrayInputStream(data));
-            if (source == null) return null;
+            BufferedImage source;
+            try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+                Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+                if (!readers.hasNext()) return null;
+                ImageReader reader = readers.next();
+                try {
+                    reader.setInput(in, true, true);
+                    if ((long) reader.getWidth(0) * reader.getHeight(0) > MOST_PIXELS) return null;
+                    source = reader.read(0);
+                } finally {
+                    reader.dispose();
+                }
+            }
             double scale = Math.min(1, MOST_SIDE / (double) Math.max(source.getWidth(), source.getHeight()));
             int w = Math.max(1, (int) (source.getWidth() * scale)), h = Math.max(1, (int) (source.getHeight() * scale));
             BufferedImage out = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);

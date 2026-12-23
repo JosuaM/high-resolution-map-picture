@@ -144,8 +144,11 @@ public final class ShareClient {
         outbox.backgroundPerSecond(columnsPerSecond);
     }
 
-    private static Path backlogFile() {
-        return FabricLoader.getInstance().getConfigDir().resolve("high-resolution-map-picture-share-backlog.bin");
+    private static final String BACKLOG_FILE = "high-resolution-map-picture-share-backlog";
+
+    /** One file per world of the map, like {@link #stockFile}: in another world there is often nothing waiting, which removes the file. */
+    private static Path backlogFile(String world) {
+        return FabricLoader.getInstance().getConfigDir().resolve(BACKLOG_FILE + "-" + String.format("%08x", world.hashCode()) + ".bin");
     }
 
     private static final String STOCK_FILE = "high-resolution-map-picture-share-stock-";
@@ -169,7 +172,7 @@ public final class ShareClient {
         List<Outbox.Item> items = outbox.snapshot().stream().filter(item -> !item.background()).toList();
         Map<String, List<Reconciler.Kept>> chunks = MapSync.kept();
         String key = backlogWorld(sharingMap, sharing);
-        Path file = backlogFile(), stock = stockFile(key);
+        Path file = backlogFile(key), stock = stockFile(key);
         Runnable write = () -> {
             try {
                 Backlog.save(file, key, items, System.currentTimeMillis());
@@ -195,7 +198,9 @@ public final class ShareClient {
         long now = System.currentTimeMillis();
         String key = backlogWorld(map, here);
         int n = 0;
-        for (Outbox.Item item : Backlog.load(backlogFile(), key, now)) {
+        Path file = backlogFile(key);
+        Backlog.takeOver(file.resolveSibling(BACKLOG_FILE + ".bin"), file, key, now);
+        for (Outbox.Item item : Backlog.load(file, key, now)) {
             // Also outside the areas: a map server that does not keep that drops it.
             if (here.widened(true, List.of()).areaAt(item.dimension(), item.x(), item.z()) == null) continue;
             outbox.offer(item);
@@ -284,11 +289,9 @@ public final class ShareClient {
         maps = null;
         restart();
         keeper.execute(() -> {
-            try {
-                Backlog.save(backlogFile(), "", List.of(), 0);
-                try (var files = Files.newDirectoryStream(FabricLoader.getInstance().getConfigDir(), STOCK_FILE + "*")) {
-                    for (Path file : files) Files.delete(file);
-                }
+            String waiting = "{" + BACKLOG_FILE + "," + STOCK_FILE + "}*";
+            try (var files = Files.newDirectoryStream(FabricLoader.getInstance().getConfigDir(), waiting)) {
+                for (Path file : files) Files.delete(file);
             } catch (IOException e) {
                 HighResMapClient.LOG.warn("Could not remove the waiting columns", e);
             }

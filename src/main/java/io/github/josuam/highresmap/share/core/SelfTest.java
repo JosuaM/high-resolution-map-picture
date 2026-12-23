@@ -356,6 +356,15 @@ public final class SelfTest {
             check(!Files.exists(file) && Backlog.load(file, "Island|63", now).isEmpty(), "nothing waiting: no file");
             Files.write(file, new byte[] {1, 2, 3});
             check(Backlog.load(file, "Island|63", now).isEmpty(), "a damaged file is ignored");
+            Path own = file.resolveSibling(file.getFileName() + ".world");
+            Backlog.save(file, "Island|63", back, now);
+            Backlog.takeOver(file, own, "Other|63", System.currentTimeMillis());
+            check(Files.exists(file) && !Files.exists(own), "the old single file waits for its own world");
+            Backlog.takeOver(file, own, "Island|63", now);
+            check(!Files.exists(file) && Backlog.load(own, "Island|63", now).size() == 2, "and becomes its file");
+            Files.move(own, file);
+            Backlog.takeOver(file, own, "Other|63", System.currentTimeMillis() + Backlog.MAX_AGE_MS + 60_000L);
+            check(!Files.exists(file), "once too old, it goes");
         } finally {
             Files.deleteIfExists(file);
         }

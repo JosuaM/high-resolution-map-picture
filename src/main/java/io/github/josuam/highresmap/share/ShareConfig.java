@@ -10,6 +10,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -169,8 +170,13 @@ public final class ShareConfig {
         p.setProperty("lastWorld", lastWorld);
         p.setProperty("rights", rights);
         p.setProperty("rightsMap", rightsMap);
-        try (Writer out = Files.newBufferedWriter(file(), StandardCharsets.UTF_8)) {
-            p.store(out, "High Resolution Map Picture, sharing. The line contains the key of the map server: do not pass this file on.");
+        // First beside it, then in one go over it: a game that dies while writing must not leave half a file without the line.
+        Path temporary = file().resolveSibling(file().getFileName() + ".tmp");
+        try {
+            try (Writer out = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
+                p.store(out, "High Resolution Map Picture, sharing. The line contains the key of the map server: do not pass this file on.");
+            }
+            Files.move(temporary, file(), StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             HighResMapClient.LOG.warn("Could not save the settings", e);
         }

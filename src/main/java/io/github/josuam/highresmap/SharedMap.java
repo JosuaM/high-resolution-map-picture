@@ -508,7 +508,12 @@ public final class SharedMap {
             Path file = cache.resolve(name);
             byte[] data = Files.isRegularFile(file) ? Files.readAllBytes(file) : get(address, 16 << 20);
             if (data == null) return null;
-            BufferedImage image = ImageIO.read(new ByteArrayInputStream(data));
+            BufferedImage image;
+            try {
+                image = ImageIO.read(new ByteArrayInputStream(data));
+            } catch (IOException e) {
+                image = null; // cut off: the same as no picture
+            }
             if (image == null) Files.deleteIfExists(file); // a damaged copy would be read again for ever
             else if (!Files.isRegularFile(file)) write(file, data);
             return image;
@@ -605,6 +610,7 @@ public final class SharedMap {
             }
             // All files of the tile are asked for at once; it is built when the last one has arrived.
             byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][], hiddenFiles = new byte[4][];
+            Path[] baseAt = new Path[4], builtAt = new Path[4], hiddenAt = new Path[4];
             boolean complete = true;
             for (int i = 0; i < 4; i++) {
                 int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
@@ -612,15 +618,18 @@ public final class SharedMap {
                 int version = heard ? open.version(dimension, tx, tz) : 0;
                 int secret = members ? hidden.version(dimension, tx, tz) : 0;
                 if (secret > 0) {
+                    hiddenAt[i] = kept("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret);
                     hiddenFiles[i] = cached("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret,
                             map.worlds().resolve("geschuetzt/kachel/" + dimension + "/" + tx + "_" + tz + "/" + hidden.epoch + "-" + secret).toString(), true, member.token());
                     complete &= hiddenFiles[i] != null;
                 }
                 if (!base.isEmpty()) {
+                    baseAt[i] = kept("base/" + dimension + "/" + tx + "_" + tz, base);
                     baseFiles[i] = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false, null);
                     complete &= baseFiles[i] != null;
                 }
                 if (version > 0) {
+                    builtAt[i] = kept("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version);
                     builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version,
                             map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + open.epoch + "-" + version).toString(), true,
                             // Eine Karte nur für Angemeldete gibt ohne Ausweis nichts her. Er geht nur an den eigenen
@@ -633,11 +642,25 @@ public final class SharedMap {
 
             SharedFormat.Tile[] tiles = new SharedFormat.Tile[4];
             for (int i = 0; i < 4; i++) {
-                SharedFormat.Tile under = baseFiles[i] == null ? null : SharedFormat.base(baseFiles[i]);
+                SharedFormat.Tile under = null;
+                if (baseFiles[i] != null) {
+                    try {
+                        under = SharedFormat.base(baseFiles[i]);
+                    } catch (IOException e) {
+                        under = null;
+                    }
+                    if (under == null) return damaged(baseAt[i]);
+                }
                 SharedFormat.Tile out = under == null ? SharedFormat.Tile.empty() : under.copy();
-                for (byte[] file : new byte[][] {hiddenFiles[i], builtFiles[i]}) { // the public one last: it wins
-                    if (file == null) continue;
-                    for (SharedFormat.Named n : SharedFormat.built(under, out, file)) named.putIfAbsent(n.number(), n);
+                byte[][] over = {hiddenFiles[i], builtFiles[i]}; // the public one last: it wins
+                Path[] overAt = {hiddenAt[i], builtAt[i]};
+                for (int o = 0; o < over.length; o++) {
+                    if (over[o] == null) continue;
+                    try {
+                        for (SharedFormat.Named n : SharedFormat.built(under, out, over[o])) named.putIfAbsent(n.number(), n);
+                    } catch (IOException e) {
+                        return damaged(overAt[o]);
+                    }
                 }
                 tiles[i] = out;
             }
@@ -1008,7 +1031,7 @@ public final class SharedMap {
          * once) and {@code null} until {@link #collect} has put it on disk. {@code counted}: a request to the map server.
          */
         private byte[] cached(String name, String version, String address, boolean counted, String key) throws IOException {
-            Path file = cache.resolve(name + "." + version + ".bin");
+            Path file = kept(name, version);
             if (Files.isRegularFile(file)) return Files.readAllBytes(file);
             if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return null;
             Long wait = failed.get(file);
@@ -1018,6 +1041,23 @@ public final class SharedMap {
             if (key != null) request.header("Authorization", "Bearer " + key); // never in the address
             fetching.put(file, client().sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()));
             return null;
+        }
+
+        /** Where a file with a version is kept. */
+        private Path kept(String name, String version) {
+            return cache.resolve(name + "." + version + ".bin");
+        }
+
+        /**
+         * A kept file that cannot be read (damaged, or an answer that was none, like the sign-in page of a hotspot) would
+         * stop the whole shared map for ever: it is deleted and asked for again after a pause. Always {@code false}.
+         */
+        private boolean damaged(Path file) throws IOException {
+            Files.deleteIfExists(file);
+            failed.put(file, System.currentTimeMillis() + FAILED_MS);
+            problem = "high_resolution_map_picture.shared.unreachable";
+            HighResMapClient.LOG.warn("Shared map: damaged file {}", file);
+            return false;
         }
 
         /** Puts what has arrived on disk, instead of the older versions of the same file. */

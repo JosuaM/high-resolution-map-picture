@@ -50,6 +50,9 @@ public final class Palette {
         }
         entries.add(null); // id 0 = empty
         if (Files.isRegularFile(file)) {
+            // Brach das Schreiben mitten in einer Zeile ab, hinge die nächste an ihr fest und alle folgenden Nummern verrutschten:
+            // dann wird die Datei beim nächsten Schreiben ganz neu geschrieben.
+            unsaved = !endsWithLineBreak(file);
             for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
                 String[] parts = line.split("\t", -1);
                 if (parts.length < 4) { entries.add(null); continue; } // still occupy the id
@@ -62,6 +65,15 @@ public final class Palette {
                     entries.add(null);
                 }
             }
+        }
+    }
+
+    private static boolean endsWithLineBreak(Path file) throws IOException {
+        try (var channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ)) {
+            if (channel.size() == 0) return true;
+            var last = java.nio.ByteBuffer.allocate(1);
+            channel.read(last, channel.size() - 1);
+            return last.get(0) == '\n';
         }
     }
 

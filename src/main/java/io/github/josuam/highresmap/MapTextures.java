@@ -522,8 +522,11 @@ final class MapTextures {
                 int[] image = ImageCache.read(cached, stamp, size);
                 if (image != null) {
                     (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
-                        upload(mc, key, e, image, size, held, gen, warm);
-                        e.loading = false;
+                        try {
+                            upload(mc, key, e, image, size, held, gen, warm);
+                        } finally {
+                            e.loading = false; // auch wenn das Hochladen scheitert: sonst würde die Kachel nie mehr gerechnet
+                        }
                     });
                     return;
                 }
@@ -563,8 +566,11 @@ final class MapTextures {
                     key.lod() > 1 ? null : (dx, dz) -> store.heights(key.dimension(), key.rx() + dx, key.rz() + dz));
             int[] image = Overview.colors(region, store.palette, key.lod(), shading);
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
-                upload(mc, key, e, image, size, version, gen, warm);
-                e.loading = false;
+                try {
+                    upload(mc, key, e, image, size, version, gen, warm);
+                } finally {
+                    e.loading = false;
+                }
             });
             // Erst nach dem Einreihen ablegen, und nur, wenn sich die Dateien beim Zeichnen nicht geändert haben.
             if (stamp != 0 && stamp == imageStamp(store, key, lit, strength, length)) {
@@ -617,8 +623,11 @@ final class MapTextures {
                     int[] held = ImageCache.read(small, 1, OVERVIEW);
                     int[] image = held != null ? held : overviewImage(file);
                     UPLOADS.add(() -> {
-                        uploadOverview(mc, key, e, image, file, gen);
-                        e.loading = false;
+                        try {
+                            uploadOverview(mc, key, e, image, file, gen);
+                        } finally {
+                            e.loading = false;
+                        }
                     });
                     if (held == null) {
                         try {
@@ -758,8 +767,11 @@ final class MapTextures {
                     return;
                 }
                 (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
-                    upload(mc, key, e, image, side * px, version, gen, warm);
-                    e.loading = false;
+                    try {
+                        upload(mc, key, e, image, side * px, version, gen, warm);
+                    } finally {
+                        e.loading = false;
+                    }
                 });
             } catch (RuntimeException ex) {
                 HighResMapClient.LOG.warn("Could not draw map detail", ex);

@@ -58,6 +58,10 @@ public final class TrailSelfTest {
             require(trail.save() == null, "nothing new, nothing written");
             Files.writeString(file, "{\"type\":\"bew", java.nio.file.StandardOpenOption.APPEND);
             require(new LocalTrail(file).entries().size() == 2, "read again, a torn line is skipped");
+            LocalTrail after = new LocalTrail(file);
+            after.add(point(3, "minecraft_overworld", 3));
+            after.save().run();
+            require(new LocalTrail(file).entries().size() == 3, "the entry after a torn line is kept");
             for (int i = 0; i < LocalTrail.MOST + 5000; i++) trail.add(point(10 + i, "minecraft_overworld", i));
             trail.save().run();
             LocalTrail again = new LocalTrail(file);

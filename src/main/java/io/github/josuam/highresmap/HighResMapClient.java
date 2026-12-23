@@ -287,8 +287,13 @@ public final class HighResMapClient implements ClientModInitializer {
             } catch (IOException e) {
                 LOG.error("Map folder is not usable", e);
                 Diagnostics.note("MAP_STORAGE");
+                // Nichts von der vorigen Welt behalten: sonst gälte ihre Karte weiter als in Benutzung (Import von außen).
                 store = null;
                 scanner = null;
+                times = null;
+                worldKey = "";
+                lockMap(null);
+                MapTextures.discardAll();
                 failedKey = key;
                 failedAt = System.currentTimeMillis();
                 return false;

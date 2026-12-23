@@ -69,6 +69,20 @@ public final class Backlog {
         Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
     }
 
+    /**
+     * Up to mod 0.38.0 one file held what waited, whatever the world. It becomes the file of the world it belongs to;
+     * once nothing in it can be used any more, it goes.
+     */
+    public static synchronized void takeOver(Path old, Path file, String world, long now) {
+        if (!Files.isRegularFile(old)) return;
+        try {
+            if (!Files.exists(file) && !load(old, world, now).isEmpty()) Files.move(old, file);
+            else if (now - Files.getLastModifiedTime(old).toMillis() > MAX_AGE_MS) Files.delete(old);
+        } catch (IOException e) {
+            // Stays where it is: the next connection tries again.
+        }
+    }
+
     /** What the file holds for this world, as background columns; nothing if it is for another world, too old or damaged. */
     public static List<Outbox.Item> load(Path file, String world, long now) {
         if (!Files.isRegularFile(file)) return List.of();

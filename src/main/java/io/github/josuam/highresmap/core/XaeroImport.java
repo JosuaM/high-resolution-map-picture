@@ -381,7 +381,6 @@ public final class XaeroImport {
             int version = in.readInt();
             int minor = version & 0xFFFF, major = version >>> 16;
             if (major < 4 || major > 8) throw new IOException("Unknown Xaero format " + major + "." + minor);
-            if (major == 2 && minor >= 5) in.read();
             List<String> states = new ArrayList<>(), biomes = new ArrayList<>();
             for (int tileChunk = in.read(); tileChunk >= 0; tileChunk = in.read()) {
                 int tcx = tileChunk >> 4, tcz = tileChunk & 15;

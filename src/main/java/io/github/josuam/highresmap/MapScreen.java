@@ -380,6 +380,8 @@ public final class MapScreen extends CompatScreen implements MapView {
                 // The folder search reads the disk and no longer belongs on the game thread: it stuttered the open map.
                 listingRunning = true;
                 String own = HighResMapClient.viewedLayer();
+                // Der Schlüssel gleich jetzt: nach einem Weltwechsel während der Suche gehörte er sonst zur neuen Welt.
+                String key = listKey(layer);
                 Guide.WORKER.submit(() -> {
                     try {
                         List<int[]> list = store.regions(layer);
@@ -393,7 +395,7 @@ public final class MapScreen extends CompatScreen implements MapView {
                             sharedRegions = shared;
                             recordedLayers = recorded;
                             listingRunning = false;
-                            keptFor = listKey(layer);
+                            keptFor = key;
                             keptRegions = list;
                             keptShared = shared;
                             keptLayers = recorded;
@@ -575,8 +577,8 @@ public final class MapScreen extends CompatScreen implements MapView {
     /**
      * Zoomed in close: the blocks with their textures, relief and shadows, as on the website and in exported pictures.
      * The resolution follows the screen pixels per block up to 128, so high-resolution resource packs stay sharp.
+     * Liefert, wie viele sichtbare Stücke noch fehlen.
      */
-    /** Liefert, wie viele sichtbare Stücke noch fehlen. */
     private int drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
         if (pixels < 1.5) return 0;
         int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
@@ -639,7 +641,6 @@ public final class MapScreen extends CompatScreen implements MapView {
         return dx * dx + dz * dz;
     }
 
-    /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
     private static String listKey(String layer) {
         return HighResMapClient.worldKey() + "|" + layer;
     }
@@ -661,6 +662,7 @@ public final class MapScreen extends CompatScreen implements MapView {
         for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) MapTextures.warmPiece(store, layer, bx, bz, px);
     }
 
+    /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
     private static int detailPx(double pixels) {
         int px = 2;
         while (px < pixels && px < 128) px <<= 1;
@@ -1025,15 +1027,15 @@ public final class MapScreen extends CompatScreen implements MapView {
     }
 
     private void drawLayerDropdown(GuiGraphicsExtractor g, int mx, int my) {
-        List<String> layers = dropdownLayers();
         int wide = dropWidth();
-        layerScroll = Math.max(0, Math.min(layerScroll, Math.max(0, layers.size() - DROP_ROWS)));
         boolean hovered = inside(mx, my, DROP_X, UI_TOP, wide, ICON);
         GuiStyle.inset(g, DROP_X, UI_TOP, wide, ICON, hovered, layerOpen);
         String shown = font.plainSubstrByWidth(layerName(HighResMapClient.viewedLayer()), wide - 26);
         g.text(font, shown, DROP_X + 7, UI_TOP + 6, GuiStyle.WHITE);
         g.text(font, layerOpen ? "▴" : "▾", DROP_X + wide - 13, UI_TOP + 6, GuiStyle.WHITE);
         if (!layerOpen) return;
+        List<String> layers = dropdownLayers();
+        layerScroll = Math.max(0, Math.min(layerScroll, Math.max(0, layers.size() - DROP_ROWS)));
         int rows = Math.min(DROP_ROWS, layers.size());
         int top = UI_TOP + ICON + 2;
         GuiStyle.panel(g, DROP_X, top, wide, rows * DROP_ROW + 2);

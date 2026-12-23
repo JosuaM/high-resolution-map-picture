@@ -268,6 +268,15 @@ public final class SelfTest {
             throw new IllegalStateException("One failed write shifted the palette: " + Files.readAllLines(paletteFile));
         }
 
+        // A line that was only half written (game killed) must not swallow the next one.
+        Files.writeString(paletteFile, "half", java.nio.file.StandardOpenOption.APPEND);
+        Palette cut = new Palette(paletteFile);
+        int idD = cut.idFor("d", 0, 4, "d");
+        Palette reread = new Palette(paletteFile);
+        if (reread.get(idD) == null || !reread.get(idD).texture().equals("d") || !reread.get(idC).texture().equals("c")) {
+            throw new IllegalStateException("A half written line shifted the palette: " + Files.readAllLines(paletteFile));
+        }
+
         // Several worlds behind one server address: which map is taken, and that the choice is remembered.
         Path servers = folder.resolve("servers-" + System.nanoTime());
         Files.createDirectories(servers.resolve("server_x"));
@@ -296,7 +305,6 @@ public final class SelfTest {
         System.out.println("Self test passed: " + folder.toAbsolutePath());
     }
 
-    /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
     /** Spielerköpfe gleiten ruhig zwischen den Meldungen, ziehen nach Stillstand kurz nach und springen bei großen Sprüngen. */
     private static void movement() {
         Tracks tracks = new Tracks();
@@ -520,6 +528,7 @@ public final class SelfTest {
         expect(Math.round(at[0]) + " " + Math.round(at[1]), "399 120");
     }
 
+    /** The files of the shared map: a base tile, a built-in tile on top, a change, and both laid over the own map. */
     private static void sharedMap(Path folder) throws Exception {
         int n = 3 * SharedFormat.CELLS;
         java.nio.ByteBuffer base = little(8 * n);
@@ -577,6 +586,8 @@ public final class SelfTest {
             full.region(layer, rx, 0, true).set(0, new short[] {0, 0, 4}, new short[3], new int[3]);
             expect(String.valueOf(full.cachedVersion(layer, rx, 0) >= 0), "true");
         }
+        // The tiles of a layer are its own only, not those of other layers that happen to be in memory.
+        expect("tiles " + full.regions(layer).size() + " " + full.regions("minecraft_the_end").size(), "tiles 5 0");
     }
 
     private static java.nio.ByteBuffer little(int size) {

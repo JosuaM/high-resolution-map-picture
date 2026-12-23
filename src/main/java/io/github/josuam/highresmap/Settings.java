@@ -127,8 +127,15 @@ public final class Settings {
         Properties p = new Properties();
         try (InputStream in = Files.newInputStream(file)) {
             p.load(in);
-        } catch (IOException e) {
+        } catch (IOException | IllegalArgumentException e) {
+            // IllegalArgumentException: eine kaputte Datei ließe sonst das Spiel beim Start abstürzen. Die nächste Änderung
+            // überschreibt sie mit den Vorgaben, darum bleibt eine Kopie mit den eigenen Gebieten liegen.
             HighResMapClient.LOG.warn("Could not read settings", e);
+            try {
+                Files.copy(file, file.resolveSibling(file.getFileName() + ".unreadable"), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException copy) {
+                HighResMapClient.LOG.warn("Could not keep a copy of the settings", copy);
+            }
             return;
         }
         pixelsPerBlock = number(p, "version", 1) < VERSION ? DEFAULT_PIXELS_PER_BLOCK : nearestResolution(number(p, "pixelsPerBlock", DEFAULT_PIXELS_PER_BLOCK));

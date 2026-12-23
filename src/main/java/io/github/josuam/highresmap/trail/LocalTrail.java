@@ -32,6 +32,7 @@ public final class LocalTrail {
 
     LocalTrail(Path file) {
         this.file = file;
+        boolean torn = false;
         try {
             if (Files.exists(file)) {
                 for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
@@ -39,7 +40,8 @@ public final class LocalTrail {
                         History.Entry e = GSON.fromJson(line, History.Entry.class);
                         if (e != null && e.type() != null && e.dimension() != null) entries.add(e);
                     } catch (RuntimeException ignored) {
-                        // Eine abgerissene letzte Zeile.
+                        // Eine abgerissene letzte Zeile: die Datei wird neu geschrieben, sonst hinge der nächste Eintrag an ihr.
+                        torn = true;
                     }
                 }
             }
@@ -47,7 +49,7 @@ public final class LocalTrail {
             throw new UncheckedIOException(e);
         }
         inFile = entries.size();
-        rewrite = inFile > MOST;
+        rewrite = torn || inFile > MOST;
         trim();
         saved = entries.size();
     }

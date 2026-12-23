@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.EditBox;
 
 /**
  * Die Verwaltung für Team und Besitzer, gegliedert wie im Web (bedienmodell §3): Übersicht, Spieler, Gebiete, Welten, Zugang.
@@ -55,8 +56,11 @@ public final class AdminPanel extends PanelTab {
     private String x1 = "", z1 = "", x2 = "", z2 = "", area = "", from = "", to = "";
     /** Wann der Reiter zuletzt zu sehen war; die Karte kann ihn auch ohne {@link #leave} fallen lassen (Verbindung weg). */
     private long shownAt;
-    /** Das öffentliche Gebiet, das gerade bearbeitet wird (Nummer in seiner Welt), sonst -1. */
-    private int editing = -1;
+    /**
+     * Das öffentliche Gebiet, das gerade bearbeitet wird, sonst {@code null}. Gemerkt wird das Gebiet selbst und nicht seine Nummer:
+     * Nummern rücken beim Entfernen auf, und „Speichern“ träfe sonst ein anderes.
+     */
+    private JsonObject editing;
 
     public AdminPanel() {
         super("admin", "hrmp_admin.title", "admin");
@@ -82,7 +86,7 @@ public final class AdminPanel extends PanelTab {
     @Override
     public void leave(SidePanel panel) {
         drawing = null;
-        editing = -1;
+        editing = null;
     }
 
     @Override
@@ -101,7 +105,7 @@ public final class AdminPanel extends PanelTab {
             String id = s.name().toLowerCase(Locale.ROOT);
             panel.choice("admin_" + id, T + "section." + id, s == section, () -> {
                 section = s;
-                editing = -1;
+                editing = null;
                 panel.unask();
                 panel.rebuild();
             }, i % 2 == 1);
@@ -159,8 +163,13 @@ public final class AdminPanel extends PanelTab {
     // ----- Spieler -----------------------------------------------------------------------------------------------------------
 
     private void players() {
+        EditBox[] filled = new EditBox[2];
         panel.textBox(T + "name", name, 16, t -> {
-            if (!t.equals(name)) uuid = "";
+            if (!t.equals(name) && !uuid.isEmpty()) {
+                // Discord-ID und Basis stammen vom angeklickten Spieler: nicht auf den nächsten Namen übertragen.
+                for (EditBox box : filled) box.setValue("");
+                uuid = "";
+            }
             name = t;
         });
         JsonObject member = find("mitglieder");
@@ -171,8 +180,8 @@ public final class AdminPanel extends PanelTab {
         JsonObject known = find("spieler");
         if (known != null && flag(known, "gesperrt")) is.add(SidePanel.text(T + "is.banned"));
         if (!is.isEmpty()) panel.note(String.join(" · ", is), WHITE);
-        panel.textBox(T + "discord", discord, 20, t -> discord = t.trim());
-        panel.textBox(T + "basis", basis, 80, t -> basis = t);
+        filled[0] = field("discord", discord, 20, t -> discord = t.trim());
+        filled[1] = field("basis", basis, 80, t -> basis = t);
         panel.button("admin_member_save", "add", T + "member_save", () -> withPlayer(id -> {
             JsonObject c = player("mitglied", id);
             // Nur was ausgefüllt ist, ändert sich; eine leere Discord-ID trennt nicht aus Versehen.
@@ -200,6 +209,14 @@ public final class AdminPanel extends PanelTab {
         panel.confirmed("admin_ban", "lock", T + "ban", () -> withPlayer(id -> run(player("sperren", id))));
         panel.button("admin_unban", null, T + "unban", () -> withPlayer(id -> run(player("entsperren", id))), null);
         panel.confirmed("admin_revert", "eraser", T + "revert", () -> withPlayer(id -> run(player("zuruecknehmen", id))));
+    }
+
+    /** Wie {@code textBox}, gibt das Feld aber zurück, damit es sich leeren lässt, ohne neu aufzubauen. */
+    private EditBox field(String key, String value, int most, Consumer<String> changed) {
+        EditBox box = panel.box(T + key, value, most, panel.x(PAD), INNER, changed);
+        panel.field(box);
+        panel.gap(ROW + GAP);
+        return box;
     }
 
     private void people(String field, String heading) {
@@ -288,7 +305,7 @@ public final class AdminPanel extends PanelTab {
         x2 = Integer.toString(Math.max(p.rect()[0], p.rect()[2]));
         z2 = Integer.toString(Math.max(p.rect()[1], p.rect()[3]));
         area = from = to = status = "";
-        editing = -1;
+        editing = null;
     }
 
     private void areas() {
@@ -304,7 +321,7 @@ public final class AdminPanel extends PanelTab {
         if (kind == Kind.PUBLIC) pair("from", from, t -> from = t, "to", to, t -> to = t);
         switch (kind) {
             case LOCK -> panel.button("admin_create", "lock", T + "create_lock", this::createLock, null);
-            case PUBLIC -> panel.button("admin_create", "add", editing < 0 ? T + "create_public" : T + "save_public", this::createPublic, null);
+            case PUBLIC -> panel.button("admin_create", "add", editing == null ? T + "create_public" : T + "save_public", this::createPublic, null);
             case DELETE -> panel.confirmed("admin_create", "eraser", T + "create_delete", this::createDelete);
         }
         panel.divider();
@@ -320,7 +337,7 @@ public final class AdminPanel extends PanelTab {
         String id = k.name().toLowerCase(Locale.ROOT);
         panel.choice("admin_kind_" + id, T + "kind." + id, k == kind, () -> {
             kind = k;
-            editing = -1;
+            editing = null;
             panel.unask();
             panel.rebuild();
         }, right);
@@ -436,7 +453,8 @@ public final class AdminPanel extends PanelTab {
         JsonArray areas = world.getAsJsonArray("gebiete");
         JsonObject a = new JsonObject();
         a.addProperty("name", area.isBlank() ? SidePanel.text(T + "area_default", areas.size() + 1) : area.strip());
-        a.addProperty("dim", editing >= 0 && editing < areas.size() ? text(areas.get(editing).getAsJsonObject(), "dim") : dimension());
+        int old = editing == null ? -1 : areas.asList().indexOf(editing);
+        a.addProperty("dim", old >= 0 ? text(editing, "dim") : dimension());
         corners(a, r);
         if (!from.isEmpty() || !to.isEmpty()) {
             try {
@@ -449,9 +467,9 @@ public final class AdminPanel extends PanelTab {
                 return;
             }
         }
-        if (editing >= 0 && editing < areas.size()) areas.set(editing, a);
+        if (old >= 0) areas.set(old, a);
         else areas.add(a);
-        editing = -1;
+        editing = null;
         setWorlds(worlds);
     }
 
@@ -469,10 +487,11 @@ public final class AdminPanel extends PanelTab {
             row("public" + i, text(a, "name"), text(a, "dim"), a, () -> {
                 JsonArray worlds = allWorlds().deepCopy();
                 currentWorld(worlds).getAsJsonArray("gebiete").remove(at);
+                if (a.equals(editing)) editing = null;
                 setWorlds(worlds);
             });
             panel.button("admin_edit" + i, "edit", T + "edit", () -> {
-                editing = at;
+                editing = a;
                 area = text(a, "name");
                 x1 = a.get("x1").getAsString();
                 z1 = a.get("z1").getAsString();

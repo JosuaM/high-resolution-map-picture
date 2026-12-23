@@ -32,7 +32,8 @@ public final class Overview {
         int[] out = new int[n * n];
         boolean full = f == 1;
         short[] levels = shading == null || full ? null : new short[n * n];
-        int stride = Math.max(1, f / 4);
+        // Vier Säulen je Bildpunkt genügen bei 4 × 4 (und kosten nur ein Viertel); bei 16 × 16 sind es sechzehn.
+        int stride = f == 4 ? 2 : Math.max(1, f / 4);
         for (int oz = 0; oz < n; oz++) {
             for (int ox = 0; ox < n; ox++) {
                 if (full) {

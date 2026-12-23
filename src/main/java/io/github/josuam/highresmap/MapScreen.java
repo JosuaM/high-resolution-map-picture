@@ -63,6 +63,12 @@ public final class MapScreen extends CompatScreen implements MapView {
     /** Welt, zu der die Kartenmitte gehört: in einer anderen geht die Karte bei dir auf. */
     private static String centerWorld = "";
 
+    /** Die zuletzt gefundenen Kacheln: beim nächsten Öffnen ist die Karte schon im ersten Bild da, nicht erst nach dem Suchen. */
+    private static String keptFor = "";
+    private static List<int[]> keptRegions = List.of();
+    private static Set<String> keptShared = Set.of();
+    private static List<String> keptLayers = List.of();
+
     private boolean draggingMap, draggingSelection;
     private List<int[]> regions = List.of();
     /** Map tiles that hold shared-map data ("rx/rz"): only they get the website's overview image underneath. */
@@ -174,6 +180,11 @@ public final class MapScreen extends CompatScreen implements MapView {
         if (!centerDimension.equals(current) && HighResMapClient.pickedLayer == null) {
             if (!centerDimension.isEmpty() && mc.player != null) { centerX = mc.player.getX(); centerZ = mc.player.getZ(); }
             centerDimension = current;
+        }
+        if (regions.isEmpty() && keptFor.equals(listKey(SharedMap.shown(HighResMapClient.viewedLayer())))) {
+            regions = keptRegions;
+            sharedRegions = keptShared;
+            recordedLayers = keptLayers;
         }
         closeMenu();
         if (first != null) {
@@ -361,6 +372,10 @@ public final class MapScreen extends CompatScreen implements MapView {
                             sharedRegions = shared;
                             recordedLayers = recorded;
                             listingRunning = false;
+                            keptFor = listKey(layer);
+                            keptRegions = list;
+                            keptShared = shared;
+                            keptLayers = recorded;
                         });
                     } catch (RuntimeException e) {
                         // Ein beim Lesen geänderter Ordner: die nächste Suche beginnt neu, statt nie mehr.
@@ -560,6 +575,27 @@ public final class MapScreen extends CompatScreen implements MapView {
     }
 
     /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
+    private static String listKey(String layer) {
+        return HighResMapClient.worldKey() + "|" + layer;
+    }
+
+    /**
+     * Die Stücke, die die Karte beim Öffnen rund um dich zeigen würde, beim zuletzt genutzten Zoom. Nah herangezoomt
+     * nicht: dort sind es große Bilder, deren Hochladen beim Spielen ruckeln könnte, und wenige, die schnell gezeichnet sind.
+     */
+    static void warmPieces(MapStore store, String layer, double x, double z) {
+        var window = Minecraft.getInstance().getWindow();
+        double pixels = zoom * window.getGuiScale();
+        if (pixels < 1.5) return;
+        int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
+        if (px > 16) return;
+        double halfWidth = window.getGuiScaledWidth() / zoom / 2, halfHeight = window.getGuiScaledHeight() / zoom / 2;
+        int x1 = Math.floorDiv((int) Math.floor(x - halfWidth), side), x2 = Math.floorDiv((int) Math.floor(x + halfWidth), side);
+        int z1 = Math.floorDiv((int) Math.floor(z - halfHeight), side), z2 = Math.floorDiv((int) Math.floor(z + halfHeight), side);
+        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 200) return;
+        for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) MapTextures.warmPiece(store, layer, bx, bz, px);
+    }
+
     private static int detailPx(double pixels) {
         int px = 2;
         while (px < pixels && px < 128) px <<= 1;

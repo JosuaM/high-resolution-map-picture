@@ -356,6 +356,7 @@ public final class HighResMapClient implements ClientModInitializer {
         }
         MapTextures.pump(200_000L);
         if (ticks % 40 == 0) warmAround(mc);
+        if (ticks % 5 == 0) MapTextures.prebuild(store, SharedMap.shown(viewedLayer()));
         Guide.tick(mc);
     }
 
@@ -367,6 +368,10 @@ public final class HighResMapClient implements ClientModInitializer {
         int rz = Math.floorDiv((int) Math.floor(mc.player.getZ()), Region.SIZE);
         for (int dz = -1; dz <= 1; dz++) {
             for (int dx = -1; dx <= 1; dx++) MapTextures.warm(store, layer, rx + dx, rz + dz, 1);
+        }
+        // Nur auf der Ebene, auf der du stehst: sonst gehören deine Koordinaten nicht zur gezeigten Karte.
+        if (Names.dimensionOf(layer).equals(Names.dimensionOf(currentLayer()))) {
+            MapScreen.warmPieces(store, layer, mc.player.getX(), mc.player.getZ());
         }
         MapTextures.warmTextures(store);
     }

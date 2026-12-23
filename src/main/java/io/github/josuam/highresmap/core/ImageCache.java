@@ -24,18 +24,36 @@ public final class ImageCache {
 
     private ImageCache() {}
 
+    /** Ein abgelegtes Bild und der Stand, für den es gezeichnet wurde. */
+    public record Held(long stamp, int[] argb) {}
+
     /** Die Pixel (ARGB) eines abgelegten Bildes, oder {@code null}, wenn es fehlt, veraltet oder beschädigt ist. */
     public static int[] read(Path file, long stamp, int size) {
+        Held held = load(file, stamp, size, false);
+        return held == null ? null : held.argb();
+    }
+
+    /**
+     * Das abgelegte Bild, auch wenn sein Stand veraltet ist: sofort etwas zum Zeigen, während neu gezeichnet wird.
+     * {@code null}, wenn es fehlt, eine andere Größe oder ein anderes Aussehen hat oder beschädigt ist.
+     */
+    public static Held load(Path file, int size) {
+        return load(file, 0, size, true);
+    }
+
+    private static Held load(Path file, long stamp, int size, boolean any) {
         if (!Files.isRegularFile(file)) return null;
         try (DataInputStream head = new DataInputStream(new BufferedInputStream(Files.newInputStream(file), 1 << 16))) {
-            if (head.readInt() != MAGIC || head.readInt() != LOOK || head.readLong() != stamp || head.readInt() != size) return null;
+            if (head.readInt() != MAGIC || head.readInt() != LOOK) return null;
+            long of = head.readLong();
+            if (!any && of != stamp || head.readInt() != size) return null;
             byte[] bytes = new byte[size * size * 4];
             try (DataInputStream in = new DataInputStream(new InflaterInputStream(head))) {
                 in.readFully(bytes);
             }
             int[] out = new int[size * size];
             ByteBuffer.wrap(bytes).asIntBuffer().get(out);
-            return out;
+            return new Held(of, out);
         } catch (IOException e) {
             return null; // wird neu gezeichnet und überschrieben
         }

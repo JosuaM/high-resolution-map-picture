@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.35.0
+**Fehlerbehebung**
+
+- Die Karte lädt spürbar schneller: Was du schon einmal gesehen hast, ist sofort da, auch nach einem Neustart oder wenn dort inzwischen gebaut wurde. Es wird gleich danach aufgefrischt.
+- Die Umgebung wird schon beim Spielen vorbereitet, dadurch ist die Karte beim Öffnen meist gleich scharf.
+- Beim ersten Ansehen wird mit mehr Kernen und weniger Aufwand gerechnet.
+
 ## 0.34.1
 **Fehlerbehebung**
 

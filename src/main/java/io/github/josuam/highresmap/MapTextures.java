@@ -10,7 +10,9 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,6 +22,11 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
@@ -35,7 +42,25 @@ final class MapTextures {
     /** Side of a detailed piece in blocks from 8 pixels per block on; see {@link #pieceBlocks}. */
     private static final int PIECE = 32;
     /** Computing threads: the tiles of a view no longer wait for each other. */
-    private static final int THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors() / 3));
+    private static final int THREADS = Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2));
+    /**
+     * Reihenfolge der wartenden Aufträge: erst abgelegte Bilder holen (Millisekunden, die Karte ist sofort da), dann zeichnen,
+     * was noch gar nicht zu sehen ist, zuletzt das auffrischen, was schon mit altem Stand im Bild liegt.
+     */
+    private static final int PEEK = 0, DRAW = 1, REFRESH = 2;
+    private static final AtomicLong JOB_NUMBER = new AtomicLong();
+
+    private record Job(int rank, long number, Runnable work) implements Runnable, Comparable<Job> {
+        @Override
+        public void run() {
+            work.run();
+        }
+
+        @Override
+        public int compareTo(Job other) {
+            return rank != other.rank ? Integer.compare(rank, other.rank) : Long.compare(number, other.number);
+        }
+    }
 
     /** Blocks of one detailed piece for this texture resolution (powers of two, so pieces always lie inside one map tile). */
     static int pieceBlocks(int px) {
@@ -61,6 +86,10 @@ final class MapTextures {
         GpuImage texture;
         int version = -1;
         boolean loading;
+        /** Liegt noch beim Vorwärm-Faden in der Warteschlange; wird es vorher gebraucht, übernehmen die Rechenfäden. */
+        volatile boolean queued;
+        /** Stück, das vorab gezeichnet wurde, vielleicht bevor alle Blöcke da waren: beim ersten Ansehen einmal auffrischen. */
+        boolean early;
         boolean empty;
         /** Gestrichen oder verworfen: bei der nächsten Anforderung sofort neu zeichnen. */
         boolean stale;
@@ -140,13 +169,22 @@ final class MapTextures {
 
     private static synchronized ExecutorService pool() {
         if (pool == null) {
-            pool = Executors.newFixedThreadPool(THREADS, r -> {
+            pool = new ThreadPoolExecutor(THREADS, THREADS, 0, TimeUnit.MILLISECONDS, new PriorityBlockingQueue<>(), r -> {
                 Thread t = new Thread(r, "hrmp-images");
                 t.setDaemon(true);
                 return t;
             });
         }
         return pool;
+    }
+
+    private static void queue(int rank, Runnable run) {
+        queue(rank, JOB_NUMBER.incrementAndGet(), run);
+    }
+
+    /** {@code number}: der Platz in der Reihe; ein Auftrag, der weitergereicht wird, behält seinen. */
+    private static void queue(int rank, long number, Runnable run) {
+        pool().execute(new Job(rank, number, run)); // execute: submit() würde die Reihenfolge verpacken
     }
 
     /** One slow thread for the tiles kept ready around the player: it never holds up what is on screen right now. */
@@ -294,10 +332,13 @@ final class MapTextures {
         seen(key);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
+        takeOver(e);
         if (prepare(store, key, e)) {
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
-            pool().submit(() -> computeTile(mc, store, key, e, gen, false));
+            long number = JOB_NUMBER.incrementAndGet();
+            if (e.id == null) queue(PEEK, number, () -> computeTile(mc, store, key, e, gen, false, number));
+            else queue(REFRESH, number, () -> computeTile(mc, store, key, e, gen, false, 0));
         }
         if (e.id != null) return new Tex(e.id, e.size);
         // Nothing of this resolution yet: the same tile coarser or finer is far better than a gray square while zooming.
@@ -324,8 +365,77 @@ final class MapTextures {
             e.requestedAt = 0; // nobody waits for a warmed tile: it must not count as the time a visible piece takes
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
-            warmPool().submit(() -> computeTile(mc, store, key, e, gen, true));
+            e.queued = true;
+            warmPool().submit(() -> {
+                if (!e.queued) return; // inzwischen von den Rechenfäden übernommen
+                e.queued = false;
+                computeTile(mc, store, key, e, gen, true, 0);
+            });
         }
+    }
+
+    /** Die Karte braucht es jetzt, es wartet aber noch beim langsamen Vorwärmen: gleich selbst rechnen. */
+    private static void takeOver(Entry e) {
+        if (!e.queued || e.id != null) return;
+        e.queued = false;
+        e.loading = false;
+    }
+
+    private static volatile boolean prebuilding;
+    /** Nur für den Vorwärm-Faden: die Kacheln, deren Übersichtsbilder noch zu prüfen sind. */
+    private static final ArrayDeque<int[]> TO_BUILD = new ArrayDeque<>();
+    private static MapStore builtStore;
+    private static String builtLayer;
+    private static long builtListed;
+
+    /**
+     * Legt nebenbei für jede Kachel das herausgezoomte Bild auf die Platte (je Aufruf höchstens eines): beim ersten Öffnen
+     * weit herausgezoomt ist dann alles sofort da. Game thread.
+     */
+    static void prebuild(MapStore store, String layer) {
+        if (prebuilding) return;
+        prebuilding = true;
+        int gen = generation;
+        warmPool().submit(() -> {
+            try {
+                boolean other = builtStore != store || !layer.equals(builtLayer);
+                if (other || TO_BUILD.isEmpty() && System.nanoTime() - builtListed > 60_000_000_000L) {
+                    builtStore = store;
+                    builtLayer = layer;
+                    builtListed = System.nanoTime();
+                    TO_BUILD.clear();
+                    TO_BUILD.addAll(store.regions(layer));
+                }
+                for (int[] r = TO_BUILD.poll(); r != null && gen == generation; r = TO_BUILD.poll()) {
+                    if (keepImages(store, layer, r[0], r[1])) break;
+                }
+            } catch (RuntimeException ex) {
+                HighResMapClient.LOG.warn("Could not prepare map images", ex);
+            } finally {
+                prebuilding = false;
+            }
+        });
+    }
+
+    /** Die beiden herausgezoomten Bilder einer Kachel, falls sie fehlen; {@code false}: nichts zu tun. */
+    private static boolean keepImages(MapStore store, String layer, int rx, int rz) {
+        if (Files.exists(store.imageFile(layer, rx, rz, 4)) && Files.exists(store.imageFile(layer, rx, rz, 16))) return false;
+        boolean lit = Settings.lightingOn();
+        int strength = Settings.shadowStrength, length = Settings.shadowLength;
+        Key key = new Key(layer, rx, rz, 4, 0);
+        long stamp = imageStamp(store, key, lit, strength, length);
+        Region region = stamp == 0 ? null : store.readRegion(layer, rx, rz);
+        if (region == null) return false;
+        for (int lod = 4; lod <= 16; lod <<= 2) {
+            int[] image = Overview.colors(region, store.palette, lod, lit ? new Overview.Shading(strength, length, null) : null);
+            if (stamp != imageStamp(store, key, lit, strength, length)) break; // währenddessen neu geschrieben
+            try {
+                ImageCache.write(store.imageFile(layer, rx, rz, lod), stamp, Region.SIZE / lod, image);
+            } catch (IOException ex) {
+                HighResMapClient.LOG.warn("Could not keep the map image", ex);
+            }
+        }
+        return true;
     }
 
     /**
@@ -348,8 +458,12 @@ final class MapTextures {
         return true;
     }
 
-    /** Reads the tile and draws its image, on one of the computing threads; the upload itself waits for the game thread. */
-    private static void computeTile(Minecraft mc, MapStore store, Key key, Entry e, int gen, boolean warm) {
+    /**
+     * Reads the tile and draws its image, on one of the computing threads; the upload itself waits for the game thread.
+     * {@code first} not 0: nothing of it is shown yet, so only the kept image is fetched now; drawing is queued again, at the
+     * same place in the line (the number {@code first}), behind the kept images of the others.
+     */
+    private static void computeTile(Minecraft mc, MapStore store, Key key, Entry e, int gen, boolean warm, long first) {
         try {
             if (gen != generation) {
                 mc.execute(() -> e.loading = false);
@@ -377,11 +491,26 @@ final class MapTextures {
                     return;
                 }
             }
+            if (first != 0) {
+                // Ein älteres Bild dieser Kachel (vor dem Neustart, vor den letzten Blöcken) ist viel besser als eine graue Fläche.
+                ImageCache.Held old = store.cachedVersion(key.dimension(), key.rx(), key.rz()) >= 0
+                        || store.tileFileExists(key.dimension(), key.rx(), key.rz()) ? ImageCache.load(cached, size) : null;
+                if (old != null) UPLOADS.add(() -> {
+                    if (gen != generation || !visible(key)) return;
+                    upload(mc, key, e, old.argb(), size, -1, gen, false); // Stand -1: bleibt veraltet, bis neu gezeichnet ist
+                });
+                queue(old != null ? REFRESH : DRAW, first, () -> computeTile(mc, store, key, e, gen, false, 0));
+                return;
+            }
             Region region = store.readRegion(key.dimension(), key.rx(), key.rz());
             if (region == null) {
                 // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
                 boolean there = store.tileFileExists(key.dimension(), key.rx(), key.rz());
                 mc.execute(() -> {
+                    if (!there && e.id != null) { // die Kachel gibt es nicht mehr: auch kein altes Bild davon zeigen
+                        release(mc, e);
+                        e.size = 0;
+                    }
                     if (!there || ++e.failedReads >= 3) e.empty = true;
                     e.loading = false;
                 });
@@ -438,7 +567,7 @@ final class MapTextures {
             e.requestedAt = System.nanoTime();
             int gen = generation;
             Minecraft mc = Minecraft.getInstance();
-            pool().submit(() -> {
+            queue(DRAW, () -> {
                 try {
                     if (gen != generation) return;
                     if (!visible(key)) {
@@ -518,7 +647,32 @@ final class MapTextures {
         seen(key);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
-        int side = pieceBlocks(px);
+        takeOver(e);
+        boolean refresh = e.early && !e.loading;
+        if (refresh) {
+            e.early = false;
+            e.stale = true;
+        }
+        piece(store, key, e, false);
+        if (refresh) e.requestedAt = 0; // es ist schon zu sehen: zählt nicht als Wartezeit
+        return e.id;
+    }
+
+    /**
+     * Zeichnet ein Stück rund um dich schon während des Spielens (nur, was es noch gar nicht gibt): die Karte ist beim Öffnen
+     * sofort scharf. Game thread.
+     */
+    static void warmPiece(MapStore store, String dimension, int bx, int bz, int px) {
+        Key key = new Key(dimension, bx, bz, 1, px);
+        Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
+        e.lastUsed = ++clock;
+        if (e.id == null) piece(store, key, e, true);
+    }
+
+    /** Stößt das Zeichnen eines Stücks an, wenn es fehlt oder veraltet ist. */
+    private static void piece(MapStore store, Key key, Entry e, boolean warm) {
+        String dimension = key.dimension();
+        int bx = key.rx(), bz = key.rz(), px = key.px(), side = pieceBlocks(px);
         int rx = Math.floorDiv(bx, Region.SIZE / side), rz = Math.floorDiv(bz, Region.SIZE / side);
         int current = store.cachedVersion(dimension, rx, rz);
         if (e.empty && current >= 0 && current != e.version) e.empty = false;
@@ -527,54 +681,64 @@ final class MapTextures {
         long now = System.nanoTime();
         boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
                 || e.id != null && e.shadows != shadows;
-        if (!e.loading && (e.stale || !e.empty && (e.id == null || outdated))) {
-            e.loading = true;
-            e.stale = false;
-            e.changed = false;
-            e.shadows = shadows;
-            e.computedAt = e.requestedAt = now;
-            int gen = generation;
-            Minecraft mc = Minecraft.getInstance();
-            pool().submit(() -> {
-                try {
-                    if (gen != generation) {
-                        mc.execute(() -> e.loading = false);
-                        return;
-                    }
-                    if (!visible(key)) {
-                        cancelCompute(mc, e);
-                        return;
-                    }
-                    int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
-                    if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
-                        mc.execute(() -> { e.empty = true; e.version = version; e.loading = false; });
-                        return;
-                    }
-                    PieceHolder holder = PIECES.get();
-                    if (holder.piece == null || holder.store != store) {
-                        holder.piece = new ImageRenderer.Piece(store, texturesFor(store));
-                        holder.store = store;
-                    }
-                    if (!visible(key)) {
-                        cancelCompute(mc, e);
-                        return;
-                    }
-                    int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength, lit, () -> !visible(key));
-                    if (image == null) {
-                        cancelCompute(mc, e);
-                        return;
-                    }
-                    UPLOADS.add(() -> {
-                        upload(mc, key, e, image, side * px, version, gen, false);
-                        e.loading = false;
-                    });
-                } catch (RuntimeException ex) {
-                    HighResMapClient.LOG.warn("Could not draw map detail", ex);
+        if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return;
+        e.loading = true;
+        e.stale = false;
+        e.changed = false;
+        e.shadows = shadows;
+        e.computedAt = now;
+        e.requestedAt = warm ? 0 : now;
+        int gen = generation;
+        Minecraft mc = Minecraft.getInstance();
+        BooleanSupplier gone = () -> !warm && !visible(key);
+        Runnable draw = () -> {
+            try {
+                if (gen != generation) {
                     mc.execute(() -> e.loading = false);
+                    return;
                 }
-            });
+                if (gone.getAsBoolean()) {
+                    cancelCompute(mc, e);
+                    return;
+                }
+                int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
+                if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
+                    mc.execute(() -> { e.empty = true; e.version = version; e.loading = false; });
+                    return;
+                }
+                PieceHolder holder = PIECES.get();
+                if (holder.piece == null || holder.store != store) {
+                    holder.piece = new ImageRenderer.Piece(store, texturesFor(store));
+                    holder.store = store;
+                }
+                if (gone.getAsBoolean()) {
+                    cancelCompute(mc, e);
+                    return;
+                }
+                int[] image = holder.piece.draw(dimension, bx * side, bz * side, side, px, shadow, shadowLength, lit, gone);
+                if (image == null) {
+                    cancelCompute(mc, e);
+                    return;
+                }
+                (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
+                    upload(mc, key, e, image, side * px, version, gen, warm);
+                    e.loading = false;
+                });
+            } catch (RuntimeException ex) {
+                HighResMapClient.LOG.warn("Could not draw map detail", ex);
+                mc.execute(() -> e.loading = false);
+            }
+        };
+        if (!warm) {
+            queue(e.id == null ? DRAW : REFRESH, draw);
+            return;
         }
-        return e.id;
+        e.queued = true;
+        warmPool().submit(() -> {
+            if (!e.queued) return;
+            e.queued = false;
+            draw.run();
+        });
     }
 
     private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen, boolean warm) {
@@ -601,6 +765,7 @@ final class MapTextures {
         }
         e.version = version;
         e.failedReads = 0;
+        e.early = warm && key.px() != 0;
     }
 
     private static void trim(Minecraft mc) {

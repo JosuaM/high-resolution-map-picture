@@ -65,17 +65,19 @@ public final class MapStore {
     private Region combined(String layer, int rx, int rz) {
         Region mine = readRegion(layer, rx, rz);
         Region shared = readRegion(sharedLayer(layer), rx, rz);
+        // Nur die Gemeinschaftskarte hat die Kachel: nichts zusammenzulegen (und nichts zu kopieren). Wie oben: nur lesen.
         if (shared == null) return mine;
+        if (mine == null) return shared;
         Region out = new Region(rx, rz);
         for (int i = 0; i < Region.CELLS; i++) {
-            Region from = shared.isKnown(i) || mine == null ? shared : mine;
+            Region from = shared.isKnown(i) ? shared : mine;
             for (int l = 0; l < Region.LAYERS; l++) {
                 out.paletteId[l][i] = from.paletteId[l][i];
                 out.height[l][i] = from.height[l][i];
                 out.tint[l][i] = from.tint[l][i];
             }
         }
-        out.version = (mine == null ? 0 : mine.version) + shared.version;
+        out.version = mine.version + shared.version;
         return out;
     }
 

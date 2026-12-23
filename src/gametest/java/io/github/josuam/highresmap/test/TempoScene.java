@@ -63,6 +63,18 @@ final class TempoScene {
             ctx.waitTicks(10);
             open(ctx);
             phase(ctx, "9 wieder öffnen, mittel", 1.2 / scale, 0, -300, 0, 0);
+            // Neustart, nachdem sich alle Kacheln geändert haben (neue Blöcke): die abgelegten Bilder sind veraltet.
+            ctx.setScreen(() -> null);
+            ctx.runOnClient(mc -> invoke("discardAll"));
+            anfassen(ctx);
+            ctx.waitTicks(10);
+            open(ctx);
+            phase(ctx, "A wieder öffnen nach Änderungen, weit", 0.4 / scale, 0, 0, 0, 0);
+            // Einfach zu und wieder auf, ohne dass etwas verworfen ist.
+            ctx.setScreen(() -> null);
+            ctx.waitTicks(10);
+            open(ctx);
+            phase(ctx, "B zu und wieder auf", 0.4 / scale, 0, 0, 0, 0);
             // Was die Teile der Mod je Bild kosten: dieselbe Ansicht ohne und mit vielen Objekten der Karte.
             bildzeit(ctx, "10 Bild ohne Objekte", 1.2 / scale);
             objekte(ctx);
@@ -148,6 +160,7 @@ final class TempoScene {
 
     /** Stellt die Karte hin (und schiebt sie), wartet auf alle Bilder und gibt aus, was das gekostet hat. */
     private static void phase(ClientGameTestContext ctx, String name, double zoom, int x, int z, int step, int ticks) {
+        ctx.runOnClient(mc -> vergissStuecke());
         long gc = gcMillis(), allocated = allocated(), start = System.nanoTime();
         int blankFrames = 0, coarseFrames = 0, worst = 0;
         ctx.runOnClient(mc -> MapScreen.lookAt(x, z, zoom));
@@ -178,6 +191,31 @@ final class TempoScene {
                 + report.get("stueck_kachel_mitte_ms").getAsString() + " / p95 " + report.get("stueck_kachel_p95_ms").getAsString()
                 + " ms, Detail " + report.get("stueck_detail_mitte_ms").getAsString() + " / p95 " + report.get("stueck_detail_p95_ms").getAsString()
                 + " ms, Texturen " + report.get("textur_eintraege").getAsString() + " / " + report.get("textur_mb").getAsString() + " MB");
+    }
+
+    /** Die Ladezeiten bisheriger Kartenstücke vergessen: jede Phase zählt für sich. */
+    private static void vergissStuecke() {
+        try {
+            for (String name : new String[] {"latencyCount", "latencyPos"}) {
+                var field = Messung.class.getDeclaredField(name);
+                field.setAccessible(true);
+                Arrays.fill((int[]) field.get(null), 0);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Alle Kacheldateien bekommen einen neuen Zeitstempel, als wären sie neu geschrieben. */
+    private static void anfassen(ClientGameTestContext ctx) {
+        Path root = ctx.computeOnClient(mc -> HighResMapClient.store().root());
+        try (var files = Files.walk(root)) {
+            for (Path p : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".hrm"))::iterator) {
+                Files.setLastModifiedTime(p, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis() + 5000));
+            }
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static long gcMillis() {

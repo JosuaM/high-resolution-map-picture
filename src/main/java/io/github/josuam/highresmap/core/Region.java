@@ -5,11 +5,13 @@ import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
 /**
@@ -132,7 +134,10 @@ public final class Region {
     }
 
     public static Region read(Path source, int rx, int rz) throws IOException {
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new InflaterInputStream(Files.newInputStream(source)), 1 << 16))) {
+        // Große Eingangspuffer: ohne sie liest der Entpacker die Datei in Häppchen von 512 Bytes.
+        Inflater inflater = new Inflater();
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(
+                new InflaterInputStream(Files.newInputStream(source), inflater, 1 << 16), 1 << 16))) {
             if (in.readInt() != MAGIC) throw new IOException("Not a map file: " + source);
             int x = in.readInt();
             int z = in.readInt();
@@ -142,20 +147,23 @@ public final class Region {
             for (int l = 0; l < LAYERS; l++) readShorts(in, r.height[l]);
             for (int l = 0; l < LAYERS; l++) readInts(in, r.tint[l]);
             return r;
+        } finally {
+            inflater.end();
         }
     }
 
+    /** Lesepuffer je Faden: sonst entsteht beim Lesen jeder Kachel noch einmal so viel Abfall wie die Kachel groß ist. */
+    private static final ThreadLocal<byte[]> SCRATCH = ThreadLocal.withInitial(() -> new byte[SIZE * SIZE * 4]);
+
     private static void readShorts(DataInputStream in, short[] values) throws IOException {
-        byte[] bytes = new byte[values.length * 2];
-        in.readFully(bytes);
-        for (int i = 0; i < values.length; i++) values[i] = (short) ((bytes[i * 2] << 8) | (bytes[i * 2 + 1] & 0xFF));
+        byte[] bytes = SCRATCH.get();
+        in.readFully(bytes, 0, values.length * 2);
+        ByteBuffer.wrap(bytes, 0, values.length * 2).asShortBuffer().get(values);
     }
 
     private static void readInts(DataInputStream in, int[] values) throws IOException {
-        byte[] bytes = new byte[values.length * 4];
-        in.readFully(bytes);
-        for (int i = 0; i < values.length; i++) {
-            values[i] = (bytes[i * 4] << 24) | ((bytes[i * 4 + 1] & 0xFF) << 16) | ((bytes[i * 4 + 2] & 0xFF) << 8) | (bytes[i * 4 + 3] & 0xFF);
-        }
+        byte[] bytes = SCRATCH.get();
+        in.readFully(bytes, 0, values.length * 4);
+        ByteBuffer.wrap(bytes, 0, values.length * 4).asIntBuffer().get(values);
     }
 }

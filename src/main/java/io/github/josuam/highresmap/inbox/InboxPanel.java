@@ -48,6 +48,18 @@ public final class InboxPanel extends PanelTab {
     private final Map<String, String> names = new HashMap<>();
     private int seen;
 
+    /** Ein vorbereiteter Text (geteilte Koordinaten): beim nächsten Aufbau steht „Schreiben“ damit offen. */
+    private static String prepared;
+
+    public static boolean canSend() {
+        String role = Members.role();
+        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
+    }
+
+    public static void compose(String text) {
+        prepared = text;
+    }
+
     public InboxPanel() {
         super("inbox", "hrmp_inbox.title", "mail");
     }
@@ -88,6 +100,12 @@ public final class InboxPanel extends PanelTab {
     @Override
     public void build(SidePanel panel) {
         seen = Members.objects().revision();
+        if (prepared != null) {
+            view = View.WRITE;
+            draft = prepared;
+            recipient = null;
+            prepared = null;
+        }
         panel.choice("mail_inbox", T + "inbox", view == View.INBOX, () -> go(panel, View.INBOX), false);
         panel.choice("mail_sent", T + "sent", view == View.SENT, () -> go(panel, View.SENT), true);
         panel.gap(ROW + GAP);

@@ -64,8 +64,6 @@ public final class Settings {
     static int look() { return (lightingOn() ? 1_000_000 : 0) + shadowStrength * 1000 + shadowLength; }
     /** Below a ceiling (Nether): the ground is recorded from this height downwards. */
     public static volatile int netherY = DEFAULT_NETHER_Y;
-    /** Below a ceiling: show the roof instead of the ground below the height. */
-    public static volatile boolean netherRoof;
     /** Lower height of the layer below a ceiling; 0 = down to the bottom. */
     public static volatile int netherFrom;
     /**
@@ -137,7 +135,6 @@ public final class Settings {
         shadowStrength = Math.max(0, Math.min(100, number(p, "shadowStrength", DEFAULT_SHADOW_STRENGTH)));
         shadowLength = Math.max(10, Math.min(400, number(p, "shadowLength", DEFAULT_SHADOW_LENGTH)));
         netherY = Math.max(5, Math.min(127, number(p, "netherY", DEFAULT_NETHER_Y)));
-        netherRoof = Boolean.parseBoolean(p.getProperty("netherRoof"));
         netherFrom = Math.max(0, Math.min(126, number(p, "netherFrom", 0)));
         slice = Boolean.parseBoolean(p.getProperty("slice"));
         sliceFrom = Math.max(-2048, Math.min(2047, number(p, "sliceFrom", -64)));
@@ -208,7 +205,6 @@ public final class Settings {
         p.setProperty("shadowStrength", Integer.toString(shadowStrength));
         p.setProperty("shadowLength", Integer.toString(shadowLength));
         p.setProperty("netherY", Integer.toString(netherY));
-        p.setProperty("netherRoof", Boolean.toString(netherRoof));
         p.setProperty("netherFrom", Integer.toString(netherFrom));
         p.setProperty("slice", Boolean.toString(slice));
         p.setProperty("sliceFrom", Integer.toString(sliceFrom));
@@ -246,6 +242,9 @@ public final class Settings {
             HighResMapClient.LOG.warn("Could not save settings", e);
         }
     }
+
+    /** „Zuletzt gesehen“ unten auf der Karte: von Haus aus aus. */
+    public static boolean seenShown() { return "on".equals(option("seen", "off")); }
 
     /** A choice of a part of the mod, saved with the rest; {@code fallback} while none was made. Use a key like {@code "tasks.pinned"}. */
     public static synchronized String option(String key, String fallback) {

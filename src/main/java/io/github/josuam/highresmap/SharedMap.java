@@ -112,6 +112,12 @@ public final class SharedMap {
         return s == null ? dimensionFor(layer) : s.serverDim(layer);
     }
 
+    /** Die Dimension, in der die Spieler stehen, deren Orte zu dieser Ebene gehören: auch unter der Netherdecke. */
+    static String positionDimension(String layer) {
+        String dimension = io.github.josuam.highresmap.core.Names.dimensionOf(layer);
+        return serverDimension(dimension.equals("minecraft_the_nether") ? "minecraft_the_nether_roof" : dimension);
+    }
+
     /** The layer the map screen draws and exports: with the shared map on top, if there is one for this world. */
     static String shown(String layer) {
         return session != null && dimensionFor(layer) != null ? layer + MapStore.SHARED : layer;

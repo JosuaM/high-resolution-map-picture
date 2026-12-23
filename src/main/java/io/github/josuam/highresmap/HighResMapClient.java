@@ -199,13 +199,18 @@ public final class HighResMapClient implements ClientModInitializer {
     public static String currentLayer() {
         ChunkScanner s = scanner;
         if (s == null) return "minecraft_overworld";
-        String dim = s.dimension();
-        ClientLevel level = Minecraft.getInstance().level;
+        Minecraft mc = Minecraft.getInstance();
+        ClientLevel level = mc.level;
+        // Die Dimension gleich von der Welt selbst: der Scanner zieht erst nach, sobald die Welt erkannt ist.
+        String dim = level != null ? level.dimension().identifier().toString() : s.dimension();
         if (level != null && level.dimensionType().hasCeiling()) {
-            return Settings.netherRoof ? Names.roofLayer(dim) : netherLayer(dim);
+            return mc.player != null && mc.player.getY() >= NETHER_ROOF_Y ? Names.roofLayer(dim) : netherLayer(dim);
         }
         return Settings.slice ? sliceLayer(dim) : MapStore.folderName(dim);
     }
+
+    /** Ab dieser Höhe steht man auf der Netherdecke (die oberste Bedrockschicht liegt bei 127). */
+    static final int NETHER_ROOF_Y = 127;
 
     /** The layer below a ceiling with the chosen heights. */
     static String netherLayer(String dim) {
@@ -217,6 +222,8 @@ public final class HighResMapClient implements ClientModInitializer {
     static String sliceLayer(String dim) {
         return Names.rangeLayer(dim, Settings.sliceFrom, Settings.sliceTo);
     }
+
+    private static String lastDimension = "";
 
     /** The layer you picked in the map screen; {@code null} follows you. */
     static volatile String pickedLayer;
@@ -230,8 +237,9 @@ public final class HighResMapClient implements ClientModInitializer {
         all.add(currentLayer());
         ClientLevel level = Minecraft.getInstance().level;
         if (scanner != null && level != null && level.dimensionType().hasCeiling()) {
-            all.add(Names.roofLayer(scanner.dimension()));
-            all.add(netherLayer(scanner.dimension()));
+            String dim = level.dimension().identifier().toString();
+            all.add(Names.roofLayer(dim));
+            all.add(netherLayer(dim));
         }
         return List.copyOf(all);
     }
@@ -332,6 +340,11 @@ public final class HighResMapClient implements ClientModInitializer {
             openMap("menu");
         }
         ClientLevel level = mc.level;
+        // Ein Dimensionswechsel folgt wieder dir: sonst bliebe die vorher angesehene Ebene stehen.
+        if (level != null && !level.dimension().identifier().toString().equals(lastDimension)) {
+            lastDimension = level.dimension().identifier().toString();
+            pickedLayer = null;
+        }
         boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view && !Settings.mini;
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
         if (shared && !(mc.gui.screen() instanceof MapScreen)) {

@@ -27,7 +27,7 @@ import net.minecraft.network.chat.Component;
 
 /**
  * Zeichnen auf der Karte: freie Striche, Linien und Rechtecke in Farben, für alle mit derselben Karte. Die Werkzeuge stehen
- * links unter der Ebenenwahl; ein Strich wird beim Loslassen gesendet. Löschen: eigene, das Team alle.
+ * links unter der Ebenenwahl; ein Strich wächst schon während des Ziehens bei allen ({@link Live}). Löschen: eigene, das Team alle.
  */
 public final class DrawingFeature implements Feature {
     private enum Tool { NONE, PEN, LINE, RECT, ERASER }
@@ -38,6 +38,27 @@ public final class DrawingFeature implements Feature {
     private static final String HIDDEN = "drawingHidden";
     private static final String[] COLORS = {"#ff5555", "#ffaa00", "#ffff55", "#55ff55", "#55ffff", "#5599ff", "#ff55ff", "#ffffff"};
     private static final int BUTTON = 20, STEP = 22, LEFT = 6, TOP = 32, WIDTH = 2, MOST_POINTS = 600, REACH = 6;
+
+    /** So oft geht ein Strich während des Ziehens an den Server, und erst, wenn länger als {@link #LIVE_AFTER} gezogen wird. */
+    private static final long LIVE_MS = 500, LIVE_AFTER = 300;
+    /** Höchstens so viele Punkte je gewachsenem Strich (der Server nimmt 2000, je Anfrage 500). */
+    private static final int LIVE_MOST = 1800, LIVE_CHUNK = 500;
+
+    /** Ein Strich, der beim Server wächst. */
+    private static final class Live {
+        String form, id;
+        int rev, sent;
+        boolean busy, failed, finishing;
+        long at;
+        /** Alle Punkte des Strichs, sobald er losgelassen ist; vorher {@code null}. */
+        List<int[]> points;
+        /** Die Linie, wie sie zuletzt beim Server ankam. */
+        String last = "";
+        Stroke preview;
+    }
+
+    private Live live;
+    private long pressedAt;
 
     private boolean open, palette;
     private Tool tool = Tool.NONE;
@@ -284,6 +305,8 @@ public final class DrawingFeature implements Feature {
             erase(view, event.x(), event.y());
         } else {
             drawing = true;
+            live = null;
+            pressedAt = System.currentTimeMillis();
             current.clear();
             current.add(new double[] {view.blockX(event.x()), view.blockZ(event.y())});
         }
@@ -299,20 +322,175 @@ public final class DrawingFeature implements Feature {
         if (tool != Tool.PEN && current.size() > 1) current.set(current.size() - 1, to);
         else if (tool != Tool.PEN || Math.hypot(view.screenX(to[0]) - view.screenX(last[0]), view.screenZ(to[1]) - view.screenZ(last[1])) >= 2)
             current.add(to);
+        grow(view.layer());
+    }
+
+    @Override
+    public void tick(Minecraft mc) {
+        // Auch beim Stillhalten kommt an, was noch fehlt.
+        if (drawing && live != null) grow(null);
+    }
+
+    /** Schickt den Strich, der gerade gezogen wird, in Abständen an den Server. {@code layer}: nur zum Anlegen nötig. */
+    private void grow(String layer) {
+        long now = System.currentTimeMillis();
+        if (!drawing || now - pressedAt < LIVE_AFTER) return;
+        List<int[]> points = drawn();
+        if (points.size() < 2) return;
+        if (live == null) {
+            String dimension = layer == null ? null : Points.dimensionOf(layer);
+            if (dimension != null) start(dimension, points);
+        } else if (!live.busy && !live.failed && live.id != null && now - live.at >= LIVE_MS) push(live, points, false);
+    }
+
+    /** Die Punkte des laufenden Strichs: beim Stift alle, sonst Anfang und Ende. */
+    private List<int[]> drawn() {
+        if (tool != Tool.PEN) return blocks();
+        List<int[]> points = blocks(Integer.MAX_VALUE);
+        return points.size() > LIVE_MOST ? points.subList(0, LIVE_MOST) : points;
+    }
+
+    private void start(String dimension, List<int[]> points) {
+        Live line = live = new Live();
+        line.form = form();
+        List<int[]> first = points.size() > LIVE_CHUNK ? points.subList(0, LIVE_CHUNK) : points;
+        line.sent = first.size();
+        line.last = points(first).toString();
+        line.busy = true;
+        line.at = System.currentTimeMillis();
+        JsonObject data = data(dimension, line.form, first);
+        data.addProperty("zustand", "offen");
+        JsonObject request = Requests.request("anlegen", "drawing");
+        request.add("daten", data);
+        Requests.send(request, answer -> {
+            line.busy = false;
+            JsonObject object = answer.getAsJsonObject("objekt");
+            if (object == null) line.failed = true;
+            else {
+                line.id = object.get("id").getAsString();
+                line.rev = object.get("rev").getAsInt();
+            }
+            if (line.finishing) finish(line);
+        }, problem -> {
+            line.busy = false;
+            line.failed = true;
+            if (line.finishing) finish(line);
+        });
+    }
+
+    /** Was seit dem letzten Mal dazukam (Stift) oder die neue Lage (Linie, Rechteck). */
+    private void push(Live line, List<int[]> points, boolean done) {
+        JsonObject request = Requests.request(line.form.equals("freihand") ? "fortschreiben" : "aendern", "drawing");
+        request.addProperty("objektId", line.id);
+        JsonObject data = new JsonObject();
+        boolean last = done;
+        int sent = line.sent;
+        if (line.form.equals("freihand")) {
+            List<int[]> more = points.subList(Math.min(line.sent, points.size()), Math.min(points.size(), line.sent + LIVE_CHUNK));
+            if (more.isEmpty() && !done) return;
+            data.add("punkte", points(more));
+            sent = line.sent + more.size();
+            last = done && sent >= points.size();
+            if (last) data.addProperty("fertig", true);
+        } else {
+            JsonArray both = points(points);
+            if (both.toString().equals(line.last) && !done) return;
+            line.last = both.toString();
+            request.addProperty("rev", line.rev);
+            data.add("punkte", both);
+            if (done) data.addProperty("zustand", "fertig");
+        }
+        request.add("daten", data);
+        line.busy = true;
+        line.at = System.currentTimeMillis();
+        int now = sent;
+        boolean closed = last;
+        Requests.send(request, answer -> {
+            line.busy = false;
+            line.sent = now;
+            if (answer.has("rev")) line.rev = answer.get("rev").getAsInt();
+            if (closed) keep(line);
+            else if (line.finishing) finish(line);
+        }, problem -> {
+            line.busy = false;
+            line.failed = true;
+            if (line.finishing) {
+                pending.remove(line.preview);
+                say(problem);
+            }
+        });
+    }
+
+    /** Losgelassen: den Rest senden und den Strich schließen; kam er nie an, als Ganzes anlegen wie ein kurzer. */
+    private void finish(Live line) {
+        if (line.busy) return;
+        if (line.points.isEmpty()) {
+            // Zurück auf den Anfang gezogen: das Angefangene wieder wegnehmen.
+            if (line.id != null) {
+                JsonObject request = Requests.request("loeschen", "drawing");
+                request.addProperty("objektId", line.id);
+                request.addProperty("rev", line.rev);
+                Requests.send(request, answer -> {}, DrawingFeature::say);
+            }
+            return;
+        }
+        if (line.failed || line.id == null) {
+            pending.remove(line.preview);
+            if (line.id == null) send(line.preview.object.get("dimension").getAsString(), line.form, line.points);
+            return;
+        }
+        push(line, line.points, true);
+    }
+
+    /** Die eigene Kopie auf den letzten Stand bringen: der Server antwortet beim Fortschreiben nur mit der Nummer. */
+    private void keep(Live line) {
+        pending.remove(line.preview);
+        for (JsonObject object : Members.objects().of("drawing")) {
+            if (!line.id.equals(object.get("id").getAsString())) continue;
+            JsonObject copy = object.deepCopy();
+            copy.getAsJsonObject("daten").add("punkte", points(line.points));
+            copy.getAsJsonObject("daten").addProperty("zustand", "fertig");
+            copy.addProperty("rev", line.rev);
+            Requests.keep(copy);
+            return;
+        }
     }
 
     @Override
     public void mouseReleased(MapView view, MouseButtonEvent event) {
         erasing = false;
         if (!drawing) return;
+        release(view.layer());
+    }
+
+    /** Der Strich ist fertig (losgelassen oder mit Esc beendet). */
+    private void release(String layer) {
+        List<int[]> points = live == null ? blocks() : drawn();
         drawing = false;
-        String dimension = Points.dimensionOf(view.layer());
-        List<int[]> points = blocks();
-        String form = form();
+        String dimension = Points.dimensionOf(layer);
+        String form = live == null ? form() : live.form;
         current.clear();
+        Live line = live;
+        live = null;
         // Eine Linie oder ein Rechteck ohne Ausdehnung war nur ein Klick.
-        if (dimension == null || points.isEmpty() || !form.equals("freihand") && points.size() != 2) return;
-        send(dimension, form, points);
+        boolean whole = !points.isEmpty() && (form.equals("freihand") || points.size() == 2);
+        if (line == null) {
+            if (dimension != null && whole) send(dimension, form, points);
+            return;
+        }
+        line.finishing = true;
+        line.points = whole ? List.copyOf(points) : List.of();
+        line.preview = new Stroke("", form, argb(color), WIDTH, line.points, preview(dimension));
+        if (whole) pending.add(line.preview);
+        finish(line);
+    }
+
+    private static JsonObject preview(String dimension) {
+        JsonObject preview = new JsonObject();
+        preview.addProperty("dimension", dimension);
+        Integer world = Members.world();
+        if (world != null) preview.addProperty("welt", world);
+        return preview;
     }
 
     private String form() {
@@ -325,8 +503,12 @@ public final class DrawingFeature implements Feature {
 
     /** Die gezogenen Stellen als Blöcke, ohne Wiederholungen und höchstens so viele, wie ein Strich tragen soll. */
     private List<int[]> blocks() {
+        return blocks(MOST_POINTS);
+    }
+
+    private List<int[]> blocks(int most) {
         List<int[]> points = new ArrayList<>();
-        int step = Math.max(1, (current.size() + MOST_POINTS - 1) / MOST_POINTS);
+        int step = current.size() <= most ? 1 : (current.size() + most - 1) / most;
         for (int i = 0; i < current.size(); i++) {
             if (i % step != 0 && i != current.size() - 1) continue;
             int x = (int) Math.floor(current.get(i)[0]), z = (int) Math.floor(current.get(i)[1]);
@@ -335,14 +517,7 @@ public final class DrawingFeature implements Feature {
         return points;
     }
 
-    private void send(String dimension, String form, List<int[]> points) {
-        JsonObject data = new JsonObject();
-        Integer world = Members.world();
-        if (world != null) data.addProperty("welt", world);
-        data.addProperty("dimension", dimension);
-        data.addProperty("form", form);
-        data.addProperty("farbe", COLORS[color].toLowerCase(Locale.ROOT));
-        data.addProperty("breite", WIDTH);
+    private static JsonArray points(List<int[]> points) {
         JsonArray list = new JsonArray();
         for (int[] p : points) {
             JsonArray pair = new JsonArray();
@@ -350,14 +525,23 @@ public final class DrawingFeature implements Feature {
             pair.add(p[1]);
             list.add(pair);
         }
-        data.add("punkte", list);
-        JsonObject preview = new JsonObject();
-        preview.addProperty("dimension", dimension);
-        if (world != null) preview.addProperty("welt", world);
-        Stroke waiting = new Stroke("", form, argb(color), WIDTH, points, preview);
+        return list;
+    }
+
+    private JsonObject data(String dimension, String form, List<int[]> points) {
+        JsonObject data = preview(dimension);
+        data.addProperty("form", form);
+        data.addProperty("farbe", COLORS[color].toLowerCase(Locale.ROOT));
+        data.addProperty("breite", WIDTH);
+        data.add("punkte", points(points));
+        return data;
+    }
+
+    private void send(String dimension, String form, List<int[]> points) {
+        Stroke waiting = new Stroke("", form, argb(color), WIDTH, points, preview(dimension));
         pending.add(waiting);
         JsonObject request = Requests.request("anlegen", "drawing");
-        request.add("daten", data);
+        request.add("daten", data(dimension, form, points));
         Requests.send(request, answer -> pending.remove(waiting), problem -> {
             pending.remove(waiting);
             say(problem);
@@ -404,6 +588,8 @@ public final class DrawingFeature implements Feature {
     public boolean keyPressed(MapView view, KeyEvent event) {
         look(view);
         if (!open || event.key() != InputConstants.KEY_ESCAPE) return false;
+        // Was schon bei den anderen wächst, bleibt und wird geschlossen.
+        if (drawing && live != null) release(view.layer());
         open = palette = drawing = erasing = false;
         tool = Tool.NONE;
         current.clear();
@@ -412,6 +598,7 @@ public final class DrawingFeature implements Feature {
 
     @Override
     public void disconnected() {
+        live = null;
         pending.clear();
         deleting.clear();
     }

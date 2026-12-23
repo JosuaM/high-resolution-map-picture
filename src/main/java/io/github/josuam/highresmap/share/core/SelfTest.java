@@ -782,6 +782,11 @@ public final class SelfTest {
         check(objects.page(page, false) == null && objects.request(null).get("ab").getAsLong() == 7, "afterwards only what changed is asked for");
         objects.event(JsonParser.parseString("{\"objektId\":\"d1\",\"typ\":\"death\",\"geloescht\":true}").getAsJsonObject());
         check(objects.of("death").isEmpty(), "a removed object is gone");
+        objects.event(JsonParser.parseString("{\"objektId\":\"s1\",\"rev\":1,\"objekt\":{\"id\":\"s1\",\"typ\":\"drawing\",\"rev\":1,\"daten\":{\"punkte\":[[1,1]]}}}").getAsJsonObject());
+        JsonObject more = JsonParser.parseString("{\"objektId\":\"s1\",\"rev\":2,\"anhang\":{\"punkte\":[[2,2],[3,3]]}}").getAsJsonObject();
+        objects.event(more);
+        objects.event(more);
+        check(objects.of("drawing").get(0).getAsJsonObject("daten").getAsJsonArray("punkte").size() == 3, "a stroke that is being drawn grows, once");
 
         Trail trail = new Trail();
         trail.connected(1);

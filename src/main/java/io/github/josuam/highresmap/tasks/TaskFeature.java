@@ -41,7 +41,8 @@ import net.minecraft.world.item.component.ResolvableProfile;
  */
 public final class TaskFeature implements Feature {
     private static final String T = "hrmp_tasks.";
-    private static final int PINNED_MOST = 5, PINNED_WIDTH = 112;
+    private static final int PINNED_MOST = 5;
+    static final int PINNED_WIDTH = 112;
 
     /** Die Aufgabe, die der Reiter aufgeklappt zeigt. */
     static String selected = "";
@@ -100,7 +101,7 @@ public final class TaskFeature implements Feature {
         Settings.setOption("tasksPinned", next);
     }
 
-    private static double share(String key) {
+    static double share(String key) {
         try {
             return Math.max(0, Math.min(1, Double.parseDouble(Settings.option(key, "0.5"))));
         } catch (NumberFormatException e) {
@@ -271,15 +272,10 @@ public final class TaskFeature implements Feature {
             panel.rebuild();
         });
         if (pinned().equals("free")) {
-            slider(panel, "tasks_pin_x", "tasksPinX", T + "set.pin_x");
-            slider(panel, "tasks_pin_y", "tasksPinY", T + "set.pin_y");
+            panel.button("tasks_pin_move", null, T + "set.pin_move", () ->
+                    Minecraft.getInstance().setScreenAndShow(new PinMoveScreen(panel.screen())));
         }
         if (member()) panel.toggle("tasks_deaths", T + "set.deaths", () -> option("deathLayer", true), () -> flip("deathLayer", true));
-    }
-
-    private static void slider(SidePanel panel, String id, String key, String label) {
-        panel.slider(id, () -> SidePanel.text(label, (int) Math.round(share(key) * 100)), share(key),
-                at -> Settings.setOption(key, Double.toString(at)));
     }
 
     // ----- Karte -------------------------------------------------------------------------------------------------------------
@@ -377,10 +373,8 @@ public final class TaskFeature implements Feature {
     public void hud(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
         String side = pinned();
-        if (side.equals("off") || Members.role() == null || mc.gui.screen() != null) return;
-        List<Tasks.Task> open = tasks().stream().filter(t -> !t.status().equals(Tasks.DONE)).toList();
-        if (open.isEmpty()) return;
-        int rows = Math.min(PINNED_MOST, open.size()), height = 4 + rows * 11 + (open.size() > rows ? 10 : 0);
+        if (side.equals("off") || Members.role() == null || mc.gui.screen() != null || open().isEmpty()) return;
+        int height = pinnedHeight();
         int screenWidth = mc.getWindow().getGuiScaledWidth(), screenHeight = mc.getWindow().getGuiScaledHeight();
         int x = switch (side) {
             case "left" -> 2;
@@ -388,7 +382,33 @@ public final class TaskFeature implements Feature {
             default -> (int) Math.round(share("tasksPinX") * (screenWidth - PINNED_WIDTH));
         };
         int y = side.equals("free") ? (int) Math.round(share("tasksPinY") * (screenHeight - height)) : (screenHeight - height) / 2;
-        g.fill(x, y, x + PINNED_WIDTH, y + height, 0x60000000);
+        drawPinned(g, x, y, false);
+    }
+
+    private static List<Tasks.Task> open() {
+        return tasks().stream().filter(t -> !t.status().equals(Tasks.DONE)).toList();
+    }
+
+    /** Wie hoch die angepinnte Liste ist; ohne offene Aufgaben so hoch wie die Beispielzeilen beim Verschieben. */
+    static int pinnedHeight() {
+        int count = open().isEmpty() ? 3 : open().size(), rows = Math.min(PINNED_MOST, count);
+        return 4 + rows * 11 + (count > rows ? 10 : 0);
+    }
+
+    /** {@code preview}: beim Verschieben; ohne offene Aufgaben stehen dann Beispielzeilen da. */
+    static void drawPinned(GuiGraphicsExtractor g, int x, int y, boolean preview) {
+        Minecraft mc = Minecraft.getInstance();
+        List<Tasks.Task> open = open();
+        g.fill(x, y, x + PINNED_WIDTH, y + pinnedHeight(), 0x60000000);
+        if (open.isEmpty()) {
+            if (!preview) return;
+            for (int i = 0; i < 3; i++) {
+                g.fill(x + 5, y + 5 + i * 11, x + 9, y + 9 + i * 11, 0xFFE0A030);
+                g.text(mc.font, Component.translatable(T + "title").getString() + " " + (i + 1), x + 14, y + 3 + i * 11, GuiStyle.WHITE);
+            }
+            return;
+        }
+        int rows = Math.min(PINNED_MOST, open.size());
         for (int i = 0; i < rows; i++) {
             Tasks.Task t = open.get(i);
             int top = y + 3 + i * 11;

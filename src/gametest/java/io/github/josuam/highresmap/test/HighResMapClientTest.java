@@ -29,6 +29,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
             OptikScene.run(ctx);
             return;
         }
+        if (System.getProperty("hrmp.funktionen") != null) {
+            FunktionenScene.run(ctx);
+            return;
+        }
         if (System.getProperty("hrmp.zoom") != null) {
             ZoomScene.run(ctx);
             return;

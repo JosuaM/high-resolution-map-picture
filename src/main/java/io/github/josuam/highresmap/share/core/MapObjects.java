@@ -43,8 +43,24 @@ public final class MapObjects {
         if (id == null) return;
         if (event.has("geloescht")) all.remove(id);
         else if (event.has("objekt")) all.put(id, event.getAsJsonObject("objekt"));
+        else if (event.has("anhang") && grow(id, event)) { /* ein Strich, der gerade gezogen wird, wächst */ }
         else return;
         revision++;
+    }
+
+    /** {@code anhang}: neue Punkte am Ende eines offenen Strichs. {@code false}: unbekannt oder schon enthalten. */
+    private boolean grow(String id, JsonObject event) {
+        JsonObject old = all.get(id);
+        if (old == null || !event.has("rev") || old.has("rev") && old.get("rev").getAsInt() >= event.get("rev").getAsInt()) return false;
+        JsonElement more = event.getAsJsonObject("anhang").get("punkte");
+        if (more == null || !more.isJsonArray()) return false;
+        JsonObject copy = old.deepCopy();
+        JsonObject data = copy.getAsJsonObject("daten");
+        if (data == null || !data.has("punkte")) return false;
+        data.getAsJsonArray("punkte").addAll(more.getAsJsonArray());
+        copy.add("rev", event.get("rev"));
+        all.put(id, copy);
+        return true;
     }
 
     /** The lock zones of the welcome: all there are. */

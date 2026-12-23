@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.37.0
+**Großes Update**
+
+- Zeichnungen sehen die anderen schon, während du noch ziehst.
+- Aufgaben: Bilder direkt im Spiel ansehen.
+- Aufgaben: Titel, Beschreibung und Material im Spiel bearbeiten.
+- Die angepinnte Aufgabenliste schiebst du mit der Maus an ihren Platz.
+
 ## 0.36.0
 **Großes Update**
 

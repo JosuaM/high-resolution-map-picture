@@ -21,6 +21,44 @@ public final class Tasks {
         }
     }
 
+    /** Die Ids der Bilder einer Aufgabe. */
+    public static List<String> pictures(Task task) {
+        JsonObject data = task.object.getAsJsonObject("daten");
+        List<String> ids = new ArrayList<>();
+        if (data.has("bilder") && data.get("bilder").isJsonArray()) {
+            for (JsonElement e : data.getAsJsonArray("bilder")) if (e.isJsonPrimitive()) ids.add(e.getAsString());
+        }
+        return ids;
+    }
+
+    /** Ein Material beim Bearbeiten: die Menge als Freitext, der Name, der Haken. */
+    public static final class Draft {
+        public String amount, text;
+        public final boolean done;
+
+        public Draft(String amount, String text, boolean done) {
+            this.amount = amount;
+            this.text = text;
+            this.done = done;
+        }
+    }
+
+    public static final int MATERIALS = 60, AMOUNT = 20, ITEM = 80;
+
+    /** Die Materialliste aus den Entwürfen; Zeilen ohne Namen fallen weg. */
+    public static JsonArray material(List<Draft> drafts) {
+        JsonArray list = new JsonArray();
+        for (Draft d : drafts) {
+            if (d.text.isBlank() || list.size() >= MATERIALS) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty("text", d.text.strip());
+            item.addProperty("anzahl", d.amount.strip());
+            item.addProperty("done", d.done);
+            list.add(item);
+        }
+        return list;
+    }
+
     /** {@code place}: {x, z} oder {@code null}. */
     public record Task(String id, String title, String description, String status, String claimer, String claimerId, String area, String event,
             List<Item> material, int[] place, String dimension, Integer world, String created, JsonObject object) {}

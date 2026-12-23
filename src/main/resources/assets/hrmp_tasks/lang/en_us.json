@@ -1,4 +1,14 @@
 {
+  "hrmp_tasks.pictures": "Pictures (%s)",
+  "hrmp_tasks.pictures.title": "Pictures",
+  "hrmp_tasks.pictures.loading": "Loading the picture …",
+  "hrmp_tasks.pictures.failed": "The picture cannot be loaded.",
+  "hrmp_tasks.edit": "Edit",
+  "hrmp_tasks.form.material": "Material",
+  "hrmp_tasks.form.amount": "Amount",
+  "hrmp_tasks.form.item": "What",
+  "hrmp_tasks.form.more_material": "More material",
+  "hrmp_tasks.form.apply": "Save",
   "hrmp_tasks.title": "Tasks",
   "hrmp_tasks.open": "Open",
   "hrmp_tasks.taken": "Taken",
@@ -30,11 +40,10 @@
   "hrmp_tasks.death.line": "%s died at %s %s %s",
   "hrmp_tasks.set.layer": "Tasks on the map",
   "hrmp_tasks.set.inventory": "List at the inventory",
+  "hrmp_tasks.set.pin_move": "Move the list",
   "hrmp_tasks.set.pinned.off": "Pinned: off",
   "hrmp_tasks.set.pinned.left": "Pinned: left",
   "hrmp_tasks.set.pinned.right": "Pinned: right",
   "hrmp_tasks.set.pinned.free": "Pinned: free",
-  "hrmp_tasks.set.pin_x": "From the left: %s %%",
-  "hrmp_tasks.set.pin_y": "From the top: %s %%",
   "hrmp_tasks.set.deaths": "Show death points"
 }

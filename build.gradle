@@ -118,6 +118,10 @@ if (hasProperty('optik')) {
 if (hasProperty('zoom')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.zoom', 'true' }
 }
+// -Pfunktionen: statt des normalen Tests Live-Zeichnen, Aufgabenbilder, Bearbeiten und Listeverschieben (test/FunktionenScene).
+if (hasProperty('funktionen')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.funktionen', 'true' }
+}
 // -Ptempo: statt des normalen Tests die Tempo-Messung mit großen Kartendaten (test/TempoScene).
 if (hasProperty('tempo')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.tempo', 'true' }

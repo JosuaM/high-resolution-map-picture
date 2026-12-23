@@ -7,10 +7,12 @@ import static io.github.josuam.highresmap.SidePanel.ROW;
 
 import com.google.gson.JsonObject;
 import io.github.josuam.highresmap.GuiStyle;
+import io.github.josuam.highresmap.PictureViewScreen;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.PanelTab;
 import io.github.josuam.highresmap.feature.Requests;
 import io.github.josuam.highresmap.share.Members;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -23,6 +25,9 @@ public final class TaskPanel extends PanelTab {
 
     private String filter = Tasks.OPEN, title = "", description = "";
     private boolean form, open, sending;
+    /** Die Aufgabe, die gerade bearbeitet wird, und ihre Materialzeilen. */
+    private Tasks.Task editing;
+    private final List<Tasks.Draft> drafts = new ArrayList<>();
     private int page, seen;
     private Component status;
 
@@ -35,9 +40,18 @@ public final class TaskPanel extends PanelTab {
         return Members.role() != null;
     }
 
+    /** Gerade ist die Bildansicht offen. */
+    private boolean looking;
+
     @Override
     public void leave(SidePanel panel) {
+        // Die Karte macht nur der Bildansicht Platz: die Aufgabe bleibt aufgeklappt.
+        if (looking) {
+            looking = false;
+            return;
+        }
         form = false;
+        editing = null;
         status = null;
         TaskFeature.selected = "";
         TaskFeature.newPlace = null;
@@ -46,7 +60,7 @@ public final class TaskPanel extends PanelTab {
     @Override
     public void tick(SidePanel panel) {
         // Beim Anlegen nie neu aufbauen: das Textfeld verlöre die Eingabe.
-        if (!form && seen != Members.objects().revision()) panel.rebuild();
+        if (!form && editing == null && seen != Members.objects().revision()) panel.rebuild();
     }
 
     @Override
@@ -63,6 +77,10 @@ public final class TaskPanel extends PanelTab {
             open = true;
             int index = TaskFeature.tasks().stream().filter(t -> t.status().equals(filter)).toList().indexOf(chosen);
             page = Math.max(0, index) / PAGE;
+        }
+        if (editing != null && TaskFeature.helper()) {
+            edit(panel);
+            return;
         }
         if (form && TaskFeature.helper()) {
             form(panel);
@@ -136,6 +154,13 @@ public final class TaskPanel extends PanelTab {
 
     private void details(SidePanel panel, Tasks.Task t) {
         if (!t.description().isBlank()) panel.note(t.description(), GuiStyle.WHITE);
+        List<String> pictures = Tasks.pictures(t);
+        if (!pictures.isEmpty()) {
+            panel.button("task_pictures", "image", SidePanel.text(T + "pictures", pictures.size()), () -> {
+                looking = true;
+                Minecraft.getInstance().setScreenAndShow(new PictureViewScreen(panel.screen(), pictures));
+            });
+        }
         for (int i = 0; i < t.material().size(); i++) {
             Tasks.Item item = t.material().get(i);
             int index = i;
@@ -162,6 +187,7 @@ public final class TaskPanel extends PanelTab {
         panel.halfButton("task_check", "check", T + (t.status().equals(Tasks.DONE) ? "reopen" : "check"),
                 () -> TaskFeature.check(t, panel::rebuild, p -> failed(panel, p)), null, claimable);
         panel.gap(ROW + GAP);
+        if (TaskFeature.helper()) panel.button("task_edit", "edit", T + "edit", () -> startEdit(t));
         if (TaskFeature.team()) {
             panel.confirmed("task_delete_" + t.id(), "delete", T + "delete", () -> Requests.send(Requests.request("loeschen", "task", t.object()),
                     answer -> panel.rebuild(), p -> failed(panel, p)));
@@ -191,6 +217,65 @@ public final class TaskPanel extends PanelTab {
             panel.rebuild();
         }, null, true);
         panel.gap(ROW + GAP);
+    }
+
+    private void startEdit(Tasks.Task t) {
+        editing = t;
+        title = t.title();
+        description = t.description().length() > Tasks.DESCRIPTION ? t.description().substring(0, Tasks.DESCRIPTION) : t.description();
+        drafts.clear();
+        for (Tasks.Item item : t.material()) drafts.add(new Tasks.Draft(item.amount(), item.text(), item.done()));
+        drafts.add(new Tasks.Draft("", "", false));
+        status = null;
+    }
+
+    private void edit(SidePanel panel) {
+        note(panel);
+        panel.heading(T + "edit");
+        panel.textBox(T + "form.title", title, Tasks.TITLE, v -> title = v);
+        panel.textBox(T + "form.description", description, Tasks.DESCRIPTION, v -> description = v);
+        panel.heading(T + "form.material");
+        int amount = 46;
+        for (Tasks.Draft d : drafts) {
+            panel.field(panel.box(T + "form.amount", d.amount, Tasks.AMOUNT, panel.x(PAD), amount, v -> d.amount = v));
+            panel.field(panel.box(T + "form.item", d.text, Tasks.ITEM, panel.x(PAD + amount + 2), INNER - amount - 2, v -> d.text = v));
+            panel.gap(ROW + GAP);
+        }
+        if (drafts.size() < Tasks.MATERIALS) {
+            panel.button("task_more_material", "add", T + "form.more_material", () -> drafts.add(new Tasks.Draft("", "", false)));
+        }
+        panel.halfButton("task_save", "check", T + "form.apply", () -> apply(panel), () -> !sending && !title.isBlank(), false);
+        panel.halfButton("task_cancel", "clear", T + "form.cancel", () -> {
+            editing = null;
+            title = description = "";
+            status = null;
+        }, null, true);
+        panel.gap(ROW + GAP);
+    }
+
+    private void apply(SidePanel panel) {
+        JsonObject request = Requests.request("aendern", "task", editing.object());
+        JsonObject data = new JsonObject();
+        data.addProperty("titel", title.strip());
+        data.addProperty("beschreibung", description.strip());
+        data.add("material", Tasks.material(drafts));
+        request.add("daten", data);
+        sending = true;
+        Requests.send(request, answer -> {
+            sending = false;
+            editing = null;
+            title = description = "";
+            status = null;
+            panel.rebuild();
+        }, p -> {
+            sending = false;
+            // Jemand anderes war schneller: mit dem neuen Stand weiter, das Geschriebene bleibt.
+            if (editing != null) {
+                String id = editing.id();
+                editing = TaskFeature.tasks().stream().filter(t -> t.id().equals(id)).findFirst().orElse(null);
+            }
+            failed(panel, p);
+        });
     }
 
     private static int[] place() {

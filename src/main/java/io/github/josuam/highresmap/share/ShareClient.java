@@ -421,6 +421,14 @@ public final class ShareClient {
         return state;
     }
 
+    /**
+     * Sends an object request ({@code aktion}, {@code typ}, {@code daten} and so on) to the map server. {@code null} while
+     * there is no connection of protocol 4. The answer arrives on the connection thread.
+     */
+    public static CompletableFuture<JsonObject> object(JsonObject request) {
+        return sender == null || !Members.extended() ? null : sender.object(request);
+    }
+
     /** How many columns the map server has taken since sharing started (also used by tests). */
     public static int sentColumns() {
         return sentColumns;
@@ -458,7 +466,7 @@ public final class ShareClient {
             String address = mc.player == null ? null : currentServer();
             if (address != null && ShareConfig.line.isBlank()) Discovery.tick(address);
             // The map in the game needs the answer of the map server too, even while you do not share yourself.
-            Line known = line == null && Settings.view ? Line.parse(ShareConfig.line) : line;
+            Line known = line == null && Settings.view && !Settings.mini ? Line.parse(ShareConfig.line) : line;
             if (known != null && address != null) askLists(known);
             if (line == null || address == null) {
                 if (line == null) joinDeadline = 0;
@@ -490,7 +498,7 @@ public final class ShareClient {
             Members.tick(mc, sender, scope, sharingMap);
             place(mc, scope);
             // Also while the map server cannot be reached: what is seen now is sent later.
-            if (comparing) MapSync.tick(mc, sender, outbox, scope, syncing);
+            if (comparing && !Settings.mini) MapSync.tick(mc, sender, outbox, scope, syncing);
             if (System.currentTimeMillis() >= keepAt) {
                 keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
                 keep(true);

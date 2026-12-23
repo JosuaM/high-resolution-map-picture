@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.share;
 
+import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.share.core.Look;
 import io.github.josuam.highresmap.share.core.Outbox;
 import io.github.josuam.highresmap.share.core.Reconciler;
@@ -84,6 +85,11 @@ final class MapSync {
         Reconciler here = world == level ? of(dimension) : null;
         // Replaced by the server: it counts as new.
         if (here != null) here.detach(Reconciler.key(cx, cz));
+        // Mini: nothing is compared in the background.
+        if (Settings.mini) {
+            fresh.clear();
+            return;
+        }
         for (int x = cx - 1; x <= cx + 1; x++) {
             for (int z = cz - 1; z <= cz + 1; z++) {
                 long key = Reconciler.key(x, z);
@@ -98,7 +104,7 @@ final class MapSync {
         long key = Reconciler.key(cx, cz);
         boolean missed = fresh.remove(key);
         if (world != level) return;
-        if (missed && ChangeWatcher.watching() && surrounded(cx, cz)) look(Minecraft.getInstance(), chunk, cx, cz, System.currentTimeMillis());
+        if (missed && !Settings.mini && ChangeWatcher.watching() && surrounded(cx, cz)) look(Minecraft.getInstance(), chunk, cx, cz, System.currentTimeMillis());
         of(dimension).detach(key);
     }
 

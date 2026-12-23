@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap.share;
 
 import com.google.gson.JsonObject;
+import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.share.core.MapObjects;
 import io.github.josuam.highresmap.share.core.Sender;
 import io.github.josuam.highresmap.share.core.Trail;
@@ -33,8 +34,13 @@ public final class Members {
 
     private static final MapObjects OBJECTS = new MapObjects();
     private static final Trail TRAIL = new Trail();
-    /** Ticks: a movement point at most every 15 s, a bundle and the time every 30 s, a block is looked at again after ½ s. */
-    private static final int MOVE_TICKS = 300, SEND_TICKS = 600, BLOCK_TICKS = 10, CHECKS = 100;
+    /** Ticks: a movement point at most every 15 s, the time every 30 s, a block is looked at again after ½ s. */
+    private static final int MOVE_TICKS = 300, TIME_TICKS = 600, BLOCK_TICKS = 10, CHECKS = 100;
+    /**
+     * The history goes out every two minutes: every bundle costs the free plan of the map server two written rows. Earlier,
+     * but at most every 30 s, only when a bundle is about full.
+     */
+    private static final int TRAIL_TICKS = 2400, TRAIL_APART_TICKS = 600, TRAIL_FULL = 100;
     /**
      * A jump of the clock (sleeping, a command) is told as soon as the map server takes the time again (at most every 5 s), and
      * once more so that it believes it.
@@ -83,6 +89,24 @@ public final class Members {
         return OBJECTS;
     }
 
+    /** The right on this map as the map server said it ("besitzer", "team", "mitglied"), {@code null} without protocol 4. */
+    public static String role() {
+        Sender.Welcome more = welcome;
+        return more == null ? null : more.role();
+    }
+
+    /** The number of this world on the map server, {@code null} without protocol 4 or if the map has none. */
+    public static Integer world() {
+        Sender.Welcome more = welcome;
+        return more == null ? null : more.world();
+    }
+
+    /** Unread messages in the mailbox when the connection was made. */
+    public static int unread() {
+        Sender.Welcome more = welcome;
+        return more == null ? 0 : more.unread();
+    }
+
     /** {@code null} unless the connection speaks protocol 4. May be asked from any thread. */
     public static Access access() {
         return access;
@@ -92,10 +116,16 @@ public final class Members {
     static void welcomed(Sender.Welcome more) {
         if (more != null) OBJECTS.zones(more.zones()); // the zones first: whoever sees the welcome sees them
         welcome = more;
+        if (more != null) {
+            Minecraft.getInstance().execute(() -> {
+                if (welcome == more) Features.each(feature -> feature.connected(more));
+            });
+        }
     }
 
     static void event(JsonObject object) {
         OBJECTS.event(object);
+        Minecraft.getInstance().execute(() -> Features.each(feature -> feature.object(object)));
     }
 
     static boolean extended() {
@@ -140,6 +170,11 @@ public final class Members {
             notice(mc, more);
         }
 
+        if (now != 0 && loadAgainAt != 0 && System.currentTimeMillis() >= loadAgainAt) {
+            loadAgainAt = 0;
+            load(sender, null, true);
+        }
+
         boolean dying = mc.player.isDeadOrDying();
         if (dying && !dead && now != 0 && !locked) {
             JsonObject data = place(more, dimension, at);
@@ -157,7 +192,7 @@ public final class Members {
             }
             clock = day;
             if (now != 0 && (ticks >= timeAt || ticks == againAt)) {
-                timeAt = ticks + SEND_TICKS;
+                timeAt = ticks + TIME_TICKS;
                 toldTimeAt = ticks;
                 JsonObject data = new JsonObject();
                 if (more.world() != null) data.addProperty("welt", more.world());
@@ -176,7 +211,7 @@ public final class Members {
                 TRAIL.add(entry("bewegen", more, dimension, at));
             }
         }
-        if (now != 0 && !sending && ticks >= sentAt + SEND_TICKS) {
+        if (now != 0 && !sending && (ticks >= sentAt + TRAIL_TICKS || TRAIL.size() >= TRAIL_FULL && ticks >= sentAt + TRAIL_APART_TICKS)) {
             sentAt = ticks;
             send(mc, sender, now);
         }
@@ -210,9 +245,14 @@ public final class Members {
         }));
     }
 
+    /** When to ask for the objects again after the map server said "not now", {@code 0}: nothing to repeat. */
+    private static volatile long loadAgainAt;
+
     /** Loads the objects of the map, page by page. */
     private static void load(Sender sender, Long after, boolean first) {
         sender.object(OBJECTS.request(after)).thenAccept(answer -> {
+            String error = answer.has("fehler") ? answer.get("fehler").getAsString() : "";
+            if (error.equals("rate") || error.equals("limit")) loadAgainAt = System.currentTimeMillis() + 30_000;
             Long next = OBJECTS.page(answer, first);
             if (next != null) load(sender, next, false);
         });
@@ -265,6 +305,8 @@ public final class Members {
 
     /** Sharing has stopped: what belonged to that map and world is forgotten. */
     static void forget() {
+        if (welcome != null) Features.each(feature -> feature.disconnected());
+        loadAgainAt = 0;
         welcome = null;
         access = null;
         OBJECTS.clear();

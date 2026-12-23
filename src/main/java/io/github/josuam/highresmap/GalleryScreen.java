@@ -233,7 +233,14 @@ public final class GalleryScreen extends CompatScreen {
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 HighResMapClient.LOG.warn("Could not read a part of {}", image.getFileName(), e);
-                mc.execute(() -> loading = false);
+                mc.execute(() -> {
+                    if (gen != generation || closed) return;
+                    // Dieselbe Ansicht nicht in jedem Bild neu versuchen: erst wieder, wenn sie sich ändert.
+                    if (detail != null) detail.close();
+                    detail = null;
+                    detailArea = area;
+                    loading = false;
+                });
             }
         });
     }
@@ -248,7 +255,12 @@ public final class GalleryScreen extends CompatScreen {
                     Previews.preview(image);
                     Path small = Files.isRegularFile(Previews.file(image)) ? Previews.file(image) : image;
                     Previews.Pixels p = Previews.read(small, 0, 0, Integer.MAX_VALUE, Integer.MAX_VALUE, 64);
-                    mc.execute(() -> { if (!closed) thumbs.put(image, new GuiImage(p)); });
+                    mc.execute(() -> {
+                        if (closed) return;
+                        // Nach einem Wiederöffnen kann ein Vorschaubild doppelt ankommen: das alte freigeben.
+                        GuiImage old = thumbs.put(image, new GuiImage(p));
+                        if (old != null) old.close();
+                    });
                 } catch (IOException | RuntimeException | OutOfMemoryError e) {
                     HighResMapClient.LOG.debug("No thumbnail for {}", image.getFileName(), e);
                 }

@@ -3,6 +3,8 @@ package io.github.josuam.highresmap.share.core;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import java.util.HashMap;
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -88,11 +90,23 @@ public final class MapObjects {
         if (id != null) all.put(id, object);
     }
 
-    /** All objects of one kind ({@code "death"}, {@code "zone"} and so on). */
+    private final Map<String, List<JsonObject>> byType = new HashMap<>();
+    private int byTypeAt = -1;
+
+    /**
+     * All objects of one kind ({@code "death"}, {@code "zone"} and so on). The map and the HUD ask in every frame: the list is
+     * only put together again after a change, and it must not be changed by the caller.
+     */
     public synchronized List<JsonObject> of(String type) {
-        List<JsonObject> list = new ArrayList<>();
-        for (JsonObject object : all.values()) if (type.equals(text(object, "typ"))) list.add(object);
-        return list;
+        if (byTypeAt != revision) {
+            byType.clear();
+            byTypeAt = revision;
+        }
+        return byType.computeIfAbsent(type, wanted -> {
+            List<JsonObject> list = new ArrayList<>();
+            for (JsonObject object : all.values()) if (wanted.equals(text(object, "typ"))) list.add(object);
+            return Collections.unmodifiableList(list);
+        });
     }
 
     /**

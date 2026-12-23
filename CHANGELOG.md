@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.34.1
+**Fehlerbehebung**
+
+- Die Karte ruckelt nicht mehr, wenn auf dem Kartenserver viele Wegpunkte, Zeichnungen, Aufgaben oder Todespunkte liegen.
+- Die angehefteten Aufgaben und die Inventarliste kosten beim Spielen kaum noch Rechenzeit.
+- Beim Betreten einer Welt wartet das Spiel nicht mehr darauf, dass deine Spur gelesen ist.
+
 ## 0.34.0
 **Fehlerbehebung**
 

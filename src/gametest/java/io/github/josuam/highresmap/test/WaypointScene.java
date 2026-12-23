@@ -203,7 +203,7 @@ final class WaypointScene {
     private static void openMenu(ClientGameTestContext ctx) {
         double[] at = marker(ctx);
         click(ctx, InputConstants.MOUSE_BUTTON_RIGHT, at[0], at[1]);
-        List<String> entries = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).menu());
+        List<String> entries = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).menu().stream().filter(e -> !e.equals("task_here")).toList()); // „Aufgabe hier“ prüft TaskScene
         if (!entries.equals(List.of("wp_xaero", "copy", "wp_edit", "wp_move", "wp_couple", "wp_delete"))) throw new AssertionError("Menu on a waypoint: " + entries);
     }
 
@@ -222,11 +222,11 @@ final class WaypointScene {
 
         // A new set and its first point, from the right click menu.
         click(ctx, InputConstants.MOUSE_BUTTON_RIGHT, width / 3, height / 2 + 30);
-        List<String> entries = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).menu());
+        List<String> entries = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).menu().stream().filter(e -> !e.equals("task_here")).toList()); // „Aufgabe hier“ prüft TaskScene
         if (!entries.equals(List.of("wp_here", "copy"))) {
             ctx.takeScreenshot("wp-fehler");
-            throw new AssertionError("Menu on the map: " + entries + ", store " + (io.github.josuam.highresmap.HighResMapClient.store() != null)
-                    + ", layer " + io.github.josuam.highresmap.HighResMapClient.viewedLayer());
+            throw new AssertionError("Menu on the map: " + entries + ", " + ctx.computeOnClient(mc -> "store "
+                    + (io.github.josuam.highresmap.HighResMapClient.store() != null) + ", layer " + io.github.josuam.highresmap.HighResMapClient.viewedLayer()));
         }
         press(ctx, "wp_here");
         type(ctx, "hrmp_waypoints.name", "Gleis 1");

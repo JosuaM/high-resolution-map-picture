@@ -63,7 +63,73 @@ final class TempoScene {
             ctx.waitTicks(10);
             open(ctx);
             phase(ctx, "9 wieder öffnen, mittel", 1.2 / scale, 0, -300, 0, 0);
+            // Was die Teile der Mod je Bild kosten: dieselbe Ansicht ohne und mit vielen Objekten der Karte.
+            bildzeit(ctx, "10 Bild ohne Objekte", 1.2 / scale);
+            objekte(ctx);
+            bildzeit(ctx, "11 Bild mit Objekten", 1.2 / scale);
         }
+    }
+
+    private static void bildzeit(ClientGameTestContext ctx, String name, double zoom) {
+        ctx.runOnClient(mc -> MapScreen.lookAt(0, -300, zoom));
+        ctx.waitTicks(40);
+        ctx.runOnClient(mc -> vergiss());
+        long allocated = allocated(), gc = gcMillis();
+        for (int i = 0; i < 100; i++) {
+            int at = i * 2;
+            ctx.runOnClient(mc -> MapScreen.lookAt(at, -300, zoom));
+            ctx.waitTick();
+        }
+        var report = ctx.computeOnClient(mc -> Messung.bericht());
+        ctx.takeScreenshot("tempo-" + name.substring(0, 2));
+        System.out.println("[Tempo] " + name + ": Kartenbild Mittel " + report.get("karte_bild_avg_ms").getAsString() + " / max "
+                + report.get("karte_bild_max_ms").getAsString() + " ms; GC " + (gcMillis() - gc) + " ms, " + (allocated() - allocated >> 20) + " MB angelegt");
+    }
+
+    /** Die Zeiten der bisherigen Kartenbilder vergessen. */
+    private static void vergiss() {
+        try {
+            var ring = Messung.class.getDeclaredField("karteBild");
+            ring.setAccessible(true);
+            var second = ring.get(null).getClass().getDeclaredField("second");
+            second.setAccessible(true);
+            Arrays.fill((long[]) second.get(ring.get(null)), 0);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** Ein gut gefüllter Server: 600 Wegpunkte, 150 Zeichnungen zu je 150 Punkten, 100 Aufgaben, 500 sonstige Einträge. */
+    private static void objekte(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> {
+            try {
+                var welcome = io.github.josuam.highresmap.share.Members.class.getDeclaredField("welcome");
+                welcome.setAccessible(true);
+                welcome.set(null, new io.github.josuam.highresmap.share.core.Sender.Welcome(false, new com.google.gson.JsonArray(), 1, "team", true, 0));
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+            Random random = new Random(2);
+            for (int i = 0; i < 10; i++) neu("waypoint_set", i, "{\"name\":\"Set " + i + "\"}");
+            for (int i = 0; i < 600; i++) neu("waypoint", i, "{\"set\":\"waypoint_set" + i % 10 + "\",\"titel\":\"Punkt " + i + "\",\"positionen\":{\"overworld\":{\"x\":"
+                    + (random.nextInt(3000) - 1500) + ",\"z\":" + (random.nextInt(1800) - 1200) + "}}}");
+            for (int i = 0; i < 150; i++) {
+                StringBuilder punkte = new StringBuilder("[");
+                int x = random.nextInt(3000) - 1500, z = random.nextInt(1800) - 1200;
+                for (int n = 0; n < 150; n++) punkte.append(n == 0 ? "" : ",").append('[').append(x += random.nextInt(9) - 4).append(',').append(z += random.nextInt(9) - 4).append(']');
+                neu("drawing", i, "{\"form\":\"stift\",\"farbe\":\"#ff5555\",\"breite\":2,\"punkte\":" + punkte + "]}");
+            }
+            for (int i = 0; i < 100; i++) neu("task", i, "{\"titel\":\"Aufgabe " + i + "\",\"beschreibung\":\"\",\"status\":\"offen\",\"material\":[]}");
+            for (int i = 0; i < 500; i++) neu("death", i, "{\"spieler\":{\"id\":\"" + "a".repeat(32) + "\",\"name\":\"Anna\"},\"x\":" + (random.nextInt(3000) - 1500)
+                    + ",\"y\":64,\"z\":" + (random.nextInt(1800) - 1200) + "}");
+        });
+    }
+
+    private static void neu(String type, int number, String data) {
+        String id = type + number;
+        io.github.josuam.highresmap.share.Members.objects().event(com.google.gson.JsonParser.parseString("{\"objektId\":\"" + id + "\",\"objekt\":{\"id\":\"" + id
+                + "\",\"typ\":\"" + type + "\",\"rev\":1,\"welt\":1,\"dimension\":\"overworld\",\"sichtbarkeit\":\"geschuetzt\",\"erstelltAm\":\"2026-12-23T00:00:00Z\",\"ort\":{\"x\":"
+                + (number * 37 % 2000 - 1000) + ",\"z\":" + (number * 53 % 1200 - 900) + "},\"daten\":" + data + "}}").getAsJsonObject());
     }
 
     private static void open(ClientGameTestContext ctx) {

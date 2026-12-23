@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.tasks;
 
+import io.github.josuam.highresmap.feature.Cached;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -19,6 +20,7 @@ import io.github.josuam.highresmap.inbox.Mail;
 import io.github.josuam.highresmap.share.Members;
 import io.github.josuam.highresmap.share.core.Sender;
 import io.github.josuam.highresmap.waypoints.Points;
+import java.util.Optional;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -108,12 +110,24 @@ public final class TaskFeature implements Feature {
 
     // ----- Daten -------------------------------------------------------------------------------------------------------------
 
+    private static final Cached<List<Tasks.Task>> TASKS = new Cached<>();
+
     static List<Tasks.Task> tasks() {
-        return Tasks.list(Members.objects().of("task"), Members.world());
+        return TASKS.get(() -> Tasks.list(Members.objects().of("task"), Members.world()), Members.objects().revision(), Members.world());
     }
 
+    private static final Cached<Optional<Tasks.Event>> RUNNING = new Cached<>();
+    private static final Cached<List<Tasks.Death>> DEATHS = new Cached<>();
+
     static Tasks.Event running() {
-        return Tasks.running(Members.objects().of("event"), Members.world());
+        return RUNNING.get(() -> Optional.ofNullable(Tasks.running(Members.objects().of("event"), Members.world())),
+                Members.objects().revision(), Members.world()).orElse(null);
+    }
+
+    /** Die Todespunkte sammeln sich an; die Karte fragt sie in jedem Bild. */
+    private static List<Tasks.Death> deaths() {
+        return DEATHS.get(() -> Members.objects().of("death").stream().map(Tasks::death).filter(Objects::nonNull).toList(),
+                Members.objects().revision());
     }
 
     static void claim(Tasks.Task task, Runnable done, java.util.function.Consumer<Component> failed) {
@@ -290,9 +304,8 @@ public final class TaskFeature implements Feature {
 
     private Tasks.Death deathAt(MapView view, double x, double y) {
         if (!member() || !option("deathLayer", true)) return null;
-        for (JsonObject o : Members.objects().of("death")) {
-            Tasks.Death d = Tasks.death(o);
-            if (d != null && shownHere(d.dimension(), d.world(), view) && near(view, d.x(), d.z(), x, y)) return d;
+        for (Tasks.Death d : deaths()) {
+            if (shownHere(d.dimension(), d.world(), view) && near(view, d.x(), d.z(), x, y)) return d;
         }
         return null;
     }
@@ -310,9 +323,8 @@ public final class TaskFeature implements Feature {
         if (Members.role() == null) return;
         Tasks.Death death = deathAt(view, mouseX, mouseY);
         if (member() && option("deathLayer", true)) {
-            for (JsonObject o : Members.objects().of("death")) {
-                Tasks.Death d = Tasks.death(o);
-                if (d != null && shownHere(d.dimension(), d.world(), view)) {
+            for (Tasks.Death d : deaths()) {
+                if (shownHere(d.dimension(), d.world(), view)) {
                     marker(g, view, d.x(), d.z(), "skull", death != null && death.id().equals(d.id()), 0xFFB03030);
                 }
             }

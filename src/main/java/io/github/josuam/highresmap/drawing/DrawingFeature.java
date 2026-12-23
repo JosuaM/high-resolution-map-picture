@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.drawing;
 
+import io.github.josuam.highresmap.feature.Cached;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -96,16 +97,38 @@ public final class DrawingFeature implements Feature {
         String dimension = Points.dimensionOf(view.layer());
         List<Stroke> list = new ArrayList<>();
         if (dimension == null || !allowed()) return list;
-        for (JsonObject object : Members.objects().of("drawing")) {
-            if (!here(object, dimension)) continue;
-            Stroke stroke = stroke(object);
-            if (stroke != null && !deleting.contains(stroke.id)) list.add(stroke);
+        for (Stroke stroke : saved.get(() -> read(dimension), Members.objects().revision(), dimension, Members.world())) {
+            if (!deleting.contains(stroke.id)) list.add(stroke);
         }
         for (Stroke stroke : pending) if (here(stroke.object, dimension)) list.add(stroke);
         return list;
     }
 
-    /** Die Ecken in Bildpunkten, bei Rechtecken rundherum. */
+    private final Cached<List<Stroke>> saved = new Cached<>();
+
+    private List<Stroke> read(String dimension) {
+        List<Stroke> list = new ArrayList<>();
+        for (JsonObject object : Members.objects().of("drawing")) {
+            if (!here(object, dimension)) continue;
+            Stroke stroke = stroke(object);
+            if (stroke != null) list.add(stroke);
+        }
+        return list;
+    }
+
+    /** Ob etwas von diesen Punkten im Bild liegen kann. */
+    private static boolean visible(MapView view, List<int[]> points) {
+        int left = Integer.MAX_VALUE, top = Integer.MAX_VALUE, right = Integer.MIN_VALUE, bottom = Integer.MIN_VALUE;
+        for (int[] p : points) {
+            left = Math.min(left, p[0]);
+            right = Math.max(right, p[0]);
+            top = Math.min(top, p[1]);
+            bottom = Math.max(bottom, p[1]);
+        }
+        return view.screenX(right + 1) >= 0 && view.screenX(left) <= view.width() && view.screenZ(bottom + 1) >= 0 && view.screenZ(top) <= view.height();
+    }
+
+    /** Die Ecken in Bildpunkten, bei Rechtecken rundherum. Punkte, die weniger als zwei Bildpunkte weiter liegen, braucht niemand. */
     private static List<double[]> corners(MapView view, String form, List<int[]> points) {
         List<int[]> blocks = points;
         if (form.equals("rechteck") && points.size() == 2) {
@@ -113,7 +136,13 @@ public final class DrawingFeature implements Feature {
             blocks = List.of(a, new int[] {b[0], a[1]}, b, new int[] {a[0], b[1]}, a);
         }
         List<double[]> screen = new ArrayList<>(blocks.size());
-        for (int[] p : blocks) screen.add(new double[] {view.screenX(p[0] + 0.5), view.screenZ(p[1] + 0.5)});
+        double[] last = null;
+        for (int i = 0; i < blocks.size(); i++) {
+            int[] p = blocks.get(i);
+            double x = view.screenX(p[0] + 0.5), y = view.screenZ(p[1] + 0.5);
+            if (last != null && i < blocks.size() - 1 && Math.abs(x - last[0]) < 2 && Math.abs(y - last[1]) < 2) continue;
+            screen.add(last = new double[] {x, y});
+        }
         return screen;
     }
 
@@ -139,7 +168,7 @@ public final class DrawingFeature implements Feature {
     public void draw(GuiGraphicsExtractor g, MapView view, int mouseX, int mouseY) {
         look(view);
         if (hidden() && tool == Tool.NONE) return;
-        for (Stroke s : strokes(view)) path(g, view, corners(view, s.form, s.points), s.width, s.color);
+        for (Stroke s : strokes(view)) if (visible(view, s.points)) path(g, view, corners(view, s.form, s.points), s.width, s.color);
         if (drawing && !current.isEmpty()) path(g, view, corners(view, form(), blocks()), WIDTH, argb(color));
     }
 

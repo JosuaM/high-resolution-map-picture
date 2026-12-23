@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.waypoints;
 
+import io.github.josuam.highresmap.feature.Cached;
 import static io.github.josuam.highresmap.commands.Cmd.literal;
 
 import com.google.gson.JsonObject;
@@ -71,12 +72,17 @@ public final class Waypoints implements Feature {
         return !"off".equals(Settings.option("waypoints", "on"));
     }
 
+    private static final Cached<List<Points.Group>> GROUPS = new Cached<>();
+    private static final Cached<List<Points.Point>> POINTS = new Cached<>();
+
     static List<Points.Group> groups() {
-        return connected() ? Points.groups(Members.objects().of("waypoint_set"), Members.world()) : List.of();
+        if (!connected()) return List.of();
+        return GROUPS.get(() -> Points.groups(Members.objects().of("waypoint_set"), Members.world()), Members.objects().revision(), Members.world());
     }
 
     static List<Points.Point> points() {
-        return connected() ? Points.points(Members.objects().of("waypoint"), groups()) : List.of();
+        if (!connected()) return List.of();
+        return POINTS.get(() -> Points.points(Members.objects().of("waypoint"), groups()), Members.objects().revision(), Members.world());
     }
 
     static Points.Point point(String id) {

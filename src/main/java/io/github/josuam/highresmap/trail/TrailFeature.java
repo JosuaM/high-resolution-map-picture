@@ -14,6 +14,9 @@ import io.github.josuam.highresmap.feature.Feature;
 import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.feature.MapView;
 import io.github.josuam.highresmap.share.Members;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -121,15 +124,7 @@ public final class TrailFeature implements Feature {
             local = null;
             movedTo = null;
         }
-        if (local == null && store != null) {
-            var file = store.root().resolve("trail.jsonl");
-            // Erst schreiben lassen, was zu dieser Welt noch ansteht, dann lesen.
-            try {
-                local = WRITER.submit(() -> new LocalTrail(file)).get(10, TimeUnit.SECONDS);
-            } catch (Exception e) {
-                Features.failed(this, new IllegalStateException(e));
-            }
-        }
+        if (local == null && store != null) load(store.root().resolve("trail.jsonl"));
         actions.tick(mc);
         if (mc.player == null || mc.level == null) {
             dead = false;
@@ -138,7 +133,7 @@ public final class TrailFeature implements Feature {
         boolean dying = mc.player.isDeadOrDying();
         if (dying && !dead) keep(History.DEATH, mc.level, mc.player.blockPosition(), "", "", false);
         dead = dying;
-        if (ticks % MOVE_TICKS == 0 && !dying) {
+        if (ticks % MOVE_TICKS == 0 && !dying && local != null) { // solange die Spur noch gelesen wird, geht nichts verloren
             String dimension = dimension(mc.level);
             BlockPos at = mc.player.blockPosition();
             if (!dimension.equals(movedIn) || movedTo == null || movedTo.distSqr(at) >= 16) {
@@ -148,6 +143,26 @@ public final class TrailFeature implements Feature {
             }
         }
         if (ticks % SAVE_TICKS == 0 && local != null) write(local.save());
+    }
+
+    private Future<LocalTrail> loading;
+    private Path loadingFile;
+
+    /** Liest auf dem Schreib-Faden, also erst nach allem, was zu dieser Welt noch ansteht; das Spiel läuft solange weiter. */
+    private void load(Path file) {
+        if (loading == null || !file.equals(loadingFile)) {
+            loadingFile = file;
+            loading = WRITER.submit(() -> new LocalTrail(file));
+        }
+        if (!loading.isDone()) return;
+        try {
+            local = loading.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException e) {
+            Features.failed(this, new IllegalStateException(e));
+        }
+        loading = null;
     }
 
     private static String dimension(Level level) {

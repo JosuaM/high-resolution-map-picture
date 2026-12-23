@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.36.0
+**Großes Update**
+
+- Die Karte bleibt beim Herauszoomen scharf. Grob wird sie erst, wenn sehr viel Land ins Bild passt.
+- Suche: Kopf neben dem Namen, Clan-Tag in seiner Farbe, und auch Spieler außerhalb der Karte, sobald der Kartenserver das anbietet.
+- „Teilen“ ist aufgeräumt: Geteilte Bereiche und Erklärungen klappen erst auf Klick auf.
+- Die gelben Meldungen beim Betreten eines Servers sind weg. Ob geteilt wird, zeigt der Punkt am Teilen-Knopf.
+- Knöpfe zeigen ihre neue Beschriftung sofort, und jeder Knopf klickt.
+- Der Name eines geteilten Gebiets bleibt im Bild, auch wenn nur eine seiner Kanten zu sehen ist.
+
 ## 0.35.0
 **Fehlerbehebung**
 

@@ -347,6 +347,7 @@ public final class TaskFeature implements Feature {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
         Tasks.Task task = taskAt(view, event.x(), event.y());
         if (task == null) return false;
+        GuiStyle.clickSound();
         selected = task.id();
         view.open("tasks");
         view.rebuild();

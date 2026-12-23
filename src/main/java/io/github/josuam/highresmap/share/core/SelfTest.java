@@ -38,6 +38,12 @@ public final class SelfTest {
     private static int failures;
 
     public static void main(String[] args) throws Exception {
+        PlayerHits hits = PlayerHits.parse("{\"treffer\":[{\"name\":\"Anna_1\",\"uuid\":null,\"clan\":{\"tag\":\"§cINSL\",\"farbe\":\"#55ff55\"},\"insel\":true,"
+                + "\"gespielt\":null,\"link\":\"http://x.example\"},{\"name\":\"bad name\"}],\"quelle\":\"ok\"}");
+        check(hits != null && hits.hits().size() == 1 && hits.sourceReached(), "the player search is read, odd names are left out");
+        check(hits != null && hits.hits().get(0).tag().equals("cINSL") && hits.hits().get(0).color() == 0xFF55FF55
+                && hits.hits().get(0).link().isEmpty() && hits.hits().get(0).uuid().isEmpty(), "tag, colour and only https links");
+        check(PlayerHits.parse("<html>") == null, "an answer that is none");
         line();
         discovery();
         part();

@@ -39,6 +39,8 @@ import net.minecraft.resources.Identifier;
  */
 final class MapTextures {
     private static final long MAX_PIXELS = 32L << 20;
+    /** Bei offener Karte mehr: die scharfen Kacheln weit herausgezoomt sollen beim Hin und Her da bleiben. */
+    private static final long MAX_PIXELS_OPEN = 48L << 20;
     /** Side of a detailed piece in blocks from 8 pixels per block on; see {@link #pieceBlocks}. */
     private static final int PIECE = 32;
     /** Computing threads: the tiles of a view no longer wait for each other. */
@@ -330,6 +332,7 @@ final class MapTextures {
     static Tex get(MapStore store, String dimension, int rx, int rz, int lod) {
         Key key = new Key(dimension, rx, rz, lod, 0);
         seen(key);
+        if (lod < 4 && !ENTRIES.containsKey(key)) peekCoarse(store, dimension, rx, rz);
         Entry e = ENTRIES.computeIfAbsent(key, k -> new Entry());
         e.lastUsed = ++clock;
         takeOver(e);
@@ -342,15 +345,47 @@ final class MapTextures {
         }
         if (e.id != null) return new Tex(e.id, e.size);
         // Nothing of this resolution yet: the same tile coarser or finer is far better than a gray square while zooming.
-        for (int other = 1; other <= 16; other <<= 2) {
-            if (other == lod) continue;
-            Entry f = ENTRIES.get(new Key(dimension, rx, rz, other, 0));
-            if (f != null && f.id != null) {
-                f.lastUsed = ++clock;
-                return new Tex(f.id, f.size);
-            }
+        // The nearest resolution first, the finer ones before the coarser ones.
+        for (int other = lod >> 1; other >= 1; other >>= 1) {
+            Tex tex = loaded(dimension, rx, rz, other);
+            if (tex != null) return tex;
+        }
+        for (int other = lod << 1; other <= 16; other <<= 1) {
+            Tex tex = loaded(dimension, rx, rz, other);
+            if (tex != null) return tex;
         }
         return null;
+    }
+
+    private static Tex loaded(String dimension, int rx, int rz, int lod) {
+        Entry f = ENTRIES.get(new Key(dimension, rx, rz, lod, 0));
+        if (f == null || f.id == null) return null;
+        f.lastUsed = ++clock;
+        return new Tex(f.id, f.size);
+    }
+
+    /**
+     * Holt das abgelegte Viertel-Bild der Kachel (vorab gezeichnet, siehe {@link #prebuild}), ohne zu rechnen: es steht da,
+     * bis das scharfe Bild fertig ist. Game thread.
+     */
+    private static void peekCoarse(MapStore store, String dimension, int rx, int rz) {
+        Key key = new Key(dimension, rx, rz, 4, 0);
+        if (ENTRIES.containsKey(key)) return;
+        Entry e = new Entry();
+        ENTRIES.put(key, e);
+        seen(key);
+        e.lastUsed = ++clock;
+        e.loading = true;
+        int gen = generation, size = Region.SIZE / 4;
+        Minecraft mc = Minecraft.getInstance();
+        queue(PEEK, () -> {
+            ImageCache.Held held = gen == generation ? ImageCache.load(store.imageFile(dimension, rx, rz, 4), size) : null;
+            UPLOADS.add(() -> {
+                e.loading = false;
+                // Stand -1: wird die Kachel in dieser Auflösung gebraucht, wird sie neu gezeichnet.
+                if (held != null) upload(mc, key, e, held.argb(), size, -1, gen, false);
+            });
+        });
     }
 
     /**
@@ -417,16 +452,18 @@ final class MapTextures {
         });
     }
 
-    /** Die beiden herausgezoomten Bilder einer Kachel, falls sie fehlen; {@code false}: nichts zu tun. */
+    /** Die herausgezoomten Bilder einer Kachel, falls sie fehlen; {@code false}: nichts zu tun. */
     private static boolean keepImages(MapStore store, String layer, int rx, int rz) {
-        if (Files.exists(store.imageFile(layer, rx, rz, 4)) && Files.exists(store.imageFile(layer, rx, rz, 16))) return false;
+        boolean all = true;
+        for (int lod = 2; lod <= 16; lod <<= 1) all &= Files.exists(store.imageFile(layer, rx, rz, lod));
+        if (all) return false;
         boolean lit = Settings.lightingOn();
         int strength = Settings.shadowStrength, length = Settings.shadowLength;
         Key key = new Key(layer, rx, rz, 4, 0);
         long stamp = imageStamp(store, key, lit, strength, length);
         Region region = stamp == 0 ? null : store.readRegion(layer, rx, rz);
         if (region == null) return false;
-        for (int lod = 4; lod <= 16; lod <<= 2) {
+        for (int lod = 2; lod <= 16; lod <<= 1) {
             int[] image = Overview.colors(region, store.palette, lod, lit ? new Overview.Shading(strength, length, null) : null);
             if (stamp != imageStamp(store, key, lit, strength, length)) break; // währenddessen neu geschrieben
             try {
@@ -772,14 +809,15 @@ final class MapTextures {
         long pixels = 0;
         for (Entry e : ENTRIES.values()) pixels += (long) e.size * e.size;
         Messung.texturen(pixels, ENTRIES.size());
-        if (pixels <= MAX_PIXELS && ENTRIES.size() <= 2048) return;
+        long most = viewOpen ? MAX_PIXELS_OPEN : MAX_PIXELS;
+        if (pixels <= most && ENTRIES.size() <= 2048) return;
         // Solange die Karte gezeichnet wird, bleibt, was die letzten Bilder nutzten. Geschlossen rückt kein Bild diese Marke
         // weiter: sie schützte dann jede unterwegs vorbereitete Kachel und die Texturen wüchsen endlos.
         long kept = viewOpen ? previousFrame : clock - KEPT_CLOSED;
         List<Map.Entry<Key, Entry>> list = new ArrayList<>(ENTRIES.entrySet());
         list.sort((a, b) -> Long.compare(a.getValue().lastUsed, b.getValue().lastUsed));
         for (var entry : list) {
-            if (pixels <= MAX_PIXELS * 3 / 4 && ENTRIES.size() <= 2048) break;
+            if (pixels <= most * 3 / 4 && ENTRIES.size() <= 2048) break;
             if (entry.getValue().loading || entry.getValue().lastUsed > kept) continue;
             pixels -= (long) entry.getValue().size * entry.getValue().size;
             release(mc, entry.getValue());

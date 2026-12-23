@@ -47,7 +47,7 @@ public final class Members {
 
     private static int ticks, connection, movedAt, sentAt, timeAt, againAt, toldTimeAt;
     private static long clock = -1;
-    private static boolean dead, noticed, sending;
+    private static boolean dead, sending;
     private static String movedIn = "";
     private static BlockPos movedTo;
 
@@ -166,7 +166,6 @@ public final class Members {
             sentAt = timeAt = ticks;
             TRAIL.connected(now);
             load(sender, null, true);
-            notice(mc, more);
         }
 
         if (now != 0 && loadAgainAt != 0 && System.currentTimeMillis() >= loadAgainAt) {
@@ -266,21 +265,6 @@ public final class Members {
         entry.addProperty("typ", type);
         entry.addProperty("clientZeit", Instant.now().truncatedTo(ChronoUnit.MILLIS).toString());
         return entry;
-    }
-
-    /** Once per visit of a Minecraft server: what this connection means. */
-    private static void notice(Minecraft mc, Sender.Welcome more) {
-        if (noticed || mc.player == null) return;
-        noticed = true;
-        List<String> keys = more.everywhere() ? List.of("shared", "history") : List.of("history");
-        for (String key : keys) {
-            mc.player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.notice." + key).withStyle(ChatFormatting.YELLOW));
-        }
-    }
-
-    /** A Minecraft server is joined: the notice is due again. */
-    static void joined() {
-        noticed = false;
     }
 
     /** Before the connection is closed on purpose: the rest of the history goes along. */

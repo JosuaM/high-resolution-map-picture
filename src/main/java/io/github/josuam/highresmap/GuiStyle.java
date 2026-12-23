@@ -18,6 +18,11 @@ public final class GuiStyle {
 
     private GuiStyle() {}
 
+    /** Der Klickton des Spiels, für alles, was wie ein Knopf wirkt. */
+    public static void clickSound() {
+        net.minecraft.client.gui.components.AbstractWidget.playButtonClickSound(net.minecraft.client.Minecraft.getInstance().getSoundManager());
+    }
+
     /** A normal button of the game. {@code active false} uses the disabled, darker sprite. */
     public static void button(GuiGraphicsExtractor g, int x, int y, int w, int h, boolean hovered, boolean active) {
         Identifier sprite = !active ? BUTTON_DISABLED : hovered ? BUTTON_HIGHLIGHTED : BUTTON;

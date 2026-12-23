@@ -29,7 +29,7 @@ public final class SharePanel extends PanelTab {
     private SidePanel panel;
     /** Whether the list of maps to look at is open under its button. */
     private boolean mapPickOpen;
-    private boolean explained;
+    private boolean explained, areasOpen;
     private String line = "";
     private Component problem;
 
@@ -56,9 +56,10 @@ public final class SharePanel extends PanelTab {
     @Override
     public void build(SidePanel panel) {
         this.panel = panel;
-        panel.paragraph(() -> (problem != null ? problem : ShareClient.status()).getString(), () -> problem != null ? BAD : ShareClient.working() ? GOOD : 0xFFE0D0A0, 5);
-        Maps.Entry active = ShareClient.activeMap();
-        if (active != null) panel.note(SidePanel.text("high_resolution_map_picture.panel.map", active.name()));
+        // Nur so hoch wie nötig: eine kurze Lage braucht keine drei Zeilen.
+        int lines = panel.wrap((problem != null ? problem : ShareClient.status()).getString(), INNER).size();
+        panel.paragraph(() -> (problem != null ? problem : ShareClient.status()).getString(), () -> problem != null ? BAD : ShareClient.working() ? GOOD : 0xFFE0D0A0,
+                Math.max(2, Math.min(3, lines)));
         List<Maps.Entry> maps = ShareClient.maps();
         if (maps.size() > 1) {
             String pick = ShareConfig.mapPick;
@@ -74,11 +75,8 @@ public final class SharePanel extends PanelTab {
             HighResMapClient.setView(false, false);
             panel.screen().onClose();
         }, "high_resolution_map_picture.panel.map_on_tip");
-        panel.toggle("mini", "high_resolution_map_picture.panel.mini", () -> Settings.mini, () -> {
-            HighResMapClient.setMini(!Settings.mini);
-            panel.rebuild();
-        }, "high_resolution_map_picture.panel.mini_tip");
-        if (Settings.mini) panel.note(SidePanel.text("high_resolution_map_picture.screen.mini"), 0xFFFFD060);
+        panel.toggle("mini", "high_resolution_map_picture.panel.mini", () -> Settings.mini,
+                () -> HighResMapClient.setMini(!Settings.mini), "high_resolution_map_picture.panel.mini_tip");
         if (Minecraft.getInstance().getCurrentServer() != null) {
             panel.toggle("own_world", "high_resolution_map_picture.panel.own_world", () -> HighResMapClient.worldKey().startsWith(Worlds.OTHER), () -> {
                 HighResMapClient.chooseWorld(!HighResMapClient.worldKey().startsWith(Worlds.OTHER));
@@ -87,9 +85,36 @@ public final class SharePanel extends PanelTab {
         }
         panel.gap(2);
         panel.divider();
-        panel.heading("high_resolution_map_picture.panel.server_areas");
-        liveAreas();
-        panel.divider();
+        // Ohne gespeicherte Zeile gehört das Feld nach vorn, sonst steckt es unter „Mehr“.
+        boolean saved = Line.parse(ShareConfig.line) != null;
+        if (!saved) connectionField();
+        panel.row("connect", PAD, INNER, ROW, (g, left, top, w, hovered) -> {
+            GuiStyle.button(g, left, top, w, ROW, hovered, true);
+            panel.label(g, ShareConfig.enabled ? "clear" : "share", SidePanel.text(ShareConfig.enabled ? "high_resolution_map_picture.share.on" : "high_resolution_map_picture.share.off"), left, top, w, WHITE);
+        }, at -> {
+            problem = ShareClient.share(!ShareConfig.enabled, line.isBlank() ? null : line);
+            if (problem == null && ShareConfig.enabled) line = "";
+        }, null);
+        panel.gap(ROW + GAP);
+        panel.halfToggle("position", "high_resolution_map_picture.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position), false);
+        panel.halfButton("tempo", null, SidePanel.text("high_resolution_map_picture.panel.tempo", SidePanel.text("high_resolution_map_picture.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null, true);
+        panel.gap(ROW + GAP);
+        panel.button("areas", areasOpen ? "less" : "more", "high_resolution_map_picture.panel.server_areas", () -> areasOpen = !areasOpen, null);
+        if (areasOpen) liveAreas();
+        panel.button("data", explained ? "less" : "more", "high_resolution_map_picture.panel.data", () -> explained = !explained, null);
+        if (explained) {
+            panel.note(SidePanel.text("high_resolution_map_picture.panel.share_hint"));
+            panel.note(SidePanel.text("high_resolution_map_picture.share.explain"));
+            if (saved) connectionField();
+            panel.confirmed("reset_share", "reset", "high_resolution_map_picture.panel.reset_share", () -> {
+                line = "";
+                HighResMapClient.reset();
+            });
+        }
+    }
+
+    /** Das Feld für die Zeile des Kartenservers. */
+    private void connectionField() {
         Line saved = Line.parse(ShareConfig.line);
         EditBox field = panel.box("high_resolution_map_picture.share.field", line, 512, panel.x(PAD), INNER, t -> line = t);
         ShareScreen.hideKey(field);
@@ -97,28 +122,6 @@ public final class SharePanel extends PanelTab {
                 : Component.translatable("high_resolution_map_picture.share.field.saved", saved.label()));
         panel.field(field);
         panel.gap(ROW + GAP);
-        panel.row("connect", PAD, INNER, ROW, (g, left, top, w, hovered) -> {
-            GuiStyle.button(g, left, top, w, ROW, hovered, true);
-            panel.label(g, ShareConfig.enabled ? "clear" : "share", SidePanel.text(ShareConfig.enabled ? "high_resolution_map_picture.share.on" : "high_resolution_map_picture.share.off"), left, top, w, WHITE);
-        }, at -> {
-            problem = ShareClient.share(!ShareConfig.enabled, line.isBlank() ? null : line);
-            if (problem == null && ShareConfig.enabled) line = "";
-            panel.rebuild();
-        }, null);
-        panel.gap(ROW + GAP);
-        panel.halfToggle("position", "high_resolution_map_picture.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position), false);
-        panel.halfButton("tempo", null, SidePanel.text("high_resolution_map_picture.panel.tempo", SidePanel.text("high_resolution_map_picture.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null, true);
-        panel.gap(ROW + GAP);
-        panel.note(SidePanel.text("high_resolution_map_picture.panel.share_hint"));
-        panel.button("data", explained ? "less" : "more", "high_resolution_map_picture.panel.data", () -> {
-            explained = !explained;
-            panel.rebuild();
-        }, null);
-        if (explained) panel.note(SidePanel.text("high_resolution_map_picture.share.explain"));
-        panel.confirmed("reset_share", "reset", "high_resolution_map_picture.panel.reset_share", () -> {
-            line = "";
-            HighResMapClient.reset();
-        });
     }
 
     /** The areas the map server has given for this world. Clicking one centres the map on it. */

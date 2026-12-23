@@ -338,6 +338,7 @@ public final class Waypoints implements Feature {
         String dimension = Points.dimensionOf(view.layer());
         moving = null;
         if (point == null || dimension == null) return false;
+        GuiStyle.clickSound();
         Points.Pos old = point.at(dimension);
         Points.Pos pos = new Points.Pos((int) Math.floor(view.blockX(event.x())), old == null ? null : old.y(), (int) Math.floor(view.blockZ(event.y())));
         send(Points.change("waypoint", point.id(), point.rev(), Points.moved(point, dimension, pos)), null);

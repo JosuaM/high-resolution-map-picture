@@ -225,7 +225,6 @@ public final class ShareClient {
             if (joined == handler.getConnection()) return;
             joined = handler.getConnection();
             release = null;
-            Members.joined();
             freshWorlds.clear();
             askAt = 0;
             joinDeadline = Settings.enabled && ShareConfig.enabled ? System.nanoTime() + TimeUnit.SECONDS.toNanos(20) : 0;

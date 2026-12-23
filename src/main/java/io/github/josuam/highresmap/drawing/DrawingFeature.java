@@ -265,6 +265,7 @@ public final class DrawingFeature implements Feature {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
         int swatch = swatch(event.x(), event.y());
         if (swatch >= 0) {
+            GuiStyle.clickSound();
             color = swatch;
             palette = false;
             if (tool == Tool.ERASER) tool = Tool.PEN;
@@ -272,6 +273,7 @@ public final class DrawingFeature implements Feature {
         }
         int button = button(event.x(), event.y());
         if (button >= 0) {
+            GuiStyle.clickSound();
             press(button);
             return true;
         }

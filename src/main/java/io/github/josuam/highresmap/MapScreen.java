@@ -412,7 +412,7 @@ public final class MapScreen extends CompatScreen implements MapView {
         MapTextures.pump(1_000_000L);
         double pixels = zoom * Minecraft.getInstance().getWindow().getGuiScale();
         g.enableScissor(0, 0, width, height);
-        int lod = zoom >= 0.35 ? 1 : zoom >= 0.08 ? 4 : 16;
+        int lod = tileLod(pixels);
         double left = screenToBlockX(0), right = screenToBlockX(width);
         double topEdge = screenToBlockZ(0), bottomEdge = screenToBlockZ(height);
         List<int[]> shown = new ArrayList<>();
@@ -442,6 +442,10 @@ public final class MapScreen extends CompatScreen implements MapView {
                 continue;
             }
             Compat.blit(g, tex.id(), sx0, sz0, sx1 - sx0, sz1 - sz0, tex.size(), tex.size());
+            // Nur ein gröberes Ersatzbild da: das Bild der Webseite ist schärfer und kommt darüber, bis die Kachel fertig ist.
+            if (over != null && lod < 4 && tex.size() < MapTextures.OVERVIEW) {
+                Compat.blit(g, over, sx0, sz0, sx1 - sx0, sz1 - sz0, MapTextures.OVERVIEW, MapTextures.OVERVIEW);
+            }
         }
 
         coarse += drawPieces(g, store, dimension, left, right, topEdge, bottomEdge, pixels);
@@ -570,6 +574,19 @@ public final class MapScreen extends CompatScreen implements MapView {
         return missing;
     }
 
+    /** Ein Bildpunkt einer Kachel darf höchstens so viele Bildschirmpunkte breit sein; darüber sieht die Karte grob aus. */
+    private static final double COARSEST = 1.5;
+
+    /**
+     * Blöcke je Bildpunkt einer Kachel (1, 2, 4, 8 oder 16) bei {@code pixels} Bildschirmpunkten je Block. Gemessen am
+     * Bildschirm, nicht an der Oberflächengröße des Spiels: sonst ist das Bild bei großer Oberfläche viel gröber als nötig.
+     */
+    static int tileLod(double pixels) {
+        int lod = 1;
+        while (lod < 16 && pixels * lod * 2 <= COARSEST) lod <<= 1;
+        return lod;
+    }
+
     private static double distance(double dx, double dz) {
         return dx * dx + dz * dz;
     }
@@ -615,8 +632,10 @@ public final class MapScreen extends CompatScreen implements MapView {
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40E090);
             if (!area.name().isEmpty() && sx1 - sx0 > font.width(area.name()) + 8 && sz1 - sz0 > 14) {
                 int w = font.width(area.name()) + 6;
-                g.fill(sx0 + 2, sz0 + 2, sx0 + 2 + w, sz0 + 13, 0xC0000000);
-                g.text(font, area.name(), sx0 + 5, sz0 + 4, 0xFF80E090);
+                // Liegt die Ecke außerhalb des Bildes, rückt der Name an den sichtbaren Rand: eine einzelne grüne Linie erklärt sich so selbst.
+                int x = Math.max(sx0 + 2, Math.min(sx1 - w - 2, 4)), y = Math.max(sz0 + 2, Math.min(sz1 - 13, 34));
+                g.fill(x, y, x + w, y + 11, 0xC0000000);
+                g.text(font, area.name(), x + 3, y + 2, 0xFF80E090);
             }
         }
     }

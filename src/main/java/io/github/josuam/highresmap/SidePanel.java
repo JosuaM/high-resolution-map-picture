@@ -267,7 +267,7 @@ public final class SidePanel {
     public void halfToggle(String id, String key, BooleanSupplier on, Runnable action, boolean right) {
         content.add(new Element(id, x(right ? PAD + INNER / 2 + 2 : PAD), y, INNER / 2 - 2, ROW, (g, lx, top, ww, hovered) -> {
             GuiStyle.button(g, lx, top, ww, ROW, hovered, true);
-            center(g, font.plainSubstrByWidth(text(key), ww - 28), lx, top + 6, ww, WHITE);
+            center(g, font.plainSubstrByWidth(text(key), ww - 28), lx, top + 6, ww - 24, WHITE);
             boolean is = on.getAsBoolean();
             int sx = lx + ww - 22;
             g.fill(sx, top + 6, sx + 14, top + 14, is ? 0xFF3FA43F : 0xFF303030);
@@ -428,11 +428,20 @@ public final class SidePanel {
                 // In the game log, so that "nothing happens when I click" can be looked up.
                 HighResMapClient.LOG.info("Map menu: {}", e.id());
                 AbstractWidget.playButtonClickSound(Minecraft.getInstance().getSoundManager());
-                e.press().accept((mouseX - e.x()) / e.w());
+                act(e, (mouseX - e.x()) / e.w());
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Die Beschriftungen stehen beim Aufbau fest: nach jedem Klick neu aufbauen, sonst zeigt der Knopf den alten Stand. Nicht
+     * beim Ziehen eines Reglers, und nicht, wenn der Klick den Schirm verlassen hat.
+     */
+    private void act(Element e, double at) {
+        e.press().accept(at);
+        if (!e.drag() && Minecraft.getInstance().gui.screen() == screen) screen.rebuild();
     }
 
     boolean drag(double mouseX) {
@@ -458,7 +467,7 @@ public final class SidePanel {
         for (List<Element> list : List.of(fixed, content)) {
             for (Element e : list) {
                 if (!e.id().equals(id) || e.press() == null) continue;
-                e.press().accept(at);
+                act(e, at);
                 return true;
             }
         }

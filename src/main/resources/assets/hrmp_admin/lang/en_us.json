@@ -95,6 +95,7 @@
   "hrmp_admin.search.clan": "Clan",
   "hrmp_admin.search.profile": "Profile",
   "hrmp_admin.search.looking": "Looking up …",
+  "hrmp_admin.search.further": "Search “%s” on NameMC",
   "hrmp_admin.search.lookup": "Look up “%s” at Mojang",
   "hrmp_admin.search.no_account": "No account “%s”",
   "hrmp_admin.search.profile_at": "%s: profile at %s"

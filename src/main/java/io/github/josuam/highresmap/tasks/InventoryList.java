@@ -125,6 +125,7 @@ public final class InventoryList {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return true;
         boolean wasArmed = armed.equals(t.id());
         armed = "";
+        GuiStyle.clickSound();
         if (over(event.x(), event.y(), x + 2, top, 13, 13)) {
             if (TaskFeature.member()) TaskFeature.check(t, () -> {}, InventoryList::say);
         } else if (over(event.x(), event.y(), x + 17, top + 12, w - 21, 11)) {

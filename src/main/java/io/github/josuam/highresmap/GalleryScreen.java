@@ -353,7 +353,10 @@ public final class GalleryScreen extends CompatScreen {
         if (!full && e.y() < TOP) return false;
         if (!full && !single && e.x() < LIST_WIDTH) {
             int index = scroll + (int) (e.y() - TOP) / ROW;
-            if (index >= 0 && index < images.size()) open(index);
+            if (index >= 0 && index < images.size()) {
+                GuiStyle.clickSound();
+                open(index);
+            }
             return true;
         }
         if (doubleClick) { fitted = false; return true; } // double click: the whole picture again

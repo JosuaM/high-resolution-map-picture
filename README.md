@@ -24,6 +24,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - In the map: drag with the left mouse button to move, scroll to zoom (close up you see the block textures), drag with the right mouse button to select a rectangle.
 - The icons at the top right open a panel: **sharing** (connect, share, position, live areas, mini mode), **picture** (resolution, shadows, render, gallery, saved rectangles, gaps) and **settings** (lighting, layers, height slice, joining a server at start). Everything can be done there; the commands are optional.
 - A **right click** without dragging opens a small menu (copy coordinates).
+- **Waypoints of the map** (while sharing is on): a tab and markers on the map, `/map waypoints <set>` copies a set into Xaero's Minimap if you have it, `/map coords` lists positions to copy. Your own Xaero waypoints are never overwritten and what you delete stays deleted. The team of a map creates and edits them on the map.
 - **Mini mode** for weak computers: no own map, no shared map, no lighting; position, block changes and chat notices keep running. Gaps from that time are not filled in later.
 - With **Mod Menu** installed, its button opens sharing, settings and help without a world.
 - **Lighting** (on by default, switch in the gear panel): height steps, pits and tree crowns stand out with soft shadows, in the game map and in rendered pictures.

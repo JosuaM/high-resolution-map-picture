@@ -24,6 +24,11 @@ public final class MapObjects {
         return revision;
     }
 
+    /** Whether everything has been loaded: only then does a missing object mean that it is gone. */
+    public synchronized boolean complete() {
+        return change >= 0;
+    }
+
     public synchronized void clear() {
         all.clear();
         change = -1;

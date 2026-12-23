@@ -12,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.util.Util;
 
 /**
  * The {@code /map team} commands: what the owner and the team of a map may do from inside the game. The commands go over
@@ -23,7 +24,42 @@ public final class Manage {
 
     private Manage() {}
 
-    private static JsonObject cmd(String was) {
+    /** A command for the management panel; {@code null} while this player may not manage the map. */
+    public static CompletableFuture<JsonObject> ask(JsonObject command) {
+        return ShareClient.manage(command);
+    }
+
+    /**
+     * The UUID (without dashes) Mojang has for this name, {@code null} if it has none. Asked through the game's sign-in, never
+     * through the Minecraft server.
+     */
+    public static CompletableFuture<String> uuidOf(String name) {
+        return CompletableFuture.supplyAsync(() -> Minecraft.getInstance().services().profileResolver().fetchByName(name)
+                .map(profile -> profile.id().toString().replace("-", "")).orElse(null), Util.ioPool());
+    }
+
+    /** {@code /map team member add|remove}. */
+    public static void member(String player, boolean add) {
+        named(add ? "mitglied" : "mitglied_weg", player, null, add ? "hrmp_admin.done.member_added" : "hrmp_admin.done.member_removed");
+    }
+
+    /** {@code /map team helper add|remove}. */
+    public static void helper(String player, boolean add) {
+        named("helfer", player, add, add ? "hrmp_admin.done.helper_added" : "hrmp_admin.done.helper_removed");
+    }
+
+    /** A new member or helper may never have sent anything: the UUID goes along, so that the map server need not guess. */
+    private static void named(String was, String player, Boolean on, String done) {
+        uuidOf(player).whenComplete((uuid, error) -> Minecraft.getInstance().execute(() -> {
+            JsonObject c = cmd(was);
+            c.addProperty("name", player);
+            if (uuid != null) c.addProperty("uuid", uuid);
+            if (on != null) c.addProperty("an", on);
+            send(c, done);
+        }));
+    }
+
+    public static JsonObject cmd(String was) {
         JsonObject command = new JsonObject();
         command.addProperty("was", was);
         return command;
@@ -85,6 +121,7 @@ public final class Manage {
     public static void unhide(int id) {
         JsonObject c = cmd("einblenden");
         c.addProperty("id", id);
+        c.addProperty("gebiet", id);
         send(c, "shown");
     }
 
@@ -168,7 +205,7 @@ public final class Manage {
                 stand(answer);
                 return;
             }
-            ShareClient.say(Component.translatable(T + done).withStyle(ChatFormatting.GREEN));
+            ShareClient.say(Component.translatable(done.startsWith("hrmp_") ? done : T + done).withStyle(ChatFormatting.GREEN));
         }));
     }
 

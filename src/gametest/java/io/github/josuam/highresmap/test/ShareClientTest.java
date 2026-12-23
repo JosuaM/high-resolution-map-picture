@@ -56,7 +56,9 @@ public class ShareClientTest implements FabricClientGameTest {
         }
         String file = System.getProperty("hrmp.lineFile");
         if (file != null && System.getProperty("hrmp.e2e") != null) {
-            E2eScene.run(ctx, Path.of(file));
+            if (System.getProperty("hrmp.waypoints") != null) WaypointScene.run(ctx, Path.of(file));
+            else if ("verwaltung".equals(System.getenv("HRMP_SZENE"))) VerwaltungScene.run(ctx, Path.of(file));
+            else E2eScene.run(ctx, Path.of(file));
             return;
         }
         String line;

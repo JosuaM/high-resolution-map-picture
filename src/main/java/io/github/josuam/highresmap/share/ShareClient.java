@@ -1004,6 +1004,17 @@ public final class ShareClient {
         }
     }
 
+    /** The people of the map, for members (see {@link Sender#people}); {@code null} while there is no connection. */
+    public static CompletableFuture<JsonObject> people() {
+        Sender s = sender;
+        return s == null ? null : s.people();
+    }
+
+    public static JsonObject playerSource() {
+        Sender s = sender;
+        return s == null ? null : s.playerSource();
+    }
+
     /** The right this player has on the shared map: "besitzer", "team" or {@code null}. */
     public static String rights() {
         return sender == null ? null : sender.rights();

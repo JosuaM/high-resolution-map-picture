@@ -11,12 +11,19 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.feature.Feature;
+import io.github.josuam.highresmap.feature.MapMenu;
+import io.github.josuam.highresmap.feature.MapPoint;
+import io.github.josuam.highresmap.feature.MapView;
+import io.github.josuam.highresmap.panel.AdminPanel;
+import io.github.josuam.highresmap.panel.SearchPanel;
 import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.Manage;
 import io.github.josuam.highresmap.share.ShareClient;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -32,6 +39,7 @@ public final class TeamCommands implements Feature {
 
     static void helpTopics(LiteralArgumentBuilder<FabricClientCommandSource> help) {
         help.then(hidden("team", TeamCommands::team).executes(ctx -> Commands.help("team")))
+                .then(hidden("admin", TeamCommands::team).executes(ctx -> Commands.help("team")))
                 .then(hidden("lobby", Diagnostics::adminAvailable).executes(ctx -> Commands.help("lobby")));
     }
 
@@ -42,9 +50,53 @@ public final class TeamCommands implements Feature {
     }
 
     @Override
+    public void help(MutableComponent text) {
+        text.append("\n").append(Component.translatable("hrmp_admin.help.player"));
+        if (ShareClient.rights() != null) text.append("\n").append(Component.translatable("hrmp_admin.help.team"));
+    }
+
+    /** After dragging a rectangle (or clicking into the selection): what the team can make of it. */
+    @Override
+    public void menu(MapMenu menu, MapPoint at, MapView view) {
+        int[] rect = at.selection();
+        if (rect == null || ShareClient.rights() == null) return;
+        menu.add("zone_lock", Component.translatable("hrmp_admin.menu.lock"), () -> {
+            AdminPanel.lockZone(rect);
+            view.open("admin");
+        });
+        menu.add("area_public", Component.translatable("hrmp_admin.menu.public"), () -> {
+            AdminPanel.publicArea(rect);
+            view.open("admin");
+        });
+        menu.danger("zone_delete", Component.translatable("hrmp_admin.menu.delete"), () -> {
+            AdminPanel.deleteZone(rect);
+            view.open("admin");
+        });
+    }
+
+    @Override
+    public void draw(GuiGraphicsExtractor g, MapView view, int mouseX, int mouseY) {
+        AdminPanel.outlines(g, view);
+    }
+
+    @Override
     public void commands(LiteralArgumentBuilder<FabricClientCommandSource> map) {
+        map.then(hidden("admin", () -> ShareClient.rights() != null).executes(ctx -> {
+            HighResMapClient.requestMap("admin");
+            return 1;
+        }));
+        map.then(player("player", "all", name -> {
+            SearchPanel.ask(name);
+            HighResMapClient.requestMap("search");
+        }));
         map.then(hidden("team", TeamCommands::team)
                         .executes(ctx -> { Manage.stand(); return 1; })
+                        .then(literal("member").executes(ctx -> Commands.help("team"))
+                                .then(player("add", "team", name -> Manage.member(name, true)))
+                                .then(player("remove", "team", name -> Manage.member(name, false))))
+                        .then(literal("helper").executes(ctx -> Commands.help("team"))
+                                .then(player("add", "team", name -> Manage.helper(name, true)))
+                                .then(player("remove", "team", name -> Manage.helper(name, false))))
                         .then(player("add", "team", Manage::add))
                         .then(player("remove", "team", Manage::remove))
                         .then(player("ban", "team", Manage::ban))
@@ -66,7 +118,7 @@ public final class TeamCommands implements Feature {
                         .then(literal("worlds").executes(ctx -> Commands.help("team"))
                                 .then(ClientCommands.argument("json", StringArgumentType.greedyString())
                                         .executes(ctx -> { Manage.worlds(StringArgumentType.getString(ctx, "json")); return 1; })))
-                        .then(other("team", "add", "remove", "ban", "unban", "revert", "hide", "unhide", "key", "discover", "lobby", "worlds")))
+                        .then(other("team", "member", "helper", "add", "remove", "ban", "unban", "revert", "hide", "unhide", "key", "discover", "lobby", "worlds")))
                 .then(hidden("lobby", Diagnostics::adminAvailable).executes(ctx -> Commands.help("lobby"))
                         .then(literal("set").executes(ctx -> { Diagnostics.setLobby(null); return 1; })
                                 .then(ClientCommands.argument("map", StringArgumentType.word()).executes(ctx -> {

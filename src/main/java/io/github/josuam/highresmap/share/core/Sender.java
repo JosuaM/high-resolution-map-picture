@@ -155,12 +155,15 @@ public final class Sender implements AutoCloseable {
     private volatile int refused;
     private int connections;
     private final LinkedBlockingQueue<String> toTell = new LinkedBlockingQueue<>();
+    /** Where profiles of players are linked, as the map server said it ({@code {name, profil}}), or {@code null}. */
+    private volatile JsonObject playerSource;
     /** "besitzer" or "team" while the map server lets this player manage the map, otherwise {@code null}. */
     private volatile String rights;
     /** Management commands on their way, and the ones the map server still has to answer (by their id). */
     private final LinkedBlockingQueue<String> toManage = new LinkedBlockingQueue<>();
     private final Map<Integer, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
-    private final AtomicInteger manageIds = new AtomicInteger();
+    /** Far above the numbers a command carries as its own {@code id} (see {@link #manage}), so that the two never meet. */
+    private final AtomicInteger manageIds = new AtomicInteger(1_000_000_000);
     private final Pace pace = new Pace();
     private State last;
     /** When the current outage began; {@code -1} while the last try worked. */
@@ -274,6 +277,25 @@ public final class Sender implements AutoCloseable {
         return answer.orTimeout(20, TimeUnit.SECONDS);
     }
 
+    /** The people of the map (for members): {@code {ok, personen}}. Without protocol 4 it completes at once with {@code {ok:false}}. */
+    public CompletableFuture<JsonObject> people() {
+        if (extended == 0) {
+            JsonObject no = new JsonObject();
+            no.addProperty("ok", false);
+            return CompletableFuture.completedFuture(no);
+        }
+        int id = objectIds.incrementAndGet();
+        CompletableFuture<JsonObject> answer = new CompletableFuture<>();
+        asked.put(id, answer);
+        toSay.add("{\"personen\":{\"id\":" + id + "}}");
+        answer.whenComplete((r, e) -> asked.remove(id));
+        return answer.orTimeout(20, TimeUnit.SECONDS);
+    }
+
+    public JsonObject playerSource() {
+        return playerSource;
+    }
+
     private static String objectMessage(int id, JsonObject request) {
         JsonObject inner = request.deepCopy();
         inner.addProperty("id", id);
@@ -312,7 +334,8 @@ public final class Sender implements AutoCloseable {
             refused.addProperty("fehler", "kein Recht");
             return CompletableFuture.completedFuture(refused);
         }
-        int id = manageIds.incrementAndGet();
+        // "einblenden" names the area to show again in "id", which the map server also answers with: it must not be overwritten.
+        int id = command.has("id") ? command.get("id").getAsInt() : manageIds.incrementAndGet();
         CompletableFuture<JsonObject> answer = new CompletableFuture<>();
         pending.put(id, answer);
         command.addProperty("id", id);
@@ -452,6 +475,8 @@ public final class Sender implements AutoCloseable {
             toTell.clear();
             JsonElement compares = welcome.get("abgleich");
             if (compares != null && compares.isJsonPrimitive() && compares.getAsBoolean()) syncing = ++connections;
+            JsonElement source = welcome.get("spielerquelle");
+            playerSource = source != null && source.isJsonObject() ? source.getAsJsonObject() : null;
             JsonElement right = welcome.get("verwalten");
             if (right != null && right.isJsonPrimitive() && right.getAsString().matches("besitzer|team")) rights = right.getAsString();
             listener.rights(rights);
@@ -538,7 +563,12 @@ public final class Sender implements AutoCloseable {
                     token = token(answer.getAsJsonObject("mitglieder"));
                     continue;
                 }
-                if (answer.has("personenAntwort")) continue;
+                if (answer.has("personenAntwort")) {
+                    JsonObject a = answer.getAsJsonObject("personenAntwort");
+                    CompletableFuture<JsonObject> waiting = a.has("id") && !a.get("id").isJsonNull() ? asked.remove(a.get("id").getAsInt()) : null;
+                    if (waiting != null) waiting.complete(a);
+                    continue;
+                }
                 if (answer.has("abgleich")) {
                     if (answer.get("abgleich").isJsonObject()) listener.sync(answer.getAsJsonObject("abgleich"));
                     continue;

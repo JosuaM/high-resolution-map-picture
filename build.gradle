@@ -87,6 +87,10 @@ if (findProperty('mapShareLine')) {
 if (hasProperty('e2e')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.e2e', 'true' }
 }
+// -Pe2e -Pwaypoints together with -PmapShareLine: the waypoints against that server instead (test/WaypointScene).
+if (hasProperty('waypoints')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.waypoints', 'true' }
+}
 
 // The game test plays in singleplayer, which the mod otherwise never shares.
 tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.test', 'true' }

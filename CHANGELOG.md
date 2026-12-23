@@ -1,5 +1,17 @@
 # Änderungen
 
+## 0.29.0
+**Großes Update**
+
+- Wegpunkte der Karte (mit Teilen an): Reiter „Wegpunkte“ und Marker auf der Karte. Rechtsklick auf einen Marker: in Xaero übernehmen oder Koordinaten kopieren.
+- `/map waypoints <Set>` holt ein Set in Xaeros Minimap, `/map coords` zeigt die Stellen zum Kopieren. Deine eigenen Xaero-Wegpunkte werden nie überschrieben, und was du löschst, bleibt gelöscht.
+- Team: auf der Karte „Wegpunkt hier“, Punkte bearbeiten, verschieben, Nether entkoppeln, löschen.
+- Suche nach Spielern und Wegpunkten, `/map player <Name>` mit Profil-Link.
+- Team: Verwaltung in der Karte (`/map admin`) und `/map team member|helper add|remove <Spieler>`. Rechteck aufziehen: Sperrzone, öffentliches Gebiet oder Löschzone anlegen.
+- Behoben: `/map team unhide` hob die falsche Zone auf.
+- Behoben: Im Mini-Modus wurde im Hintergrund weiter mit dem Kartenserver abgeglichen.
+- Der eigene Verlauf wird nur noch alle zwei Minuten gesendet.
+
 ## 0.28.0
 **Großes Update**
 

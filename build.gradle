@@ -95,6 +95,10 @@ if (hasProperty('m6')) {
 if (hasProperty('m8')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m8', 'true' }
 }
+// -Pe2e -Pm9: stored tiles of a map that only signed-in people may see (test/ClosedMapScene).
+if (hasProperty('m9')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m9', 'true' }
+}
 // -Pe2e -Pm5: mail, drawing, day and night and tickets against that server (test/PostScene).
 if (hasProperty('m5')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m5', 'true' }

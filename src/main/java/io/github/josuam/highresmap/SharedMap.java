@@ -616,7 +616,10 @@ public final class SharedMap {
                 }
                 if (version > 0) {
                     builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version,
-                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + open.epoch + "-" + version).toString(), true, null);
+                            map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + open.epoch + "-" + version).toString(), true,
+                            // Eine Karte nur für Angemeldete gibt ohne Ausweis nichts her. Er geht nur an den eigenen
+                            // Kartenserver (map.worlds(), ohne Weiterleitungen), eine offene Karte liest ihn nicht.
+                            member == null ? null : member.token());
                     complete &= builtFiles[i] != null;
                 }
             }

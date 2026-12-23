@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.34.0
+**Fehlerbehebung**
+
+- Karten nur für Angemeldete: Als Mitglied siehst du im Spiel jetzt auch die gespeicherte Gemeinschaftskarte, nicht nur, was gerade live kommt.
+
 ## 0.33.0
 **Großes Update**
 

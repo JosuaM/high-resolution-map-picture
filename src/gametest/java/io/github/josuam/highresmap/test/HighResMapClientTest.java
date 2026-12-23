@@ -33,6 +33,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
             FunktionenScene.run(ctx);
             return;
         }
+        if (System.getProperty("hrmp.notizen") != null) {
+            NotizScene.run(ctx);
+            return;
+        }
         if (System.getProperty("hrmp.zoom") != null) {
             ZoomScene.run(ctx);
             return;

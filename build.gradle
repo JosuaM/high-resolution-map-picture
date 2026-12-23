@@ -114,6 +114,10 @@ tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty
 if (hasProperty('optik')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.optik', 'true' }
 }
+// -Pnotizen: statt des normalen Tests Verfolgen, Namen beim Draufzeigen, Sprache, Trackpad-Zoom und Hilferuf (test/NotizScene).
+if (hasProperty('notizen')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.notizen', 'true' }
+}
 // -Pzoom: statt des normalen Tests die Bilder je Zoomstufe (test/ZoomScene).
 if (hasProperty('zoom')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.zoom', 'true' }

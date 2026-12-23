@@ -92,7 +92,7 @@ public final class MapStore {
         try (Stream<Path> folders = Files.list(root)) {
             for (Path p : (Iterable<Path>) folders::iterator) {
                 String name = p.getFileName().toString();
-                if (Files.isDirectory(p) && !name.equals("textures") && !regions(name).isEmpty()) result.add(name);
+                if (Files.isDirectory(p) && !name.equals("textures") && !name.equals("images") && !regions(name).isEmpty()) result.add(name);
             }
         } catch (IOException ignored) {
             // Folder not readable: only what is in memory.

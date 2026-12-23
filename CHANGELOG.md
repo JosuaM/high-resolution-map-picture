@@ -1,5 +1,18 @@
 # Änderungen
 
+## 0.38.0
+**Großes Update**
+
+- Klick auf einen Kopf: Die Karte folgt dieser Person, bis du sie wieder ziehst.
+- Köpfe und Marker sind kleiner; Namen erscheinen, wenn du mit der Maus darauf zeigst.
+- Stirbst du, während du 10 Sekunden nichts bewegt hast, ruft die Mod nach 20 Sekunden die Mitglieder um Hilfe. Bewegen bricht ab.
+- Rechtsklick auf die Karte: Koordinaten an ein Mitglied schicken.
+- Im Nether wechselt die Karte je nach deiner Höhe zwischen Netherdecke und darunter. Deine aktuelle Ebene ist mit „(Aktuell)“ markiert.
+- Die Karte öffnet sich immer bei dir.
+- Neu in den Einstellungen: Sprache der Mod und „Zuletzt gesehen“ (von Haus aus aus).
+- Zoomen mit zwei Fingern auf dem Touchpad.
+- Behoben: Kacheln verschieben sich beim Bewegen nicht mehr, kein Raster mehr auf großen gleichen Flächen, kein doppelter Gebietsrahmen, Nether lädt nach dem Wechsel richtig, Wegpunkte speichern (Fehler stehen jetzt im Fenster).
+
 ## 0.37.0
 **Großes Update**
 

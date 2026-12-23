@@ -24,6 +24,7 @@ public final class SelfTest {
         autoJoin();
         io.github.josuam.highresmap.waypoints.WaypointsSelfTest.run();
         io.github.josuam.highresmap.report.ReportSelfTest.run();
+        io.github.josuam.highresmap.inbox.InboxSelfTest.run();
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();

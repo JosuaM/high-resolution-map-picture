@@ -1,3 +1,12 @@
 {
-  "hrmp_drawing.title": "Zeichnen"
+  "hrmp_drawing.title": "Zeichnen",
+  "hrmp_drawing.start": "Zeichnen",
+  "hrmp_drawing.close": "Fertig",
+  "hrmp_drawing.pen": "Stift",
+  "hrmp_drawing.line": "Linie",
+  "hrmp_drawing.rect": "Rechteck",
+  "hrmp_drawing.eraser": "Radierer",
+  "hrmp_drawing.color": "Farbe",
+  "hrmp_drawing.show": "Zeichnungen zeigen",
+  "hrmp_drawing.hide": "Zeichnungen ausblenden"
 }

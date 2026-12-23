@@ -95,6 +95,12 @@ public final class Members {
         return more == null ? null : more.role();
     }
 
+    /** Whether this player may give out tasks and write without the hourly limit (helpers, team, owner). */
+    public static boolean helper() {
+        Sender.Welcome more = welcome;
+        return more != null && more.helper();
+    }
+
     /** The number of this world on the map server, {@code null} without protocol 4 or if the map has none. */
     public static Integer world() {
         Sender.Welcome more = welcome;

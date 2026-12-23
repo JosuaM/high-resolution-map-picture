@@ -87,6 +87,10 @@ if (findProperty('mapShareLine')) {
 if (hasProperty('e2e')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.e2e', 'true' }
 }
+// -Pe2e -Pm5: mail, drawing, day and night and tickets against that server (test/PostScene).
+if (hasProperty('m5')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m5', 'true' }
+}
 // -Pe2e -Pwaypoints together with -PmapShareLine: the waypoints against that server instead (test/WaypointScene).
 if (hasProperty('waypoints')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.waypoints', 'true' }

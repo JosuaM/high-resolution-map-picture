@@ -55,7 +55,7 @@ public final class Sender implements AutoCloseable {
      * @param world the number of the world on the map server, {@code null} if the map has none
      * @param unread unread messages in the mailbox
      */
-    public record Welcome(boolean everywhere, JsonArray zones, Integer world, String role, int unread) {}
+    public record Welcome(boolean everywhere, JsonArray zones, Integer world, String role, boolean helper, int unread) {}
 
     /** The key for the members' channel of the map server, valid until {@code until} (milliseconds). */
     public record Token(String token, long until) {}
@@ -628,6 +628,7 @@ public final class Sender implements AutoCloseable {
             return new Welcome(welcome.has("geschuetzteErkundung") && welcome.get("geschuetzteErkundung").getAsBoolean(),
                     welcome.has("sperrzonen") ? welcome.getAsJsonArray("sperrzonen") : new JsonArray(),
                     world == null || world.isJsonNull() ? null : world.getAsInt(), text(welcome, "rolle"),
+                    welcome.has("helfer") && welcome.get("helfer").getAsBoolean(),
                     box != null && box.isJsonObject() ? box.getAsJsonObject().get("ungelesen").getAsInt() : 0);
         } catch (RuntimeException e) {
             return null;

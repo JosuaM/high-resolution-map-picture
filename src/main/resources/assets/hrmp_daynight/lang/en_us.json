@@ -1,3 +1,6 @@
 {
-  "hrmp_daynight.title": "Day and night"
+  "hrmp_daynight.title": "Day and night",
+  "hrmp_daynight.show": "Show day and night",
+  "hrmp_daynight.day": "Day, %s",
+  "hrmp_daynight.night": "Night, %s"
 }

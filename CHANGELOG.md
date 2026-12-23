@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.31.0
+**Großes Update**
+
+- Postfach für Mitglieder: Nachrichten lesen und schreiben in der Karte, `/map mail` öffnet es. Beim Verbinden meldet der Chat neue Nachrichten. Absender lassen sich stummschalten. Nachrichten sind nicht privat: Das Team der Karte kann sie sehen, und nach 2 Tagen ungelesen gehen sie auf Discord weiter.
+- Zeichnen auf der Karte: Stift, Linie, Rechteck in Farben, für alle Mitglieder sichtbar. Eigene Striche löschst du mit dem Radierer, das Team alle. Ausblenden geht auch.
+- Tag und Nacht: kleines Symbol unten rechts mit der Uhrzeit (abschaltbar in den Einstellungen).
+- Team: Neue Tickets aus Discord erscheinen im Chat, auch beim nächsten Verbinden.
+
 ## 0.30.0
 **Großes Update**
 

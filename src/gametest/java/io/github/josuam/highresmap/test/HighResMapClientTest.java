@@ -298,6 +298,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
         // Erst nach dem Schreiben der Messwerte: diese Prüfungen belasten die Mod und würden die Zahlen verfälschen.
         checkRobustness(ctx);
         GeruestScene.run(ctx);
+        MeldungScene.run(ctx);
     }
 
     /** Fälle, die einmal schiefgingen, in einer eigenen Welt. */

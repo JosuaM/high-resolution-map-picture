@@ -140,7 +140,7 @@ public final class SharedMap {
     /** Nur für den Spieltest: ein Übersichtsbild ohne Verbindung zum Kartenserver. */
     private static volatile Path overviewForTest;
 
-    static List<Player> players() {
+    public static List<Player> players() {
         Session s = session;
         if (s != null) return s.players;
         List<Player> test = playersForTest;

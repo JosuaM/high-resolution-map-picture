@@ -23,6 +23,7 @@ public final class SelfTest {
         changelog();
         autoJoin();
         io.github.josuam.highresmap.waypoints.WaypointsSelfTest.run();
+        io.github.josuam.highresmap.report.ReportSelfTest.run();
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();

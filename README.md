@@ -12,7 +12,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - **Only after you click such an offer**, the mod proves your Minecraft account to the map server with Mojang's player certificate and receives a personal connection line if the server confirms that you are a member.
 - **While sharing is on**, only on the server and in the worlds the owner of the map allowed: block name, height and biome colour of what you see from above (never pictures), your Minecraft name and UUID. Inside the map's public areas this is visible to everyone. **What you explore outside them is shared too, always**, if the map offers it: only signed-in members of the map can see it. From lock zones of the map nothing is read or sent. Your position is shown on the map too (outside the public areas to members only); the mod warns you once, and `/map position off` switches that off. With the position, the client-side AFK state is shown: after three minutes without input or head movement the mod sends only that one true/false state, never which keys or buttons were used.
 - **History, death points, game time** (maps that offer it): the mod reports your own placed and broken blocks, coarse movement (at most one point every 15 seconds, only while your position is shown), where you died, and the time of day of the world. You and the team of the map can read your history; death points are on the map for members. The mod says this in chat when it connects.
-- **Only if you choose to report an issue:** The Insel map server receives technical diagnostics (versions, status codes, and counters), not your chat, game logs, name, position or credentials in the report.
+- **Only if you choose to report an issue:** `/map report` first shows everything that would be sent, and nothing is sent until you press Send: versions and status, your player name, your mod list, system and graphics information, the settings of this mod, your note and the end of your game log. Chat lines, keys, tokens, IP addresses, e-mail addresses and user folders are removed beforehand. What your game wrote into the log besides that (for example server names or other player names) can still be in it. The Insel map server keeps reports for seven days; only the owner and team of the map and the developer read them.
 - **While the map in the game is enabled** and a line is set, it loads the map's data like a browser would (from the map server and its website), also in the background so that the area around you is current when you open the map. There is a fixed limit of requests per day.
 - The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
 - The mod is observational only: it never moves the player, clicks, changes the inventory or otherwise plays for you, and it sends no gameplay packets to the Minecraft server.
@@ -29,6 +29,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - With **Mod Menu** installed, its button opens sharing, settings and help without a world.
 - **Lighting** (on by default, switch in the gear panel): height steps, pits and tree crowns stand out with soft shadows, in the game map and in rendered pictures.
 - Other players and you are shown with their heads.
+- **Xaero friends:** if Xaero's Minimap or World Map receives shared friends from a server, the map shows them too. These positions stay on your computer; nothing extra is sent to the Minecraft server.
 - **view** switches between the Nether roof and what is below it, and in other dimensions between the surface and a slice between two heights. Top and bottom are set with sliders. Slices are only recorded in your own map while chunks are loaded; nothing about them is shared.
 - "Render image" saves the rectangle as a PNG (default 128 pixels per block) with a `.json` file of the same name. With the shared map it includes what others have built.
 - **Gallery**: all rendered images in one list, with information, zoom and full screen.
@@ -49,7 +50,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map position on`/`off` | whether others see where you are (members see it everywhere) |
 | `/map world` | the world ID the map owner needs; `main`/`own` corrects rare lobby detection mistakes |
 | `/map version` | show the installed mod version and an available update |
-| `/map report` | send a diagnostic report to the Insel map server |
+| `/map report` | preview a diagnostic report and send it to the Insel map server |
 | `/map reset` | forget the line and start the mod afresh |
 
 Everything with rectangles, pictures, heights, gaps, layers and the network display is in the panel instead of commands. `/map team …` for managing a map is only suggested and run while the connected map server recognises you as its owner or a team member; `/map team discover on` allows members to find the current world automatically and `/map team discover off` stops that again. An incomplete or unknown command is answered by the mod with the matching help.

@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.30.0
+**Großes Update**
+
+- Fehlerbericht neu: `/map report` oder „Fehler melden“ zeigt erst alles, was gesendet wird, mit Feld für eine Notiz. Dabei sind jetzt Modliste und Log. Chatzeilen, Schlüssel, IP-Adressen und Benutzerordner werden vorher entfernt.
+- Xaero-Freunde: Schickt ein Server geteilte Freunde an Xaero, erscheinen sie auch auf unserer Karte (abschaltbar in den Einstellungen). Ihre Standorte bleiben auf deinem Rechner.
+
 ## 0.29.0
 **Großes Update**
 

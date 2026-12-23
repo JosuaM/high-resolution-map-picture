@@ -41,7 +41,8 @@ public final class Diagnostics {
         EVENTS.addLast(event);
     }
 
-    private static synchronized JsonObject reportData() {
+    /** Die Pflichtfelder des Fehlerberichts; das Übrige (Modliste, Log …) hängt {@code report/Report} an. */
+    public static synchronized JsonObject reportData() {
         JsonObject data = new JsonObject();
         data.addProperty("mod", version(HighResMapClient.MOD_ID));
         data.addProperty("minecraft", version("minecraft"));
@@ -61,28 +62,29 @@ public final class Diagnostics {
         return data;
     }
 
-    public static void report() {
-        report(Diagnostics::chat, false);
+    /** Warum gerade kein Bericht gesendet werden kann; {@code null}, wenn es geht. */
+    public static Component blocked() {
+        if (!official(Line.parse(ShareConfig.line))) return message("no_line", false);
+        if (sending || nextReport != 0 && System.nanoTime() < nextReport) return message("wait", false);
+        return null;
     }
 
-    public static void report(Consumer<Component> result, boolean showProgress) {
+    /** Sendet genau das Übergebene. Nur auf ausdrücklichen Knopfdruck; die Antwort kommt auf dem Spielthread. */
+    public static void send(JsonObject data, Consumer<Component> result, Runnable sent) {
+        Component problem = blocked();
+        if (problem != null) {
+            result.accept(problem);
+            return;
+        }
         Line line = Line.parse(ShareConfig.line);
-        if (!official(line)) {
-            result.accept(message("no_line", false));
-            return;
-        }
-        if (sending || nextReport != 0 && System.nanoTime() < nextReport) {
-            result.accept(message("wait", false));
-            return;
-        }
         sending = true;
-        if (showProgress) result.accept(Component.translatable(TEXT + "sending"));
+        result.accept(Component.translatable(TEXT + "sending"));
         Minecraft mc = Minecraft.getInstance();
-        var connection = mc.getConnection();
-        post(line, "fehlerbericht", line.key(), reportData()).thenAccept(status -> mc.execute(() -> {
+        post(line, "fehlerbericht", line.key(), data).thenAccept(status -> mc.execute(() -> {
             sending = false;
             if (status == 201 || status == 429) nextReport = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-            if (mc.getConnection() == connection) result.accept(switch (status) {
+            if (status == 201) sent.run();
+            result.accept(switch (status) {
                 case 201 -> message("sent", true);
                 case 401 -> message("no_line", false);
                 case 429 -> message("wait", false);
@@ -151,7 +153,7 @@ public final class Diagnostics {
         return Component.translatable(TEXT + name).withStyle(success ? ChatFormatting.GREEN : ChatFormatting.RED);
     }
 
-    private static void chat(Component message) {
+    public static void chat(Component message) {
         var player = Minecraft.getInstance().player;
         if (player != null) player.sendSystemMessage(Component.translatable("high_resolution_map_picture.share.chat", message));
     }

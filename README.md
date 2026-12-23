@@ -22,7 +22,10 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 
 - Press **K** (rebindable) or type `/map`. The first time it asks whether to switch the map on. Without it the mod only shares.
 - In the map: drag with the left mouse button to move, scroll to zoom (close up you see the block textures), drag with the right mouse button to select a rectangle.
-- The icons on the left open a panel: **picture** (resolution, shadows, render, gallery), **areas** (saved rectangles, gaps, heights), **view** (which layer and dimension is shown), **live areas** (the shared map of the website: connect, share, position, which map). The gear at the bottom holds the settings. Everything can be done there; the commands are optional.
+- The icons at the top right open a panel: **sharing** (connect, share, position, live areas, mini mode), **picture** (resolution, shadows, render, gallery, saved rectangles, gaps) and **settings** (lighting, layers, height slice, joining a server at start). Everything can be done there; the commands are optional.
+- A **right click** without dragging opens a small menu (copy coordinates).
+- **Mini mode** for weak computers: no own map, no shared map, no lighting; position, block changes and chat notices keep running. Gaps from that time are not filled in later.
+- With **Mod Menu** installed, its button opens sharing, settings and help without a world.
 - **Lighting** (on by default, switch in the gear panel): height steps, pits and tree crowns stand out with soft shadows, in the game map and in rendered pictures.
 - Other players and you are shown with their heads.
 - **view** switches between the Nether roof and what is below it, and in other dimensions between the surface and a slice between two heights. Top and bottom are set with sliders. Slices are only recorded in your own map while chunks are loaded; nothing about them is shared.
@@ -40,6 +43,8 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map status` | whether sharing is running, and if not, why |
 | `/map maps` | list the reachable maps you can contribute to |
 | `/map maps refresh` | fetch the list of maps and their worlds again |
+| `/map mini [on/off]` | mini mode for weak computers |
+| `/map autojoin [server/off]` | join this server once when the game has started (off by default, can be cancelled, never after a kick or disconnect) |
 | `/map position on`/`off` | whether others see where you are (members see it everywhere) |
 | `/map world` | the world ID the map owner needs; `main`/`own` corrects rare lobby detection mistakes |
 | `/map version` | show the installed mod version and an available update |

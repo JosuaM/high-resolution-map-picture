@@ -21,6 +21,7 @@ public final class SelfTest {
         lighting();
         movement();
         changelog();
+        autoJoin();
         measures();
         savingDoesNotBlock(folder);
         edgeMarks();
@@ -637,5 +638,16 @@ public final class SelfTest {
         Path file = store.textureFile(name);
         Files.createDirectories(file.getParent());
         ImageIO.write(image, "png", file.toFile());
+    }
+
+    /** „Beim Start verbinden“: genau einmal, und nie nachdem schon eine Welt, ein Versuch oder eine Trennung da war. */
+    private static void autoJoin() {
+        AutoJoinRule rule = new AutoJoinRule();
+        if (rule.due(AutoJoinRule.Seen.OTHER) || rule.due(AutoJoinRule.Seen.OTHER)) throw new IllegalStateException("Joined while the game loads");
+        if (!rule.due(AutoJoinRule.Seen.TITLE)) throw new IllegalStateException("Not joined on the first title screen");
+        if (rule.due(AutoJoinRule.Seen.TITLE) || rule.due(AutoJoinRule.Seen.GAME) || rule.due(AutoJoinRule.Seen.TITLE)) throw new IllegalStateException("Joined twice");
+        rule = new AutoJoinRule();
+        if (rule.due(AutoJoinRule.Seen.GAME) || rule.due(AutoJoinRule.Seen.TITLE)) throw new IllegalStateException("Joined after a game or a kick");
+        System.out.println("  ok     join at start: once, never after a game or a disconnect");
     }
 }

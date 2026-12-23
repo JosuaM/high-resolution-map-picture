@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.28.0
+**Großes Update**
+
+- Rechtsklick auf die Karte (ohne Ziehen) öffnet ein kleines Menü: Koordinaten kopieren.
+- Mini-Modus für schwache Rechner (`/map mini` oder im Reiter „Teilen“): keine eigene Karte, keine Gemeinschaftskarte, keine Beleuchtung. Standort und Meldungen laufen weiter. Alte Lücken werden nicht nachgeholt.
+- Beim Spielstart verbinden (`/map autojoin` oder in den Einstellungen): einmal nach dem Start, abbrechbar, nie nach Trennung oder Kick. Von Haus aus aus.
+- Knopf im Mod Menu: Teilen, Einstellungen und Hilfe auch ohne Welt.
+- Die Symbole der Karte sitzen oben rechts: Teilen, Bild, Einstellungen.
+
 ## 0.27.0
 **Großes Update**
 

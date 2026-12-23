@@ -82,7 +82,7 @@ public final class GalleryScreen extends CompatScreen {
     }
 
     /** Draws the current state of an area in the background and shows it. */
-    static GalleryScreen current(Screen parent, String name, MapStore store, String layer, ImageRenderer.Request request, Path target) {
+    public static GalleryScreen current(Screen parent, String name, MapStore store, String layer, ImageRenderer.Request request, Path target) {
         GalleryScreen screen = new GalleryScreen(parent, true, name);
         screen.images = new ArrayList<>(List.of(target));
         screen.loading = true;

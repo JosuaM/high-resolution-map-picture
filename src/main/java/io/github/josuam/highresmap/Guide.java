@@ -17,7 +17,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * Your target area: which of its chunks have never been seen, how far the next one is, and markers for it in the world.
  */
-final class Guide {
+public final class Guide {
     /** The chunks of the target area; {@code missing} is indexed {@code (cz - cz1) * wide + (cx - cx1)}. */
     record Coverage(Settings.Preset area, int cx1, int cz1, int wide, int high, BitSet missing, int count, int[] nearest, List<int[]> near,
             List<int[]> walls, List<int[]> posts) {
@@ -54,7 +54,7 @@ final class Guide {
 
     static Coverage coverage() { return coverage; }
 
-    static void reset() { coverage = null; }
+    public static void reset() { coverage = null; }
 
     static Settings.Preset targetArea() {
         if (Settings.target.isEmpty()) return null;

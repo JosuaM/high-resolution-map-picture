@@ -13,6 +13,8 @@ version = isMain ? project.mod_version : "${project.mod_version}+mc${mc}"
 group = project.maven_group
 if (!isMain) layout.buildDirectory = file("build/mc${mc}")
 sourceSets.main.java.srcDir "src/mc${mc}/java"
+// Mod Menu wird nicht heruntergeladen: nur die zwei benutzten Schnittstellen zum Übersetzen, ohne sie in die JAR zu legen.
+sourceSets.main.java.srcDir "src/modmenu/java"
 
 base { archivesName = project.archives_base_name }
 
@@ -42,7 +44,20 @@ processResources {
     filesMatching('fabric.mod.json') { expand props }
     // Für /map changelog: die Änderungen reisen mit der Mod.
     from('CHANGELOG.md') { rename { 'changelog-high-resolution-map-picture.md' } }
+    // Das Logo steht nur dann in fabric.mod.json, wenn es die Datei gibt (quadratisch, mindestens 128 px).
+    def logo = 'assets/high_resolution_map_picture/icon.png'
+    def hasLogo = file("src/main/resources/${logo}").isFile()
+    inputs.property 'logo', hasLogo
+    doLast {
+        if (!hasLogo) return
+        def meta = new File(destinationDir, 'fabric.mod.json')
+        def json = new groovy.json.JsonSlurper().parse(meta, 'UTF-8')
+        json.icon = logo
+        meta.write(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json)), 'UTF-8')
+    }
 }
+
+tasks.withType(Jar).configureEach { exclude 'com/terraformersmc/**' }
 
 java {
     withSourcesJar()

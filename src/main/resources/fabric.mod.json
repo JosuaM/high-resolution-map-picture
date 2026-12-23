@@ -7,8 +7,11 @@
   "authors": ["JosuaM"],
   "license": "MIT",
   "environment": "client",
-  "entrypoints": { "client": ["io.github.josuam.highresmap.HighResMapClient"] },
-  "mixins": ["high_resolution_map_picture.mixins.json"],
+  "entrypoints": {
+    "client": ["io.github.josuam.highresmap.HighResMapClient"],
+    "modmenu": ["io.github.josuam.highresmap.modmenu.ModMenuEntry"]
+  },
+  "mixins": ["high_resolution_map_picture.mixins.json", "high_resolution_map_picture.tasks.mixins.json"],
   "breaks": { "community_map_share": "*" },
   "depends": {
     "fabricloader": ">=${loader}",

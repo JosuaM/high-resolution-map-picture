@@ -8,6 +8,9 @@ import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Worlds;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.commands.Commands;
+import io.github.josuam.highresmap.feature.Feature;
+import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.share.Activity;
 import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.ShareClient;
@@ -33,6 +36,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.network.chat.Component;
@@ -78,7 +82,7 @@ public final class HighResMapClient implements ClientModInitializer {
     public static volatile Component renderStatus = Component.empty();
     public static volatile boolean renderFailed;
     public static volatile Path lastExport;
-    static volatile boolean renderCancelled;
+    public static volatile boolean renderCancelled;
     @Override
     public void onInitializeClient() {
         PaletteBuilder.warmUp();
@@ -89,7 +93,7 @@ public final class HighResMapClient implements ClientModInitializer {
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.high_resolution_map_picture.open", InputConstants.KEY_K, category));
 
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
-            if (!prepare(Minecraft.getInstance(), level)) return;
+            if (!prepare(Minecraft.getInstance(), level) || Settings.mini) return;
             scanner.chunkLoaded(chunk.getPos());
         });
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
@@ -100,16 +104,23 @@ public final class HighResMapClient implements ClientModInitializer {
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> dispatcher.register(Commands.map()));
+        for (Feature feature : Features.all()) {
+            try {
+                feature.init();
+            } catch (RuntimeException e) {
+                Features.failed(feature, e);
+            }
+        }
     }
 
     public static MapStore store() { return store; }
 
-    static ChunkTimes times() { return times; }
+    public static ChunkTimes times() { return times; }
 
-    static String worldKey() { return worldKey; }
+    public static String worldKey() { return worldKey; }
 
     /** {@code /map world main|own}: for when the mod took the lobby for your world, or your world for a lobby. */
-    static int chooseWorld(boolean own) {
+    public static int chooseWorld(boolean own) {
         if (!WorldGuard.choose(own)) {
             chat(Component.translatable("high_resolution_map_picture.msg.only_on_servers"));
             return 0;
@@ -120,7 +131,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** {@code /map on|off}: the whole mod. Off records nothing, shows nothing and sends nothing. */
-    static void setEnabled(boolean on) {
+    public static void setEnabled(boolean on) {
         Settings.enabled = on;
         Settings.save();
         if (!on) {
@@ -133,7 +144,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** {@code /map reset}: forgets the connection and starts the mod afresh, as after joining the world. */
-    static void reset() {
+    public static void reset() {
         ShareClient.reset();
         ShareClient.forgetWorld();
         leaveWorld();
@@ -142,6 +153,17 @@ public final class HighResMapClient implements ClientModInitializer {
         Settings.save();
         Settings.load();
         chat(prefixed(Component.translatable("high_resolution_map_picture.msg.restarted")));
+    }
+
+    /**
+     * {@code /map mini}: for weak computers. Off are your own map recording, getting tiles ready ahead, loading the shared map,
+     * comparing the surroundings in the background and the lighting. Position, changed blocks and chat notices stay.
+     */
+    public static void setMini(boolean on) {
+        if (Settings.mini == on) return;
+        Settings.mini = on;
+        Settings.save();
+        MapTextures.discardAll();
     }
 
     /** Seconds the running job still needs, or -1 while that cannot be told yet. */
@@ -157,7 +179,7 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** "Rendering: 40 % · about 2 min left" or the result of the last job. */
-    static Component renderLine() {
+    public static Component renderLine() {
         if (!rendering) return renderStatus;
         long left = remainingSeconds();
         int percent = (int) (renderProgress * 100);
@@ -209,12 +231,12 @@ public final class HighResMapClient implements ClientModInitializer {
         return List.copyOf(all);
     }
 
-    static Path dataRoot() { return FabricLoader.getInstance().getGameDir().resolve("high-resolution-map-picture"); }
+    public static Path dataRoot() { return FabricLoader.getInstance().getGameDir().resolve("high-resolution-map-picture"); }
 
     public static Path exportFolder() { return dataRoot().resolve("exports"); }
 
     /** Switches the map in the game on or off; {@code open}: show it as soon as it is there. */
-    static void setView(boolean on, boolean open) {
+    public static void setView(boolean on, boolean open) {
         Settings.view = on;
         Settings.save();
         if (!on) {
@@ -286,6 +308,8 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     private static void tick(Minecraft mc) {
+        AutoJoin.tick(mc);
+        Features.each(feature -> feature.tick(mc));
         Activity.tick(mc);
         KeyMemory.watch(openKey);
         while (openKey.consumeClick()) {
@@ -302,7 +326,7 @@ public final class HighResMapClient implements ClientModInitializer {
             openMap("menu");
         }
         ClientLevel level = mc.level;
-        boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view;
+        boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view && !Settings.mini;
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
         if (shared && !(mc.gui.screen() instanceof MapScreen)) {
             // The shared map keeps itself up to date around you while the map is closed: the line stays open, changes
@@ -315,8 +339,10 @@ public final class HighResMapClient implements ClientModInitializer {
         if (level == null || mc.player == null || !Settings.enabled || !Settings.view) return;
         WorldGuard.tick(mc, level);
         if (!prepare(mc, level)) return;
-        scanner.tick(mc, level);
         XaeroTables.tick(mc, level, store);
+        // Mini: die Karte bleibt offen zum Ansehen, aufgezeichnet und vorbereitet wird nichts.
+        if (Settings.mini) return;
+        scanner.tick(mc, level);
         if (++ticks % SAVE_INTERVAL_TICKS == 0) {
             MapStore s = store;
             ChunkTimes t = times;
@@ -381,8 +407,25 @@ public final class HighResMapClient implements ClientModInitializer {
         MapTextures.discardAll();
     }
 
+    /** The layer you want to see; {@code null} follows you. */
+    public static void pickLayer(String layer) {
+        pickedLayer = layer;
+    }
+
+    /**
+     * What Mod Menu opens: in a world the map screen (with the question first if the map is off), without one the same screen
+     * with sharing, settings and help. {@code parent}: where closing it leads back to.
+     */
+    public static Screen homeScreen(Screen parent) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level != null && Settings.enabled && !Settings.view) return new EnableScreen();
+        MapScreen screen = new MapScreen(mc.level != null && store != null && Settings.enabled ? "menu" : "settings");
+        screen.parent(parent);
+        return screen;
+    }
+
     /** Opens the map with this section of the panel on the next tick. */
-    static void requestMap(String section) {
+    public static void requestMap(String section) {
         openRequested = section;
     }
 
@@ -404,30 +447,30 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** A time as "19.12. 14:05". */
-    static String clock(long seconds) {
+    public static String clock(long seconds) {
         return DateTimeFormatter.ofPattern("dd.MM. HH:mm").format(Instant.ofEpochSecond(seconds).atZone(ZoneId.systemDefault()));
     }
 
-    static Component prefixed(Component text) {
+    public static Component prefixed(Component text) {
         return Component.translatable("high_resolution_map_picture.msg.prefixed", text);
     }
 
     /** {@code /map connect <line>}: connects with the pasted line of a map server. */
-    static int shareCommand(String line) {
+    public static int shareCommand(String line) {
         Component problem = ShareClient.share(true, line);
         chat(prefixed(problem != null ? problem : Component.translatable("high_resolution_map_picture.msg.share_on")));
         return problem == null ? 1 : 0;
     }
 
-    static int positionCommand(boolean on) {
+    public static int positionCommand(boolean on) {
         ShareClient.showPosition(on);
         chat(prefixed(Component.translatable(on ? "high_resolution_map_picture.msg.position_on" : "high_resolution_map_picture.msg.position_off")));
         return 1;
     }
 
-    static void openExportFolder() { openFolder(exportFolder()); }
+    public static void openExportFolder() { openFolder(exportFolder()); }
 
-    static void openFolder(Path folder) {
+    public static void openFolder(Path folder) {
         try {
             Files.createDirectories(folder);
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -440,7 +483,7 @@ public final class HighResMapClient implements ClientModInitializer {
         }
     }
 
-    static void chat(Component message) {
+    public static void chat(Component message) {
         Minecraft mc = Minecraft.getInstance();
         mc.execute(() -> { if (mc.player != null) mc.player.sendSystemMessage(message); });
     }
@@ -459,12 +502,12 @@ public final class HighResMapClient implements ClientModInitializer {
     }
 
     /** Xaero's maps of the world that is open, to choose from. */
-    static List<XaeroImport.XaeroMap> xaeroMaps() {
+    public static List<XaeroImport.XaeroMap> xaeroMaps() {
         return store == null ? List.of() : XaeroImport.maps(xaeroProfiles(), store.root().getFileName().toString());
     }
 
     /** The button: fills what the map has never seen from the files of Xaero's World Map. */
-    static void startXaeroImport() {
+    public static void startXaeroImport() {
         MapStore s = store;
         ChunkTimes t = times;
         if (s == null || t == null) { chat(Component.translatable("high_resolution_map_picture.msg.no_world")); return; }

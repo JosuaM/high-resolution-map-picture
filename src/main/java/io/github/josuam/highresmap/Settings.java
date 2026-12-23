@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.Properties;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -44,7 +46,7 @@ public final class Settings {
         /** Whether this area shows a cross-section instead of the surface. */
         public boolean sliced() { return yMin != null && yMax != null; }
         /** An area without a world is for all of them, except the lobbies and side worlds of a server. */
-        boolean in(String current) { return world.isEmpty() ? !current.startsWith(Worlds.OTHER) : world.equals(current); }
+        public boolean in(String current) { return world.isEmpty() ? !current.startsWith(Worlds.OTHER) : world.equals(current); }
     }
 
     public static volatile int pixelsPerBlock = DEFAULT_PIXELS_PER_BLOCK;
@@ -55,8 +57,8 @@ public final class Settings {
     /** Beleuchtung der Karte ({@code core/Light}); von Haus aus an. */
     public static volatile boolean lighting = true;
 
-    /** Ob gerade beleuchtet gezeichnet wird. Ein späterer Mini-Modus schaltet hier immer ab. */
-    public static boolean lightingOn() { return lighting; }
+    /** Ob gerade beleuchtet gezeichnet wird: im Mini-Modus nie. */
+    public static boolean lightingOn() { return lighting && !mini; }
 
     /** Kennzeichen für alles, was das Aussehen eines Kartenbilds bestimmt: ändert es sich, wird neu gezeichnet. */
     static int look() { return (lightingOn() ? 1_000_000 : 0) + shadowStrength * 1000 + shadowLength; }
@@ -82,6 +84,12 @@ public final class Settings {
     public static volatile String target = "";
     /** The whole mod: off records nothing, shows nothing and sends nothing ({@code /map off}). */
     public static volatile boolean enabled = true;
+    /** For weak computers ({@code /map mini}): no own recording, no shared map, no lighting. */
+    public static volatile boolean mini;
+    /** The server to join once right after the game has started; empty = none (the default). */
+    public static volatile String autojoin = "";
+    /** Choices of single parts of the mod, so that a new one needs no field here ({@link #setOption}). */
+    private static final Map<String, String> options = new TreeMap<>();
     /** The small status lines in the game. */
     public static volatile boolean hud = true;
     /** The map in the game: records what you see and shows it. Off until you say yes; sharing works without it. */
@@ -145,6 +153,10 @@ public final class Settings {
         messung = Boolean.parseBoolean(p.getProperty("messung"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
         lighting = Boolean.parseBoolean(p.getProperty("lighting", "true"));
+        mini = Boolean.parseBoolean(p.getProperty("mini"));
+        autojoin = p.getProperty("autojoin", "").trim();
+        options.clear();
+        for (String key : p.stringPropertyNames()) if (key.startsWith("opt.")) options.put(key.substring(4), p.getProperty(key));
         presets.clear();
         presets.addAll(presetsOf(p));
     }
@@ -206,6 +218,9 @@ public final class Settings {
         p.setProperty("hud", Boolean.toString(hud));
         p.setProperty("ageView", Boolean.toString(ageView));
         p.setProperty("lighting", Boolean.toString(lighting));
+        p.setProperty("mini", Boolean.toString(mini));
+        p.setProperty("autojoin", autojoin);
+        options.forEach((key, value) -> p.setProperty("opt." + key, value));
         int[] s = selection;
         if (s != null) p.setProperty("selection", s[0] + "," + s[1] + "," + s[2] + "," + s[3]);
         for (int i = 0; i < presets.size(); i++) {
@@ -230,6 +245,18 @@ public final class Settings {
         } catch (IOException e) {
             HighResMapClient.LOG.warn("Could not save settings", e);
         }
+    }
+
+    /** A choice of a part of the mod, saved with the rest; {@code fallback} while none was made. Use a key like {@code "tasks.pinned"}. */
+    public static synchronized String option(String key, String fallback) {
+        return options.getOrDefault(key, fallback);
+    }
+
+    /** {@code null} forgets the choice. */
+    public static synchronized void setOption(String key, String value) {
+        if (value == null) options.remove(key);
+        else options.put(key, value);
+        save();
     }
 
     /** Adds the preset, or replaces the one with the same name in the same world. {@code false}: no room for another one. */

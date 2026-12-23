@@ -9,8 +9,14 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
+import io.github.josuam.highresmap.feature.Feature;
+import io.github.josuam.highresmap.feature.Features;
+import io.github.josuam.highresmap.feature.MapMenu;
+import io.github.josuam.highresmap.feature.MapPoint;
+import io.github.josuam.highresmap.feature.MapView;
+import io.github.josuam.highresmap.feature.PanelTab;
+import io.github.josuam.highresmap.panel.Tabs;
 import io.github.josuam.highresmap.share.ShareClient;
-import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.core.Worlds;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -20,10 +26,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -32,14 +40,16 @@ import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * The overview map in the game, fullscreen. Drag with the left mouse button to move, scroll to zoom, drag with the right mouse
- * button to select a rectangle and render it as a high-resolution image. Dimensions and layers sit in the dark dropdown at the
- * top left; everything else is behind the Minecraft buttons at the top right.
+ * button to select a rectangle and render it as a high-resolution image; a right click without dragging opens a small menu.
+ * Dimensions and layers sit in the dark dropdown at the top left; everything else is behind the Minecraft buttons at the top
+ * right, one for each {@link PanelTab}.
  */
-public final class MapScreen extends CompatScreen {
+public final class MapScreen extends CompatScreen implements MapView {
     /** The numbers of the mouse buttons come from the game: since 26.3 the left one is 1, no longer 0. */
     private static final int LEFT = InputConstants.MOUSE_BUTTON_LEFT, MIDDLE = InputConstants.MOUSE_BUTTON_MIDDLE,
             RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
     private static final int UI_TOP = 6, ICON = 20, ICON_GAP = 4, DROP_X = 6, DROP_W = 150, DROP_ROW = 18, DROP_ROWS = 8;
+    private static final int MENU_ROW = 16, DRAG_FROM = 4;
     /** Innerer Rand für projizierte Spieler; oben und unten bleiben samt Kopfgröße und Pfeil die Bedienzeilen frei. */
     private static final int EDGE = 28, EDGE_TOP = 48, EDGE_BOTTOM = 34;
     /** Randmarken, die näher beieinander lägen, werden eine: sonst überdecken sie sich. */
@@ -67,7 +77,18 @@ public final class MapScreen extends CompatScreen {
     /** Die Randmarken des Bildes und die Namen unter der Maus, am Ende über allem gezeichnet. */
     private List<List<EdgeHit>> edgeGroups = List.of();
     private String edgeTooltip;
-    private final SidePanel panel = new SidePanel(this);
+    private final SidePanel panel = new SidePanel(this, Tabs.create());
+    /** Where closing leads back to (Mod Menu); {@code null}: into the game. */
+    private Screen parent;
+    /** The menu of a right click while it is open, and where it stands. */
+    private List<MapMenu.Entry> menu = List.of();
+    private int menuX, menuY, menuW;
+    /** Where the right button went down, and the selection it may replace; a short press opens the menu instead. */
+    private double rightX, rightY;
+    private int[] rightBefore;
+    private boolean rightMoved;
+    /** The part of the mod that took the mouse button. */
+    private Feature held;
     /** Who the heads of the other players belong to; their skin is looked up once. */
     private final Map<String, ResolvableProfile> profiles = new HashMap<>();
     /** Tiles whose chunk times are being read in the background. */
@@ -96,24 +117,37 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** What the floating panel shows, or {@code none} (for automated tests). */
-    public String section() { return panel.section == null ? "none" : panel.section.name().toLowerCase(Locale.ROOT); }
+    public String section() { return panel.section() == null ? "none" : panel.section().id(); }
+
+    /** The buttons of the top bar, by the id of their tab (for automated tests). */
+    public List<String> tabs() { return panel.tabs().stream().map(PanelTab::id).toList(); }
+
+    /** The entries of the open right-click menu (for automated tests). */
+    public List<String> menu() { return menu.stream().map(MapMenu.Entry::id).toList(); }
 
     public static double[] center() { return new double[] {centerX, centerZ}; }
 
     public MapScreen() { this(""); }
 
-    /** {@code section}: which icon window is open first ({@code picture}, {@code share}, {@code settings}); everything else opens only the map. */
+    /** {@code section}: the id of the tab that is open first ({@code picture}, {@code share}, {@code settings}, …); everything else opens only the map. */
     public MapScreen(String section) {
         super(Component.translatable("high_resolution_map_picture.title"));
-        try {
-            panel.section = SidePanel.Section.valueOf(section.toUpperCase(Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            panel.section = null;
-        }
+        first = section;
     }
 
-    /** Presses something in the panel by its id; {@code at}: where, from 0 (left) to 1 (right), for sliders. For the game test. */
+    private String first;
+
+    /** Where closing leads back to. */
+    public void parent(Screen screen) { parent = screen; }
+
+    /** Presses something in the panel or the menu by its id; {@code at}: where, from 0 (left) to 1 (right), for sliders. For the game test. */
     public boolean press(String id, double at) {
+        for (MapMenu.Entry entry : menu) {
+            if (!entry.id().equals(id)) continue;
+            closeMenu();
+            entry.action().run();
+            return true;
+        }
         return panel.press(id, at);
     }
 
@@ -133,12 +167,64 @@ public final class MapScreen extends CompatScreen {
             if (!centerDimension.isEmpty() && mc.player != null) { centerX = mc.player.getX(); centerZ = mc.player.getZ(); }
             centerDimension = current;
         }
+        closeMenu();
+        if (first != null) {
+            panel.select(first);
+            first = null;
+        }
         panel.build(height);
     }
 
-    void rebuild() {
+    @Override
+    public void rebuild() {
         rebuildWidgets();
     }
+
+    @Override
+    public void onClose() {
+        Minecraft.getInstance().setScreenAndShow(parent);
+    }
+
+    // ----- What the parts of the mod see of the map ----------------------------------------------------------------------
+
+    @Override
+    public int width() { return width; }
+
+    @Override
+    public int height() { return height; }
+
+    @Override
+    public double zoom() { return zoom; }
+
+    @Override
+    public double screenX(double blockX) { return blockToScreenX(blockX); }
+
+    @Override
+    public double screenZ(double blockZ) { return blockToScreenZ(blockZ); }
+
+    @Override
+    public double blockX(double screenX) { return screenToBlockX(screenX); }
+
+    @Override
+    public double blockZ(double screenZ) { return screenToBlockZ(screenZ); }
+
+    @Override
+    public String layer() { return HighResMapClient.viewedLayer(); }
+
+    @Override
+    public String serverDimension() { return SharedMap.serverDimension(SharedMap.shown(HighResMapClient.viewedLayer())); }
+
+    @Override
+    public void centerOn(double blockX, double blockZ) {
+        centerX = blockX;
+        centerZ = blockZ;
+    }
+
+    @Override
+    public void open(String tab) { panel.show(tab); }
+
+    @Override
+    public Font font() { return font; }
 
     void add(EditBox box) {
         addRenderableWidget(box);
@@ -161,7 +247,7 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** Jumps to one of your areas and selects it. */
-    void usePreset(Settings.Preset preset) {
+    public void usePreset(Settings.Preset preset) {
         Settings.name = preset.name();
         Settings.pixelsPerBlock = preset.px();
         Settings.selection = new int[] {preset.x1(), preset.z1(), preset.x2(), preset.z2()};
@@ -173,7 +259,7 @@ public final class MapScreen extends CompatScreen {
     }
 
     /** Jumps to a live area of the map server. Its coordinates already belong to the dimension the server names. */
-    void useLiveArea(Worlds.Area area) {
+    public void useLiveArea(Worlds.Area area) {
         String layer = layerFor(area, HighResMapClient.layers(recordedLayers));
         if (layer == null) return;
         showLayer(layer);
@@ -210,12 +296,12 @@ public final class MapScreen extends CompatScreen {
         };
     }
 
-    void selectVisibleArea() {
+    public void selectVisibleArea() {
         setSelection((int) Math.floor(screenToBlockX(0)), (int) Math.floor(screenToBlockZ(0)),
                 (int) Math.floor(screenToBlockX(width)) - 1, (int) Math.floor(screenToBlockZ(height)) - 1);
     }
 
-    ImageRenderer.Request request() {
+    public ImageRenderer.Request request() {
         int[] s = Settings.selection;
         return new ImageRenderer.Request(s[0], s[1], s[2], s[3], Settings.pixelsPerBlock, Settings.shadowStrength, Settings.shadowLength,
                 Settings.lightingOn());
@@ -240,6 +326,8 @@ public final class MapScreen extends CompatScreen {
     public void tick() {
         lookAtShared();
         panel.tick();
+        // A tab may appear or go while the map is open (a right that was given or taken).
+        if (panel.section() != null && !panel.section().available()) panel.close();
         liveWorld = ShareClient.currentMapWorld();
         long now = System.currentTimeMillis();
         String layer = SharedMap.shown(HighResMapClient.viewedLayer());
@@ -282,7 +370,10 @@ public final class MapScreen extends CompatScreen {
         MapStore store = HighResMapClient.store();
         g.fill(0, 0, width, height, 0xFF0E1216);
         if (store == null) {
-            g.centeredText(font, Component.translatable("high_resolution_map_picture.screen.no_world").getString(), width / 2, height / 2, 0xFFFFFFFF);
+            // Without a world (from Mod Menu) there is only the window: sharing, settings and help.
+            String words = Minecraft.getInstance().level == null ? title.getString() : text("high_resolution_map_picture.screen.no_world");
+            int free = panel.section() == null ? width : width - SidePanel.WIDTH - 16;
+            if (font.width(words) < free) g.centeredText(font, words, free / 2, height / 2, 0xFFFFFFFF);
             panel.draw(g, mx, my);
             drawWidgets(g);
             drawTopBar(g, mx, my);
@@ -345,6 +436,7 @@ public final class MapScreen extends CompatScreen {
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40A0FF);
         }
 
+        features(feature -> feature.draw(g, this, mx, my));
         edgeTooltip = null;
         drawOthers(g, viewed);
 
@@ -362,7 +454,9 @@ public final class MapScreen extends CompatScreen {
         drawBottomLine(g, mx, my, viewed, sel);
         panel.draw(g, mx, my);
         drawWidgets(g);
+        features(feature -> feature.drawOver(g, this, mx, my));
         drawTopBar(g, mx, my);
+        drawMenu(g, mx, my);
         if (edgeTooltip != null) GuiStyle.tooltip(g, font, edgeTooltip, mx + 8, my + 8, width, height);
         Messung.karte(System.nanoTime() - started, blank, coarse);
     }
@@ -388,6 +482,13 @@ public final class MapScreen extends CompatScreen {
         int rightWidth = position.isEmpty() ? 0 : font.width(position) + 10;
         first = font.plainSubstrByWidth(first, Math.max(40, width - rightWidth - 18));
         int y = height - 16;
+        // Eine eigene Zeile: Mini bleibt an, andere Meldungen kommen und gehen.
+        if (Settings.mini) {
+            String mini = font.plainSubstrByWidth(text("high_resolution_map_picture.screen.mini"), width - 18);
+            g.fill(4, y - 16, 12 + font.width(mini), y - 4, 0xB0000000);
+            g.outline(4, y - 16, font.width(mini) + 8, 12, 0x60505050);
+            g.text(font, mini, 8, y - 14, 0xFFFFD060);
+        }
         if (!first.isEmpty()) {
             int w = font.width(first) + 8;
             g.fill(4, y - 2, 4 + w, y + 10, 0xB0000000);
@@ -542,7 +643,7 @@ public final class MapScreen extends CompatScreen {
 
     /** Erster Schnitt des Strahls Kartenmitte → Spieler mit dem freien inneren Bildrand. */
     private EdgeHit edgeHit(SharedMap.Player player, double x, double z) {
-        int right = panel.section == null ? EDGE : SidePanel.WIDTH + 24;
+        int right = panel.section() == null ? EDGE : SidePanel.WIDTH + 24;
         double minX = EDGE, maxX = width - right, minY = EDGE_TOP, maxY = height - EDGE_BOTTOM;
         if (maxX <= minX + 30) { minX = EDGE; maxX = width - EDGE; }
         if (maxY <= minY + 30) { minY = EDGE_TOP; maxY = height - EDGE_BOTTOM; }
@@ -705,22 +806,28 @@ public final class MapScreen extends CompatScreen {
         return width - 6 - ICON - fromRight * (ICON + ICON_GAP);
     }
 
+    /** One button for each tab there is, and the cross at the very right. */
     private void drawTopBar(GuiGraphicsExtractor g, int mx, int my) {
-        drawLayerDropdown(g, mx, my);
+        List<PanelTab> tabs = panel.tabs();
+        if (HighResMapClient.store() != null) drawLayerDropdown(g, mx, my);
         String tip = null;
-        int xShare = iconX(3), xPicture = iconX(2), xSettings = iconX(1), xClose = iconX(0);
-        GuiStyle.iconButton(g, xShare, UI_TOP, "share", inside(mx, my, xShare, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.SHARE);
-        int dot = ShareClient.working() ? 0xFF40E060 : ShareConfig.enabled ? 0xFFE0C040 : 0xFF707070;
-        g.fill(xShare + 14, UI_TOP + 14, xShare + 18, UI_TOP + 18, dot);
-        g.outline(xShare + 13, UI_TOP + 13, 6, 6, 0xFF101010);
-        GuiStyle.iconButton(g, xPicture, UI_TOP, "image", inside(mx, my, xPicture, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.PICTURE);
-        GuiStyle.iconButton(g, xSettings, UI_TOP, "settings", inside(mx, my, xSettings, UI_TOP, ICON, ICON), panel.section == SidePanel.Section.SETTINGS);
+        for (int i = 0; i < tabs.size(); i++) {
+            PanelTab tab = tabs.get(i);
+            int x = iconX(tabs.size() - i);
+            boolean over = inside(mx, my, x, UI_TOP, ICON, ICON);
+            GuiStyle.iconButton(g, x, UI_TOP, tab.symbol(), over, panel.shows(tab));
+            tab.decorate(g, x, UI_TOP);
+            if (over) tip = text(tab.titleKey());
+        }
+        int xClose = iconX(0);
         GuiStyle.iconButton(g, xClose, UI_TOP, "clear", inside(mx, my, xClose, UI_TOP, ICON, ICON), false);
-        if (inside(mx, my, xShare, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.share");
-        else if (inside(mx, my, xPicture, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.picture");
-        else if (inside(mx, my, xSettings, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.settings");
-        else if (inside(mx, my, xClose, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.close");
+        if (inside(mx, my, xClose, UI_TOP, ICON, ICON)) tip = text("high_resolution_map_picture.panel.close");
         if (tip != null) GuiStyle.tooltip(g, font, tip, mx + 8, my + 8, width, height);
+    }
+
+    /** The dropdown gets narrower when the buttons need the room. */
+    private int dropWidth() {
+        return Math.max(60, Math.min(DROP_W, iconX(panel.tabs().size()) - DROP_X - 6));
     }
 
     /** Layers of your own map, plus the dimensions for which the server has live areas even if you have not been there yet. */
@@ -739,31 +846,32 @@ public final class MapScreen extends CompatScreen {
 
     private void drawLayerDropdown(GuiGraphicsExtractor g, int mx, int my) {
         List<String> layers = dropdownLayers();
+        int wide = dropWidth();
         layerScroll = Math.max(0, Math.min(layerScroll, Math.max(0, layers.size() - DROP_ROWS)));
-        boolean hovered = inside(mx, my, DROP_X, UI_TOP, DROP_W, ICON);
-        GuiStyle.inset(g, DROP_X, UI_TOP, DROP_W, ICON, hovered, layerOpen);
-        String shown = font.plainSubstrByWidth(Names.label(HighResMapClient.viewedLayer()), DROP_W - 26);
+        boolean hovered = inside(mx, my, DROP_X, UI_TOP, wide, ICON);
+        GuiStyle.inset(g, DROP_X, UI_TOP, wide, ICON, hovered, layerOpen);
+        String shown = font.plainSubstrByWidth(Names.label(HighResMapClient.viewedLayer()), wide - 26);
         g.text(font, shown, DROP_X + 7, UI_TOP + 6, GuiStyle.WHITE);
-        g.text(font, layerOpen ? "▴" : "▾", DROP_X + DROP_W - 13, UI_TOP + 6, GuiStyle.WHITE);
+        g.text(font, layerOpen ? "▴" : "▾", DROP_X + wide - 13, UI_TOP + 6, GuiStyle.WHITE);
         if (!layerOpen) return;
         int rows = Math.min(DROP_ROWS, layers.size());
         int top = UI_TOP + ICON + 2;
-        GuiStyle.panel(g, DROP_X, top, DROP_W, rows * DROP_ROW + 2);
+        GuiStyle.panel(g, DROP_X, top, wide, rows * DROP_ROW + 2);
         for (int i = 0; i < rows; i++) {
             int index = layerScroll + i;
             String layer = layers.get(index);
             int rowY = top + 1 + i * DROP_ROW;
-            boolean rowHover = inside(mx, my, DROP_X + 1, rowY, DROP_W - 2, DROP_ROW);
+            boolean rowHover = inside(mx, my, DROP_X + 1, rowY, wide - 2, DROP_ROW);
             boolean chosen = layer.equals(HighResMapClient.viewedLayer());
-            if (rowHover || chosen) g.fill(DROP_X + 1, rowY, DROP_X + DROP_W - 1, rowY + DROP_ROW, chosen ? 0xFF203040 : 0xFF252525);
-            g.text(font, font.plainSubstrByWidth(Names.label(layer), DROP_W - 14), DROP_X + 7, rowY + 5, chosen ? GuiStyle.ACCENT : GuiStyle.WHITE);
+            if (rowHover || chosen) g.fill(DROP_X + 1, rowY, DROP_X + wide - 1, rowY + DROP_ROW, chosen ? 0xFF203040 : 0xFF252525);
+            g.text(font, font.plainSubstrByWidth(Names.label(layer), wide - 14), DROP_X + 7, rowY + 5, chosen ? GuiStyle.ACCENT : GuiStyle.WHITE);
         }
         if (layers.size() > DROP_ROWS) {
             int trackTop = top + 2, trackHeight = rows * DROP_ROW - 2;
             int knobHeight = Math.max(10, trackHeight * DROP_ROWS / layers.size());
             int knobY = trackTop + (trackHeight - knobHeight) * layerScroll / Math.max(1, layers.size() - DROP_ROWS);
-            g.fill(DROP_X + DROP_W - 5, trackTop, DROP_X + DROP_W - 3, trackTop + trackHeight, 0xFF303030);
-            g.fill(DROP_X + DROP_W - 5, knobY, DROP_X + DROP_W - 3, knobY + knobHeight, 0xFFA0A0A0);
+            g.fill(DROP_X + wide - 5, trackTop, DROP_X + wide - 3, trackTop + trackHeight, 0xFF303030);
+            g.fill(DROP_X + wide - 5, knobY, DROP_X + wide - 3, knobY + knobHeight, 0xFFA0A0A0);
         }
     }
 
@@ -782,11 +890,16 @@ public final class MapScreen extends CompatScreen {
     /** Icon buttons first, then the layer dropdown. Returns whether the click belongs to the top bar. */
     private boolean clickTopBar(double x, double y) {
         if (inside(x, y, iconX(0), UI_TOP, ICON, ICON)) { clickSound(); onClose(); return true; }
-        if (inside(x, y, iconX(1), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.SETTINGS); return true; }
-        if (inside(x, y, iconX(2), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.PICTURE); return true; }
-        if (inside(x, y, iconX(3), UI_TOP, ICON, ICON)) { clickSound(); togglePanel(SidePanel.Section.SHARE); return true; }
-
-        if (inside(x, y, DROP_X, UI_TOP, DROP_W, ICON)) {
+        List<PanelTab> tabs = panel.tabs();
+        for (int i = 0; i < tabs.size(); i++) {
+            if (!inside(x, y, iconX(tabs.size() - i), UI_TOP, ICON, ICON)) continue;
+            clickSound();
+            panel.show(panel.shows(tabs.get(i)) ? "" : tabs.get(i).id());
+            return true;
+        }
+        if (HighResMapClient.store() == null) return false;
+        int wide = dropWidth();
+        if (inside(x, y, DROP_X, UI_TOP, wide, ICON)) {
             clickSound();
             layerOpen = !layerOpen;
             layerScroll = 0;
@@ -796,7 +909,7 @@ public final class MapScreen extends CompatScreen {
             List<String> layers = dropdownLayers();
             int top = UI_TOP + ICON + 2;
             int rows = Math.min(DROP_ROWS, layers.size());
-            if (inside(x, y, DROP_X, top, DROP_W, rows * DROP_ROW + 2)) {
+            if (inside(x, y, DROP_X, top, wide, rows * DROP_ROW + 2)) {
                 int index = layerScroll + (int) ((y - top - 1) / DROP_ROW);
                 if (index >= 0 && index < layers.size()) {
                     clickSound();
@@ -812,14 +925,72 @@ public final class MapScreen extends CompatScreen {
         return false;
     }
 
-    private void togglePanel(SidePanel.Section next) {
-        panel.show(panel.section == next ? null : next);
+    private void features(java.util.function.Consumer<Feature> call) {
+        Features.each(call);
+    }
+
+    // ----- The menu of a right click ----------------------------------------------------------------------------------------
+
+    /** Opens the menu at this place of the screen. After dragging a rectangle only the parts of the mod add to it. */
+    public void openMenu(double mouseX, double mouseY, boolean dragged) {
+        int blockX = (int) Math.floor(screenToBlockX(mouseX)), blockZ = (int) Math.floor(screenToBlockZ(mouseY));
+        int[] sel = Settings.selection;
+        boolean within = sel != null && blockX >= Math.min(sel[0], sel[2]) && blockX <= Math.max(sel[0], sel[2])
+                && blockZ >= Math.min(sel[1], sel[3]) && blockZ <= Math.max(sel[1], sel[3]);
+        MapPoint point = new MapPoint(blockX, blockZ, (int) mouseX, (int) mouseY, HighResMapClient.viewedLayer(),
+                within || dragged ? sel : null, dragged);
+        MapMenu entries = new MapMenu();
+        features(feature -> feature.menu(entries, point, this));
+        if (!dragged) {
+            entries.add("copy", Component.translatable("high_resolution_map_picture.menu.copy"),
+                    () -> Minecraft.getInstance().keyboardHandler.setClipboard(point.blockX() + " " + point.blockZ()));
+        }
+        menu = entries.entries();
+        if (menu.isEmpty()) return;
+        menuW = 80;
+        for (MapMenu.Entry e : menu) menuW = Math.max(menuW, font.width(e.label()) + 14);
+        int h = menu.size() * MENU_ROW + 2;
+        menuX = clamp((int) mouseX, 2, Math.max(2, width - menuW - 2));
+        menuY = clamp((int) mouseY, 2, Math.max(2, height - h - 2));
+    }
+
+    private void closeMenu() {
+        menu = List.of();
+    }
+
+    private void drawMenu(GuiGraphicsExtractor g, int mx, int my) {
+        if (menu.isEmpty()) return;
+        GuiStyle.panel(g, menuX, menuY, menuW, menu.size() * MENU_ROW + 2);
+        for (int i = 0; i < menu.size(); i++) {
+            MapMenu.Entry e = menu.get(i);
+            int top = menuY + 1 + i * MENU_ROW;
+            if (inside(mx, my, menuX + 1, top, menuW - 2, MENU_ROW)) g.fill(menuX + 2, top, menuX + menuW - 2, top + MENU_ROW, 0xFF2A3440);
+            if (e.danger() && (i == 0 || !menu.get(i - 1).danger())) g.fill(menuX + 4, top, menuX + menuW - 4, top + 1, 0xFF505050);
+            g.text(font, e.label(), menuX + 7, top + 4, e.danger() ? 0xFFFF8080 : GuiStyle.WHITE);
+        }
+    }
+
+    /** A click while the menu is open: on an entry it does it, elsewhere it only closes. */
+    private void clickMenu(double x, double y) {
+        int index = inside(x, y, menuX, menuY + 1, menuW, menu.size() * MENU_ROW) ? (int) ((y - menuY - 1) / MENU_ROW) : -1;
+        MapMenu.Entry entry = index >= 0 && index < menu.size() ? menu.get(index) : null;
+        closeMenu();
+        if (entry == null) return;
+        clickSound();
+        HighResMapClient.LOG.info("Map menu: {}", entry.id());
+        entry.action().run();
     }
 
     // ----- Mouse and keys ---------------------------------------------------------------------------------------------------
 
     @Override
     public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
+        if (!menu.isEmpty()) {
+            boolean left = e.button() == LEFT;
+            if (left) clickMenu(e.x(), e.y());
+            else closeMenu();
+            if (left) return true;
+        }
         // The menu comes first: whatever else is laid over the screen (another mod, for example) must not swallow its clicks.
         if (e.button() == LEFT && clickTopBar(e.x(), e.y())) {
             setFocused(null);
@@ -833,11 +1004,20 @@ public final class MapScreen extends CompatScreen {
         if (super.mouseClicked(e, doubleClick)) return true;
         setFocused(null); // a click elsewhere leaves a text field
         if (inPanel) return true;
+        if (HighResMapClient.store() == null) return false;
+        for (Feature feature : Features.all()) {
+            if (Settings.enabled && feature.mousePressed(this, e)) {
+                held = feature;
+                return true;
+            }
+        }
         if (e.button() == LEFT || e.button() == MIDDLE) { draggingMap = true; return true; }
         if (e.button() == RIGHT) {
             draggingSelection = true;
-            int x = (int) Math.floor(screenToBlockX(e.x())), z = (int) Math.floor(screenToBlockZ(e.y()));
-            Settings.selection = new int[] {x, z, x, z};
+            rightMoved = false;
+            rightX = e.x();
+            rightY = e.y();
+            rightBefore = Settings.selection;
             return true;
         }
         return false;
@@ -846,14 +1026,21 @@ public final class MapScreen extends CompatScreen {
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
         if (e.button() == LEFT && panel.drag(e.x())) return true;
+        if (held != null) {
+            held.mouseDragged(this, e);
+            return true;
+        }
         if (draggingMap && (e.button() == LEFT || e.button() == MIDDLE)) {
             centerX -= dx / zoom;
             centerZ -= dy / zoom;
             return true;
         }
         if (draggingSelection && e.button() == RIGHT) {
-            int[] s = Settings.selection;
-            if (s != null) Settings.selection = new int[] {s[0], s[1], (int) Math.floor(screenToBlockX(e.x())), (int) Math.floor(screenToBlockZ(e.y()))};
+            // A shaking hand is still a click; only from here on it is a rectangle.
+            if (!rightMoved && Math.abs(e.x() - rightX) < DRAG_FROM && Math.abs(e.y() - rightY) < DRAG_FROM) return true;
+            rightMoved = true;
+            Settings.selection = new int[] {(int) Math.floor(screenToBlockX(rightX)), (int) Math.floor(screenToBlockZ(rightY)),
+                    (int) Math.floor(screenToBlockX(e.x())), (int) Math.floor(screenToBlockZ(e.y()))};
             return true;
         }
         return super.mouseDragged(e, dx, dy);
@@ -861,8 +1048,21 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
+        if (held != null) {
+            held.mouseReleased(this, e);
+            held = null;
+            return true;
+        }
         boolean wasDragging = panel.release() || draggingMap || draggingSelection;
-        if (draggingSelection) Settings.save();
+        if (draggingSelection) {
+            if (rightMoved) {
+                Settings.save();
+                openMenu(e.x(), e.y(), true);
+            } else {
+                Settings.selection = rightBefore;
+                openMenu(rightX, rightY, false);
+            }
+        }
         draggingMap = false;
         draggingSelection = false;
         return wasDragging || super.mouseReleased(e);
@@ -871,10 +1071,11 @@ public final class MapScreen extends CompatScreen {
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
         if (scrollY == 0) return super.mouseScrolled(x, y, scrollX, scrollY);
+        closeMenu();
         if (layerOpen) {
             int top = UI_TOP + ICON + 2;
             int rowsHeight = Math.min(DROP_ROWS, dropdownLayers().size()) * DROP_ROW + 2;
-            if (inside(x, y, DROP_X, top, DROP_W, rowsHeight)) {
+            if (inside(x, y, DROP_X, top, dropWidth(), rowsHeight)) {
                 int most = Math.max(0, dropdownLayers().size() - DROP_ROWS);
                 layerScroll = Math.max(0, Math.min(most, layerScroll - (int) scrollY));
                 return true;
@@ -894,9 +1095,13 @@ public final class MapScreen extends CompatScreen {
 
     @Override
     public boolean keyPressed(KeyEvent e) {
+        if (!(getFocused() instanceof EditBox)) {
+            for (Feature feature : Features.all()) if (Settings.enabled && feature.keyPressed(this, e)) return true;
+        }
         if (!(getFocused() instanceof EditBox) && e.key() == InputConstants.KEY_ESCAPE) {
+            if (!menu.isEmpty()) { closeMenu(); return true; }
             if (layerOpen) { layerOpen = false; return true; }
-            if (panel.section != null) { panel.show(null); return true; }
+            if (panel.section() != null) { panel.close(); return true; }
         }
         if (!(getFocused() instanceof EditBox) && HighResMapClient.openKey != null && HighResMapClient.openKey.matches(e)) { onClose(); return true; }
         return super.keyPressed(e);

@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.share.core.NetStats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -19,6 +20,7 @@ final class Hud {
     static void draw(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
         if (!Settings.enabled || mc.player == null || mc.gui.screen() != null) return;
+        Features.each(feature -> feature.hud(g));
         if (Settings.network) network(g, mc.font, g.guiWidth());
         Font font = mc.font;
         int y = 4;

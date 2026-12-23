@@ -297,6 +297,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
         writeMesslatte(ctx);
         // Erst nach dem Schreiben der Messwerte: diese Prüfungen belasten die Mod und würden die Zahlen verfälschen.
         checkRobustness(ctx);
+        GeruestScene.run(ctx);
     }
 
     /** Fälle, die einmal schiefgingen, in einer eigenen Welt. */
@@ -498,7 +499,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
     private static void checkChangelog(ClientGameTestContext ctx) {
         ctx.runOnClient(mc -> {
             try {
-                var command = Class.forName("io.github.josuam.highresmap.Commands").getDeclaredMethod("changelog");
+                var command = Class.forName("io.github.josuam.highresmap.commands.GeneralCommands").getDeclaredMethod("changelog");
                 command.setAccessible(true);
                 if (command.getDeclaringClass().getResource("/changelog-high-resolution-map-picture.md") == null) {
                     throw new AssertionError("The changelog is not part of the mod");
@@ -752,7 +753,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
             }
             for (String command : new String[] {"map nonsense", "map share", "map share maybe", "map picture", "map area", "map view",
                     "map network", "map position", "map position maybe", "map world nonsense", "map help", "map help nonsense",
-                    "map help team", "map help lobby", "map version", "map Version", "map maps", "map report", "map lobby", "map team"}) {
+                    "map help team", "map help lobby", "map version", "map Version", "map maps", "map report", "map lobby", "map team",
+                    "map mini nonsense", "map team add nobody", "map waypoints x"}) {
                 try {
                     dispatcher.execute(command, source);
                 } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {

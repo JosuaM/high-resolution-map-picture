@@ -17,8 +17,8 @@ import javax.imageio.stream.ImageInputStream;
  * Small versions of the images for the gallery, in {@code exports/.preview}. The images themselves are never copied; a preview
  * is at most {@link #SIDE} pixels wide and high.
  */
-final class Previews {
-    static final int SIDE = 2048;
+public final class Previews {
+    public static final int SIDE = 2048;
     /** From this size on, ordinary image viewers give up. */
     static final long HUGE_PIXELS = 400_000_000L;
 

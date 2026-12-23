@@ -91,6 +91,10 @@ if (hasProperty('e2e')) {
 if (hasProperty('m6')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m6', 'true' }
 }
+// -Pe2e -Pm8: the own history (routes, blocks, chests) and the team's look at it (test/TrailScene).
+if (hasProperty('m8')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m8', 'true' }
+}
 // -Pe2e -Pm5: mail, drawing, day and night and tickets against that server (test/PostScene).
 if (hasProperty('m5')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.m5', 'true' }

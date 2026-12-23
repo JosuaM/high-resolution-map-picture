@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.33.0
+**Großes Update**
+
+- Verlauf: neuer Reiter in der Karte, auch mit `/map history`. „Dieser PC“ zeigt deine Spur (Wege, Blöcke, Kisten, Tode) auf der Karte; du kannst sie abschalten, als CSV speichern und löschen. Sie bleibt auf deinem PC.
+- „Kartenserver“ zeigt, was beim Teilen aufgezeichnet wurde. Du siehst deinen Verlauf, das Team alle; jede Einsicht in fremde Verläufe wird vermerkt. Löschen kann nur das Team.
+- Neu im Verlauf: was du aus Kisten, Fässern oder Öfen nimmst oder hineinlegst. Solche Einträge sind als unsicher gekennzeichnet.
+
 ## 0.32.0
 **Großes Update**
 

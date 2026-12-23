@@ -25,6 +25,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - The icons at the top right open a panel: **sharing** (connect, share, position, live areas, mini mode), **picture** (resolution, shadows, render, gallery, saved rectangles, gaps) and **settings** (lighting, layers, height slice, joining a server at start). Everything can be done there; the commands are optional.
 - A **right click** without dragging opens a small menu (copy coordinates).
 - **Waypoints of the map** (while sharing is on): a tab and markers on the map, `/map waypoints <set>` copies a set into Xaero's Minimap if you have it, `/map coords` lists positions to copy. Your own Xaero waypoints are never overwritten and what you delete stays deleted. The team of a map creates and edits them on the map.
+- **History**: your own routes, blocks, chests and deaths on the map. A copy stays on your PC (you can switch it off, export or delete it). While sharing is on, the map server keeps your history too: you see it, the team of the map can see it (every look is logged), only the team can delete it.
 - **Inbox** (while sharing is on, members): messages between members, in the map or with `/map mail`; a chat line tells you about new ones. Messages are not private: the team of the map can read them, and after two days unread they may be passed on to Discord.
 - **Drawing** (while sharing is on, members): pen, line and rectangle in colours on the map, visible to everyone with the same map; you can erase your own, the team all.
 - **Tasks** (while sharing is on): a tab and markers on the map, “I'll do it” and checking off for members; helpers and the team create them. A list can be shown next to your inventory or pinned to the screen. Clicks on that list never reach the inventory.
@@ -57,6 +58,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map version` | show the installed mod version and an available update |
 | `/map mail` | open your inbox (members of a map) |
 | `/map tasks` | open the tasks of the map |
+| `/map history` | your history: routes, blocks and chests |
 | `/map event start <name>`/`stop` | team: start or end an event |
 | `/map report` | preview a diagnostic report and send it to the Insel map server |
 | `/map reset` | forget the line and start the mod afresh |

@@ -115,6 +115,11 @@ public final class HighResMapClient implements ClientModInitializer {
 
     public static MapStore store() { return store; }
 
+    /** The map folder of exactly this level; {@code null} while the world behind the address is not recognised yet. */
+    public static MapStore store(ClientLevel level) { return level != null && level == storeLevel.get() ? store : null; }
+
+    private static java.lang.ref.WeakReference<ClientLevel> storeLevel = new java.lang.ref.WeakReference<>(null);
+
     public static ChunkTimes times() { return times; }
 
     public static String worldKey() { return worldKey; }
@@ -288,6 +293,7 @@ public final class HighResMapClient implements ClientModInitializer {
             MapTextures.discardAll();
         }
         scanner.dimensionChanged(level);
+        storeLevel = new java.lang.ref.WeakReference<>(level);
         return true;
     }
 

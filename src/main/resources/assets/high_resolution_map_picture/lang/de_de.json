@@ -84,7 +84,7 @@
   "high_resolution_map_picture.share.problem.bad_line": "Das ist keine ganze Zeile. Sie fängt mit https:// an und hat hinten ein #.",
   "high_resolution_map_picture.share.problem.no_world": "Geh in die Oberwelt und warte ein paar Sekunden, dann weiß die Mod, in welcher Welt du bist.",
   "high_resolution_map_picture.share.notice.shared": "Deine Erkundung wird immer geteilt: außerhalb der öffentlichen Gebiete sehen sie nur Mitglieder.",
-  "high_resolution_map_picture.share.notice.history": "Die Karte zeichnet deinen Verlauf auf (eigene Blöcke, grobe Bewegung, Tode); lesen können ihn du und das Team. Mit Standort an sehen Mitglieder dich überall. /map position off blendet dich aus, der Verlauf läuft weiter.",
+  "high_resolution_map_picture.share.notice.history": "Die Karte zeichnet deinen Verlauf auf (eigene Blöcke, Kisten, grobe Bewegung, Tode); lesen können ihn du und das Team, auch unter /map history. Mit Standort an sehen Mitglieder dich überall. /map position off blendet dich aus, der Verlauf läuft weiter.",
   "high_resolution_map_picture.share.status.members": "Verbunden. Außerhalb der Gebiete: nur für Mitglieder sichtbar. %s Stellen gesendet.",
   "high_resolution_map_picture.share.status.locked": "Verbunden. Sperrzone: Von hier wird nichts gesendet.",
   "high_resolution_map_picture.share.status.off": "Nicht verbunden. Es wird nichts gesendet.",

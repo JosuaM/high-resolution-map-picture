@@ -119,6 +119,14 @@ public final class MapScreen extends CompatScreen implements MapView {
     /** What the floating panel shows, or {@code none} (for automated tests). */
     public String section() { return panel.section() == null ? "none" : panel.section().id(); }
 
+    /** Whether this place of the screen is covered by the floating window. */
+    public boolean covered(double x, double y) { return panel.contains(x, y); }
+
+    /** Centres a place in the part of the map that the floating window leaves free. */
+    public void centerBeside(double blockX, double blockZ) {
+        centerOn(blockX + (panel.section() == null ? 0 : (SidePanel.WIDTH + 8) / 2.0 / zoom), blockZ);
+    }
+
     /** The buttons of the top bar, by the id of their tab (for automated tests). */
     public List<String> tabs() { return panel.tabs().stream().map(PanelTab::id).toList(); }
 

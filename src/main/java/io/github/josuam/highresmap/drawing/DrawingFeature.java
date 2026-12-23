@@ -122,7 +122,7 @@ public final class DrawingFeature implements Feature {
         for (int i = 1; i < path.size(); i++) segment(g, view, path.get(i - 1), path.get(i), width, color);
     }
 
-    private static void segment(GuiGraphicsExtractor g, MapView view, double[] a, double[] b, int width, int color) {
+    public static void segment(GuiGraphicsExtractor g, MapView view, double[] a, double[] b, int width, int color) {
         if (a[0] < 0 && b[0] < 0 || a[1] < 0 && b[1] < 0 || a[0] > view.width() && b[0] > view.width()
                 || a[1] > view.height() && b[1] > view.height()) return;
         double dx = b[0] - a[0], dy = b[1] - a[1];

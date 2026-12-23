@@ -8,18 +8,13 @@ import io.github.josuam.highresmap.share.core.Trail;
 import io.github.josuam.highresmap.share.core.Worlds;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.List;
-import net.fabricmc.fabric.api.event.client.player.ClientPlayerBlockBreakEvents;
-import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.InteractionResult;
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 
@@ -34,8 +29,8 @@ public final class Members {
 
     private static final MapObjects OBJECTS = new MapObjects();
     private static final Trail TRAIL = new Trail();
-    /** Ticks: a movement point at most every 15 s, the time every 30 s, a block is looked at again after ½ s. */
-    private static final int MOVE_TICKS = 300, TIME_TICKS = 600, BLOCK_TICKS = 10, CHECKS = 100;
+    /** Ticks: a movement point at most every 15 s, the time every 30 s. */
+    private static final int MOVE_TICKS = 300, TIME_TICKS = 600;
     /**
      * The history goes out every two minutes: every bundle costs the free plan of the map server two written rows. Earlier,
      * but at most every 30 s, only when a bundle is about full.
@@ -50,9 +45,6 @@ public final class Members {
     private static volatile Sender.Welcome welcome;
     private static volatile Access access;
 
-    private record Check(Level level, BlockPos pos, Block block, boolean placed, int due) {}
-
-    private static final Deque<Check> checks = new ArrayDeque<>();
     private static int ticks, connection, movedAt, sentAt, timeAt, againAt, toldTimeAt;
     private static long clock = -1;
     private static boolean dead, noticed, sending;
@@ -60,28 +52,29 @@ public final class Members {
     private static BlockPos movedTo;
 
     private static Worlds.World scopeOf, scope;
+    /** The world of the last tick, for what is reported between ticks. */
+    private static Worlds.World here;
     private static Sender.Welcome scopeWelcome;
     private static int scopeRevision = -1;
 
     private Members() {}
 
-    static void init() {
-        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (welcome != null && level.isClientSide() && player == Minecraft.getInstance().player
-                    && player.getItemInHand(hand).getItem() instanceof BlockItem item) {
-                for (BlockPos pos : new BlockPos[] {hit.getBlockPos(), hit.getBlockPos().relative(hit.getDirection())}) {
-                    if (!level.getBlockState(pos).is(item.getBlock())) check(level, pos, item.getBlock(), true);
-                }
-            }
-            return InteractionResult.PASS;
-        });
-        ClientPlayerBlockBreakEvents.AFTER.register((level, player, pos, state) -> {
-            if (welcome != null) check(level, pos, state.getBlock(), false);
-        });
-    }
-
-    private static void check(Level level, BlockPos pos, Block block, boolean placed) {
-        if (checks.size() < CHECKS) checks.add(new Check(level, pos.immutable(), block, placed, ticks + BLOCK_TICKS));
+    /**
+     * One thing the player did himself (a block, a box), for the history on the map server. Nothing is taken without such a
+     * connection or inside a lock zone.
+     *
+     * @param block the block it happened to, {@code details} at most 120 characters
+     */
+    public static void record(String type, Level level, BlockPos pos, Block block, String details, boolean unsure) {
+        Sender.Welcome more = welcome;
+        if (more == null) return;
+        String dimension = ChangeWatcher.dimension((ClientLevel) level);
+        if (here != null && here.locked(dimension, pos.getX(), pos.getZ())) return;
+        JsonObject entry = entry(type, more, dimension, pos);
+        entry.addProperty("block", BuiltInRegistries.BLOCK.getKey(block).toString());
+        if (!details.isEmpty()) entry.addProperty("details", details);
+        if (unsure) entry.addProperty("sicherheit", "unsicher");
+        TRAIL.add(entry);
     }
 
     /** The objects of the map this player may see. */
@@ -154,8 +147,8 @@ public final class Members {
     /** Once per game tick while sharing. */
     static void tick(Minecraft mc, Sender sender, Worlds.World world, String map) {
         ticks++;
+        here = world;
         Sender.Welcome more = welcome;
-        lookAtBlocks(mc, world, more);
         if (more == null || mc.player == null || mc.level == null) {
             access = null;
             return;
@@ -220,20 +213,6 @@ public final class Members {
         if (now != 0 && !sending && (ticks >= sentAt + TRAIL_TICKS || TRAIL.size() >= TRAIL_FULL && ticks >= sentAt + TRAIL_APART_TICKS)) {
             sentAt = ticks;
             send(mc, sender, now);
-        }
-    }
-
-    private static void lookAtBlocks(Minecraft mc, Worlds.World world, Sender.Welcome more) {
-        while (!checks.isEmpty() && checks.peek().due <= ticks) {
-            Check c = checks.poll();
-            if (more == null || mc.level == null || c.level != mc.level) continue;
-            // Only what is really so half a second later counts: the server may have refused it.
-            if (mc.level.getBlockState(c.pos).is(c.block) != c.placed) continue;
-            String dimension = ChangeWatcher.dimension(mc.level);
-            if (world.locked(dimension, c.pos.getX(), c.pos.getZ())) continue;
-            JsonObject entry = entry(c.placed ? "block_setzen" : "block_entfernen", more, dimension, c.pos);
-            entry.addProperty("block", BuiltInRegistries.BLOCK.getKey(c.block).toString());
-            TRAIL.add(entry);
         }
     }
 
@@ -317,7 +296,7 @@ public final class Members {
         access = null;
         OBJECTS.clear();
         TRAIL.clear();
-        checks.clear();
+        here = null;
         connection = 0;
         clock = -1;
         dead = false;

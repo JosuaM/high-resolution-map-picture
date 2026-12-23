@@ -210,7 +210,6 @@ public final class ShareClient {
         ShareConfig.load();
         loadRemote();
         MapSync.register();
-        Members.init();
         ClientTickEvents.END_CLIENT_TICK.register(ShareClient::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             try {

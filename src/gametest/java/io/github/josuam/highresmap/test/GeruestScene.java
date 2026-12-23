@@ -94,7 +94,7 @@ final class GeruestScene {
         ctx.setScreen(MapScreen::new);
         ctx.waitTicks(10);
         List<String> tabs = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).tabs());
-        if (!tabs.equals(List.of("share", "picture", "settings"))) throw new AssertionError("Buttons in the bar: " + tabs);
+        if (!tabs.equals(List.of("trail", "share", "picture", "settings"))) throw new AssertionError("Buttons in the bar: " + tabs);
         int width = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
         int[] before = {1, 2, 30, 40};

@@ -9,6 +9,7 @@ import io.github.josuam.highresmap.friends.FriendsFeature;
 import io.github.josuam.highresmap.inbox.InboxFeature;
 import io.github.josuam.highresmap.report.ReportFeature;
 import io.github.josuam.highresmap.tasks.TaskFeature;
+import io.github.josuam.highresmap.trail.TrailFeature;
 import io.github.josuam.highresmap.waypoints.Waypoints;
 import java.util.List;
 import java.util.function.Consumer;
@@ -16,7 +17,8 @@ import java.util.function.Consumer;
 /** Die Liste aller Funktionen. Ein Fehler in einer hält die anderen und das Spiel nicht auf. */
 public final class Features {
     private static final List<Feature> ALL = List.of(new TeamCommands(), new Waypoints(), new ReportFeature(), new FriendsFeature(),
-            new InboxFeature(), new DrawingFeature(), new DayNightFeature(), new TaskFeature());
+            new InboxFeature(), new DrawingFeature(), new DayNightFeature(), new TaskFeature(),
+            new TrailFeature());
 
     private Features() {}
 

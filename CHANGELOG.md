@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.32.0
+**Großes Update**
+
+- Aufgaben: Reiter mit offen, übernommen und erledigt, Marker auf der Karte, „Ich mach das“ und Abhaken. Helfer und Team legen sie per Rechtsklick auf die Karte an, das Team löscht. `/map tasks` öffnet den Reiter.
+- Aufgabenliste links neben dem Inventar (in den Einstellungen einschalten) und angepinnt im Spiel: links, rechts oder frei.
+- Events: `/map event start <Name>` und `/map event stop` (Team). Während eines Events steht die Liste von selbst am Inventar, und Tode erscheinen mit Koordinaten im Chat.
+- Todespunkte auf der Karte für Mitglieder; deinen eigenen löschst du per Rechtsklick.
+
 ## 0.31.0
 **Großes Update**
 

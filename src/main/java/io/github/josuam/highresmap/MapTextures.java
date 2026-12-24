@@ -482,7 +482,7 @@ final class MapTextures {
         Region region = stamp == 0 ? null : store.readRegion(layer, rx, rz);
         if (region == null) return false;
         for (int lod = 2; lod <= 16; lod <<= 1) {
-            int[] image = Overview.colors(region, store.palette, lod, lit ? new Overview.Shading(strength, length, null) : null);
+            int[] image = Overview.colors(region, texturesFor(store), lod, lit ? new Overview.Shading(strength, length, null) : null);
             if (stamp != imageStamp(store, key, lit, strength, length)) break; // währenddessen neu geschrieben
             try {
                 ImageCache.write(store.imageFile(layer, rx, rz, lod), stamp, Region.SIZE / lod, image);
@@ -582,7 +582,7 @@ final class MapTextures {
             // In voller Auflösung reichen Schatten und Gelände über den Kachelrand: dann gehören die Nachbarn dazu.
             Overview.Shading shading = !lit ? null : new Overview.Shading(strength, length,
                     key.lod() > 1 ? null : (dx, dz) -> store.heights(key.dimension(), key.rx() + dx, key.rz() + dz));
-            int[] image = Overview.colors(region, store.palette, key.lod(), shading);
+            int[] image = Overview.colors(region, texturesFor(store), key.lod(), shading);
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                 try {
                     upload(mc, key, e, image, size, state, gen, warm);
@@ -606,9 +606,10 @@ final class MapTextures {
 
     /** Stand, für den ein abgelegtes Kachelbild gilt; {@code 0}: nichts ablegen und nichts Abgelegtes nehmen. */
     private static long imageStamp(MapStore store, Key key, boolean lit, int strength, int length) {
-        if (!lit) return store.fileStamp(key.dimension(), key.rx(), key.rz());
-        long stamp = key.lod() > 1 ? store.fileStamp(key.dimension(), key.rx(), key.rz()) : store.surroundingStamp(key.dimension(), key.rx(), key.rz());
-        return stamp == 0 ? 0 : stamp * 1_000_003 + strength * 1000L + length;
+        long stamp = key.lod() > 1 || !lit ? store.fileStamp(key.dimension(), key.rx(), key.rz()) : store.surroundingStamp(key.dimension(), key.rx(), key.rz());
+        if (stamp == 0) return 0;
+        if (lit) stamp = stamp * 1_000_003 + strength * 1000L + length;
+        return stamp * 31 + Overview.LOOK;
     }
 
     /**

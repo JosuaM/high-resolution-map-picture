@@ -2,6 +2,9 @@ package io.github.josuam.highresmap.core;
 
 /** The overview map shown in the game: one pixel per block (or coarser), colours only, with simple relief. */
 public final class Overview {
+    /** Steigt, wenn sich die Farben der Übersicht ändern: abgelegte Bilder werden dann neu gezeichnet (und bis dahin noch gezeigt). */
+    public static final int LOOK = 2;
+
     private Overview() {}
 
     /** Höhen der Nachbarkacheln für die Beleuchtung; {@code dx, dz} von -1 bis 1. {@code null}: keine Kachel. */
@@ -13,12 +16,12 @@ public final class Overview {
     public record Shading(int strength, int length, Neighbours around) {}
 
     /** ARGB per block of the tile; unknown blocks are 0 (transparent). */
-    public static int[] colors(Region region, Palette palette) {
-        return colors(region, palette, 1, null);
+    public static int[] colors(Region region, Textures textures) {
+        return colors(region, textures, 1, null);
     }
 
-    public static int[] colors(Region region, Palette palette, int factor) {
-        return colors(region, palette, factor, null);
+    public static int[] colors(Region region, Textures textures, int factor) {
+        return colors(region, textures, factor, null);
     }
 
     /**
@@ -27,7 +30,8 @@ public final class Overview {
      * That is many times faster than drawing every block and merging afterwards; zoomed far out it looks the same.
      * {@code shading}: mit {@link Light} beleuchtet; {@code null}: nur das einfache Relief.
      */
-    public static int[] colors(Region region, Palette palette, int factor, Shading shading) {
+    public static int[] colors(Region region, Textures textures, int factor, Shading shading) {
+        Palette palette = textures.palette();
         int f = Math.max(1, factor), n = Region.SIZE / f;
         int[] out = new int[n * n];
         boolean full = f == 1;
@@ -37,14 +41,14 @@ public final class Overview {
         for (int oz = 0; oz < n; oz++) {
             for (int ox = 0; ox < n; ox++) {
                 if (full) {
-                    int c = column(region, palette, ox, oz, true, shading == null);
+                    int c = column(region, palette, textures, ox, oz, true, shading == null);
                     if (c != 0) out[oz * n + ox] = c;
                     continue;
                 }
                 int sumR = 0, sumG = 0, sumB = 0, count = 0, level = 0;
                 for (int sz = 0; sz < f; sz += stride) {
                     for (int sx = 0; sx < f; sx += stride) {
-                        int c = column(region, palette, ox * f + sx, oz * f + sz, false, shading == null);
+                        int c = column(region, palette, textures, ox * f + sx, oz * f + sz, false, shading == null);
                         if (c == 0) continue;
                         sumR += (c >> 16) & 255;
                         sumG += (c >> 8) & 255;
@@ -114,7 +118,7 @@ public final class Overview {
      * The composited colour of one column; 0 where nothing is known. {@code blend}: average biome colours with the neighbours.
      * {@code relief}: das einfache Relief gleich mitrechnen (ohne Beleuchtung).
      */
-    private static int column(Region region, Palette palette, int x, int z, boolean blend, boolean relief) {
+    private static int column(Region region, Palette palette, Textures textures, int x, int z, boolean blend, boolean relief) {
         int i = z * Region.SIZE + x;
         if (!region.isKnown(i)) return 0;
         float cr = 0, cg = 0, cb = 0, ca = 0;
@@ -123,23 +127,21 @@ public final class Overview {
             if (id == 0) continue;
             Palette.Entry entry = palette.get(id);
             if (entry == null) continue;
-            int avg = entry.average();
+            int avg = textures.flat(id);
             // Blockstellen der Welt, damit die Mischung ihre Kachel erkennt; über den Rand hinaus wird nicht gemischt.
             int tint = blend ? Tints.blended((bx, bz) -> Math.floorDiv(bx, Region.SIZE) == region.rx && Math.floorDiv(bz, Region.SIZE) == region.rz ? region : null,
                     region, region.rx * Region.SIZE + x, region.rz * Region.SIZE + z, layer) : region.tint[layer][i];
             float qr = ((avg >> 16) & 255) * ((tint >> 16) & 255) / 255f;
             float qg = ((avg >> 8) & 255) * ((tint >> 8) & 255) / 255f;
             float qb = (avg & 255) * (tint & 255) / 255f;
-            float alpha = 1f, darkness = 1f;
+            float alpha = (avg >>> 24) / 255f, darkness = 1f;
             if (entry.isWater()) {
                 int depth = 6;
                 for (int below = layer + 1; below < Region.LAYERS; below++) {
                     if (region.paletteId[below][i] != 0) { depth = Math.max(1, region.height[layer][i] - region.height[below][i]); break; }
                 }
-                alpha = 0.55f + 0.37f * Math.min(depth, 16) / 16f;
+                alpha *= 0.55f + 0.37f * Math.min(depth, 16) / 16f;
                 darkness = (float) Math.max(0.40, Math.pow(0.94, depth));
-            } else if (!entry.isOpaque() && !entry.isLeaves()) {
-                alpha = 0.6f; // plants and glass only partly cover what is below
             }
             float rest = (1f - alpha) * darkness;
             cr = qr * alpha + cr * rest;

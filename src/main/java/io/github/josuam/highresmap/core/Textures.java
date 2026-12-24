@@ -25,6 +25,8 @@ public final class Textures {
 
     public Textures(MapStore store) { this.store = store; }
 
+    Palette palette() { return store.palette; }
+
     /** Side length of the largest texture used so far (16 without a high-resolution resource pack). */
     public int largestSize() {
         int largest = 16;
@@ -148,6 +150,44 @@ public final class Textures {
         return result;
     }
 
+    /** Die Flächen aller Einträge zum Stand {@code revision} der Palette; 0: noch nicht gemessen. */
+    private record Flats(int revision, int[] argb) {}
+
+    private volatile Flats flats = new Flats(0, new int[0]);
+
+    /**
+     * Ein ganzer Block als eine Farbe (ARGB): der Durchschnitt genau der Bildpunkte, die nah herangezoomt dort stehen. Die
+     * Deckkraft sagt, wie viel vom Darunter zu sehen bleibt: eine Blume bedeckt wenig, Glas mehr, Laub alles. Damit hat die
+     * Karte weit draußen dieselben Farben wie nah.
+     */
+    public int flat(int paletteId) {
+        Flats f = flats;
+        if (f.revision == store.palette.revision() && paletteId < f.argb.length && f.argb[paletteId] != 0) return f.argb[paletteId];
+        int revision = store.palette.revision();
+        int[] pixels = null;
+        while (pixels == null) {
+            try {
+                pixels = computeScaled(paletteId, 16, false);
+            } catch (IOException e) {
+                // Gerade nicht lesbar: noch einmal, nach TRIES Versuchen gilt das Bild als fehlend. Geraten wird nicht, die Bilder bleiben liegen.
+            }
+        }
+        long alpha = 0;
+        for (int c : pixels) alpha += c >>> 24;
+        int cover = (int) ((alpha + pixels.length / 2) / pixels.length);
+        int argb = cover == 0 ? 0xFFFFFF : cover << 24 | averageColor(pixels);
+        synchronized (this) {
+            f = flats;
+            if (f.revision != revision || paletteId >= f.argb.length) {
+                int size = Math.max(paletteId + 1, store.palette.size() + 64);
+                f = new Flats(revision, f.revision == revision ? Arrays.copyOf(f.argb, size) : new int[size]);
+            }
+            f.argb[paletteId] = argb;
+            flats = f;
+        }
+        return argb;
+    }
+
     private static int darken(int argb, double factor) {
         int r = (int) (((argb >> 16) & 255) * factor), g = (int) (((argb >> 8) & 255) * factor), b = (int) ((argb & 255) * factor);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
@@ -180,7 +220,7 @@ public final class Textures {
         }
     }
 
-    /** Average colour of a texture (RGB, weighted by alpha), used by the overview map. */
+    /** Average colour of a texture (RGB, weighted by alpha). */
     public static int averageColor(int[] argb) {
         long sumA = 0, sumR = 0, sumG = 0, sumB = 0;
         for (int c : argb) {

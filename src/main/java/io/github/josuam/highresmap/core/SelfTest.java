@@ -18,6 +18,7 @@ public final class SelfTest {
         Path folder = Path.of(args.length > 0 ? args[0] : "selftest");
         Files.createDirectories(folder);
         keptImagesAndShownTiles(folder);
+        farColours();
         lighting();
         movement();
         changelog();
@@ -141,7 +142,7 @@ public final class SelfTest {
         if (!reloaded.tileFileExists("minecraft:overworld", 0, 0) || reloaded.tileFileExists("minecraft:overworld", 77, 77)) {
             throw new IllegalStateException("tileFileExists is wrong");
         }
-        int[] overview = Overview.colors(loaded, reloaded.palette);
+        int[] overview = Overview.colors(loaded, new Textures(reloaded));
         BufferedImage overviewImage = new BufferedImage(160, 160, BufferedImage.TYPE_INT_ARGB);
         for (int z = 0; z < 160; z++) for (int x = 0; x < 160; x++) overviewImage.setRGB(x, z, overview[z * Region.SIZE + x]);
         ImageIO.write(overviewImage, "png", folder.resolve("test-overview.png").toFile());
@@ -383,12 +384,13 @@ public final class SelfTest {
         }
         store.keep("minecraft_overworld", west);
         store.keep("minecraft_overworld", here);
+        Textures textures = new Textures(store);
         Overview.Shading shading = new Overview.Shading(40, 100, (dx, dz) -> store.heights("minecraft_overworld", dx, dz));
-        int[] lit = Overview.colors(here, store.palette, 1, shading), plain = Overview.colors(here, store.palette);
+        int[] lit = Overview.colors(here, textures, 1, shading), plain = Overview.colors(here, textures);
         int edge = 100 * Region.SIZE + 2, middle = 100 * Region.SIZE + 200;
         if ((lit[edge] & 255) >= (lit[middle] & 255) - 8) throw new IllegalStateException("No shadow across the tile edge");
         if (lit[middle] != plain[middle]) throw new IllegalStateException("Light changed flat ground");
-        if ((Overview.colors(here, store.palette, 4, new Overview.Shading(40, 100, null))[0] & 0xFF000000) == 0) {
+        if ((Overview.colors(here, textures, 4, new Overview.Shading(40, 100, null))[0] & 0xFF000000) == 0) {
             throw new IllegalStateException("The coarse lit picture is empty");
         }
         long before = store.surroundingStamp("minecraft_overworld", 0, 0);
@@ -400,6 +402,43 @@ public final class SelfTest {
     }
 
     /** Abgelegte Kartenbilder gelten nur für genau den Stand der Dateien; zum Zeichnen gelesene Kacheln werden geteilt. */
+    /** Weit draußen hat jeder Block dieselbe Farbe wie der Durchschnitt des nah gezeichneten: Wasser, Laub, Pflanzen und Glas. */
+    private static void farColours() throws Exception {
+        MapStore store = new MapStore(Files.createTempDirectory("hrmp-far"), 8);
+        writeNoiseTexture(store, "t/stone", 0x7F7F7F, 12);
+        writeWaterTexture(store, "t/water", 0xB0B0B0, 180);
+        writeLeavesTexture(store, "t/leaves");
+        writePlantTexture(store, "t/plant");
+        BufferedImage pane = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        for (int i = 0; i < 16; i++) { pane.setRGB(i, 0, 0xFFE0F0F8); pane.setRGB(0, i, 0xFFE0F0F8); }
+        save(store, "t/glass", pane);
+        String[] names = {"t/water", "t/leaves", "t/plant", "t/glass", "t/stone"};
+        int[] flags = {Palette.WATER, Palette.LEAVES, 0, 0, Palette.OPAQUE};
+        int[] tints = {0x3F76E4, 0x59AE30, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF};
+        short stone = (short) store.palette.idFor("t/stone", Palette.OPAQUE, 0x7F7F7F, "stone");
+        Region region = new Region(0, 0);
+        for (int n = 0; n < names.length; n++) {
+            // Die gemerkte Durchschnittsfarbe ist absichtlich falsch: es zählt das Bild.
+            short id = n == 4 ? stone : (short) store.palette.idFor(names[n], flags[n], 0xFF00FF, names[n]);
+            for (int z = 0; z < 16; z++) for (int x = n * 16; x < n * 16 + 16; x++) {
+                region.set(Region.index(x, z), new short[] {id, 0, stone}, new short[] {64, 0, (short) (n == 0 ? 58 : 64)}, new int[] {tints[n], 0, 0xFFFFFF});
+            }
+        }
+        store.keep("minecraft_overworld", region);
+        int[] far = Overview.colors(region, new Textures(store));
+        for (int n = 0; n < names.length; n++) {
+            int[] near = new ImageRenderer.Piece(store).draw("minecraft_overworld", n * 16 + 8, 8, 1, 16, 0, 100);
+            int seen = far[8 * Region.SIZE + n * 16 + 8];
+            for (int shift = 0; shift <= 16; shift += 8) {
+                int sum = 0;
+                for (int c : near) sum += c >> shift & 255;
+                if (Math.abs(sum / near.length - (seen >> shift & 255)) > 3) {
+                    throw new IllegalStateException(names[n] + " looks different from far away: " + Integer.toHexString(seen) + ", near " + sum / near.length + " at bit " + shift);
+                }
+            }
+        }
+    }
+
     private static void keptImagesAndShownTiles(Path folder) throws Exception {
         if (Files.isDirectory(folder.resolve("kept"))) { // Reste eines früheren Laufs
             try (var old = Files.walk(folder.resolve("kept"))) {

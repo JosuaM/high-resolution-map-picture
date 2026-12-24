@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.38.4
+**Fehlerbehebung**
+
+- Die Karte hat weit draußen dieselben Farben wie nah: Wasser ist nicht mehr zu blau, Blumen sprenkeln keine Wiesen mehr, Laub und Glas passen.
+- Beim ersten Öffnen zeichnet die Karte ihre Übersicht dafür einmal neu.
+
 ## 0.38.3
 **Fehlerbehebung**
 

@@ -90,7 +90,11 @@ public final class MapObjects {
      */
     public synchronized Long page(JsonObject answer, boolean first) {
         if (!answer.has("ok") || !answer.get("ok").getAsBoolean()) return null;
-        if (first && answer.has("neuLaden") && answer.get("neuLaden").getAsBoolean()) clear();
+        if (first && answer.has("neuLaden") && answer.get("neuLaden").getAsBoolean()) {
+            // Die Sperrzonen bleiben: Die Begrüßung nannte alle, und bis zur letzten Seite darf nichts von dort hinausgehen.
+            all.values().removeIf(o -> !"zone".equals(text(o, "typ")));
+            change = -1;
+        }
         for (JsonElement element : answer.getAsJsonArray("objekte")) put(element.getAsJsonObject());
         if (answer.has("geloescht")) {
             for (JsonElement element : answer.getAsJsonArray("geloescht")) all.remove(text(element.getAsJsonObject(), "objektId"));

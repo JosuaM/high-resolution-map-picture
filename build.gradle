@@ -130,6 +130,10 @@ if (hasProperty('bedienung')) {
 if (hasProperty('funktionen')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.funktionen', 'true' }
 }
+// -PnurStats: nur die Clan-Stats (StatsScene).
+if (project.hasProperty('nurStats')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.nurStats', 'true' }
+}
 // -Ptempo: statt des normalen Tests die Tempo-Messung mit großen Kartendaten (test/TempoScene).
 if (hasProperty('tempo')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.tempo', 'true' }
@@ -154,3 +158,28 @@ tasks.register('selfTest', JavaExec) {
     mainClass = 'io.github.josuam.highresmap.core.SelfTest'
     args layout.buildDirectory.dir('selftest').get().asFile.absolutePath
 }
+
+// Symbole und Texte, die der Code beim Namen nennt, müssen da sein: sonst steht im Spiel die Fehltextur oder der rohe Schlüssel.
+tasks.register('namenPruefen') {
+    def quellen = fileTree('src') { include '*/java/**/*.java'; exclude 'gametest/**' }
+    def symbole = fileTree('src/main/resources/assets/high_resolution_map_picture/textures/gui/icon')
+    def sprachen = fileTree('src/main/resources/assets') { include '*/lang/*.json' }
+    inputs.files(quellen, symbole, sprachen)
+    outputs.upToDateWhen { true }
+    doLast {
+        def bilder = symbole.collect { it.name.replaceAll(/_\d+\.png$/, '') } as Set
+        def texte = [:].withDefault { [] as Set }
+        sprachen.each { texte[it.name].addAll(new groovy.json.JsonSlurper().parse(it, 'UTF-8').keySet()) }
+        def fehler = []
+        texte.each { sprache, da -> texte.each { andere, dort -> (dort - da).each { fehler << "Text $it fehlt in $sprache" } } }
+        quellen.each { datei ->
+            def code = datei.getText('UTF-8')
+            (code =~ /(?:Icons\.draw\(g|iconButton\([^"\n]*?), "(\w+)"/).each { if (!(it[1] in bilder)) fehler << "Symbol ${it[1]} fehlt (${datei.name})" }
+            (code =~ /\b(?:button|halfButton|buttonAt|confirmed|actionIcon|super)\("[\w.]+", (?:"[\w.]+", )?"([a-z]+)"[,)]/).each { if (!(it[1] in bilder)) fehler << "Symbol ${it[1]} fehlt (${datei.name})" }
+            // Mit Punkt am Ende oder mit „+“ dahinter wird der Schlüssel erst im Spiel zusammengesetzt.
+            (code =~ /"((?:high_resolution_map_picture|hrmp_\w+)\.[\w.]*\w)"(?! \+)/).each { if (!(it[1] in texte['de_de.json'])) fehler << "Text ${it[1]} fehlt (${datei.name})" }
+        }
+        if (fehler) throw new GradleException(fehler.unique().join('\n'))
+    }
+}
+tasks.named('check') { dependsOn 'namenPruefen' }

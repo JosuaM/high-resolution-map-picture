@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.panel;
 
+import io.github.josuam.highresmap.waypoints.Points;
 import io.github.josuam.highresmap.Settings;
 import static io.github.josuam.highresmap.SidePanel.GAP;
 import static io.github.josuam.highresmap.SidePanel.INNER;
@@ -359,9 +360,15 @@ public final class AdminPanel extends PanelTab {
         panel.gap(ROW + GAP);
     }
 
+    /** Die gezeigte Dimension; Sperrzonen und Gebiete nennen die Welt daneben. */
     private String dimension() {
-        String shown = panel.screen().serverDimension();
-        return shown == null ? "overworld" : shown;
+        String shown = Points.dimensionOf(panel.screen().layer());
+        return shown == null ? Points.OVERWORLD : shown;
+    }
+
+    /** Löschzonen kennen keine Welt: der Name der Dimension trägt sie als Vorsatz („event_nether“). */
+    private static String plain(String dimension) {
+        return dimension.substring(dimension.lastIndexOf('_') + 1);
     }
 
     /** Die vier Ecken aus den Feldern, oder {@code null} mit Hinweis. */
@@ -418,7 +425,8 @@ public final class AdminPanel extends PanelTab {
         int[] r = rect();
         if (r == null) return;
         JsonObject c = Manage.cmd("ausblenden");
-        c.addProperty("dim", dimension());
+        String shown = panel.screen().serverDimension();
+        c.addProperty("dim", shown == null ? dimension() : shown);
         if (!area.isBlank()) c.addProperty("name", area.strip());
         corners(c, r);
         run(c);
@@ -525,8 +533,8 @@ public final class AdminPanel extends PanelTab {
     /** Eine Zeile der vorhandenen Gebiete: hinspringen, darunter entfernen (mit Rückfrage). */
     private void row(String id, String label, String dimension, JsonObject corners, Runnable remove) {
         int ax = corners.get("x1").getAsInt(), az = corners.get("z1").getAsInt(), bx = corners.get("x2").getAsInt(), bz = corners.get("z2").getAsInt();
-        String words = (label.isEmpty() ? ax + " " + az : label) + (dimension.equals(dimension()) ? "" : " (" + dimension + ")");
-        panel.button("admin_go_" + id, "rect", words, () -> jump((ax + bx) / 2.0, (az + bz) / 2.0), null);
+        String words = (label.isEmpty() ? ax + " " + az : label) + (plain(dimension).equals(dimension()) ? "" : " (" + dimension + ")");
+        panel.button("admin_go_" + id, "rect", words, () -> panel.screen().jumpTo(plain(dimension), (ax + bx) / 2, (az + bz) / 2), null);
         panel.confirmed("admin_remove_" + id, "clear", T + "remove", remove);
     }
 
@@ -603,27 +611,27 @@ public final class AdminPanel extends PanelTab {
     }
 
     private void run(JsonObject command) {
-        answered(Manage.ask(command), "fehler");
+        answered(Manage.ask(command));
     }
 
     private void object(JsonObject request) {
-        answered(ShareClient.object(request), "fehler");
+        answered(ShareClient.object(request));
     }
 
-    private void answered(CompletableFuture<JsonObject> asking, String problem) {
+    private void answered(CompletableFuture<JsonObject> asking) {
         if (asking == null) {
             say(SidePanel.text("high_resolution_map_picture.share.team.no_right"), BAD);
             return;
         }
         say(SidePanel.text(T + "working"), MUTED);
         asking.whenComplete((answer, error) -> Minecraft.getInstance().execute(() -> {
-            boolean good = error == null && answer != null && !answer.has(problem) && (!answer.has("ok") || answer.get("ok").getAsBoolean());
+            boolean good = error == null && answer != null && !answer.has("fehler") && (!answer.has("ok") || answer.get("ok").getAsBoolean());
             if (good) {
                 status = SidePanel.text(T + "saved");
                 statusColor = GOOD;
             } else {
-                status = answer != null && answer.has(problem)
-                        ? SidePanel.text("high_resolution_map_picture.share.team.error", text(answer, problem))
+                status = answer != null && answer.has("fehler")
+                        ? SidePanel.text("high_resolution_map_picture.share.team.error", text(answer, "fehler"))
                         : SidePanel.text("high_resolution_map_picture.share.team.failed");
                 statusColor = BAD;
             }
@@ -654,14 +662,16 @@ public final class AdminPanel extends PanelTab {
     public static void outlines(GuiGraphicsExtractor g, MapView view) {
         AdminPanel tab = drawing;
         if (tab == null || tab.stand == null || tab.panel == null || System.currentTimeMillis() - tab.shownAt > 500) return;
-        String shown = view.serverDimension();
+        String shown = Points.dimensionOf(view.layer());
         JsonObject world = tab.currentWorld(tab.allWorlds());
         if (world != null) for (JsonElement e : world.getAsJsonArray("gebiete")) outline(g, view, shown, e.getAsJsonObject(), "dim", e.getAsJsonObject(), 0xFF40E060);
         for (JsonObject zone : Members.objects().of("zone")) {
             JsonObject d = object(zone, "daten");
-            if (d != null) outline(g, view, shown, zone, "dimension", d, 0xFFFFA030);
+            JsonElement own = zone.get("welt");
+            boolean elsewhere = Members.world() != null && own != null && !own.isJsonNull() && own.getAsInt() != Members.world();
+            if (d != null && !elsewhere) outline(g, view, shown, zone, "dimension", d, 0xFFFFA030);
         }
-        for (JsonObject zone : list(tab.stand, "gebiete")) outline(g, view, shown, zone, "dim", zone, 0xFFFF4040);
+        for (JsonObject zone : list(tab.stand, "gebiete")) outline(g, view, view.serverDimension(), zone, "dim", zone, 0xFFFF4040);
     }
 
     private static void outline(GuiGraphicsExtractor g, MapView view, String shown, JsonObject of, String key, JsonObject c, int color) {

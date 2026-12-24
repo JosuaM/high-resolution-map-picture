@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap;
 
+import java.util.List;
 import io.github.josuam.highresmap.feature.Features;
 import io.github.josuam.highresmap.share.core.NetStats;
 import net.minecraft.client.Minecraft;
@@ -57,7 +58,7 @@ final class Hud {
 
     /** The measuring values of the map speed, one small line each, below everything else at the top left. */
     private static void messung(GuiGraphicsExtractor g, Font font, int y) {
-        java.util.List<String> lines = Messung.zeilen();
+        List<String> lines = Messung.zeilen();
         int w = 0;
         for (String line : lines) w = Math.max(w, font.width(line));
         g.fill(2, y - 1, 6 + w, y + lines.size() * 10 - 1, 0x90101820);

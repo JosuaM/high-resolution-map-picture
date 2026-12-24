@@ -7,6 +7,8 @@ import com.google.gson.JsonParser;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.share.core.Sender;
+import io.github.josuam.highresmap.share.core.Web;
+import io.github.josuam.highresmap.share.core.Worlds;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -14,10 +16,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.BitSet;
@@ -55,7 +59,8 @@ public final class Biomes {
         final List<String> names = new ArrayList<>();
         /** Chunks, die der Kartenserver schon bekommen hat. */
         final BitSet sent = new BitSet(1024);
-        int revision = 1;
+        /** Über alle Welten verschieden: sonst hielte jemand ein Bild der vorigen Welt für das dieser Gegend. */
+        int revision = ++changes;
         boolean dirty;
 
         int number(String name) {
@@ -68,6 +73,9 @@ public final class Biomes {
             return i + 1;
         }
     }
+
+    /** Zählt jede Änderung an irgendeiner Gegend; nur unter der Sperre dieser Klasse. */
+    private static int changes;
 
     /** Was für eine Gegend bekannt ist, zum Zeichnen. */
     public record Grid(List<String> names, byte[] cells, long revision) {
@@ -91,6 +99,11 @@ public final class Biomes {
     private static ExecutorService worker;
     private static long saveAt;
     private static int sharedConnection;
+    /** Die Karte, für die {@link Tile#sent} gilt. */
+    private static String sharedMap = "";
+    /** Die letzten Nachrichten: Reißt die Leitung ab, weiß niemand, ob sie noch ankamen. */
+    private record Said(String key, BitSet chunks) {}
+    private static final ArrayDeque<Said> lastSaid = new ArrayDeque<>();
     private static long shareAt;
 
     private Biomes() {}
@@ -164,7 +177,7 @@ public final class Biomes {
         }
         int chunk = (cz & 31) << 5 | cx & 31;
         if (changed) {
-            tile.revision++;
+            tile.revision = ++changes;
             tile.dirty = true;
             tile.sent.clear(chunk);
         }
@@ -175,12 +188,20 @@ public final class Biomes {
         save();
         store = next;
         local.clear();
+        unsent.clear();
+        lastSaid.clear();
+        source = "";
+        forgetOthers();
+    }
+
+    /** Was andere gesehen haben, gehört zu einer Karte des Kartenservers. */
+    private static void forgetOthers() {
         remote.clear();
         grids.clear();
-        unsent.clear();
-        indexAt = 0;
         versions.clear();
         loaded.clear();
+        serverNames = List.of();
+        indexAt = pauseUntil = 0;
     }
 
     private static Tile local(String key, boolean create) {
@@ -195,7 +216,7 @@ public final class Biomes {
         // Lange nicht Gebrauchtes wieder vergessen.
         for (Iterator<Map.Entry<String, Tile>> it = local.entrySet().iterator(); local.size() > 600 && it.hasNext();) {
             var old = it.next();
-            if (!old.getValue().dirty && !unsent.contains(old.getKey())) it.remove();
+            if (!old.getValue().dirty && old.getValue() != tile) it.remove();
         }
         return tile;
     }
@@ -241,7 +262,7 @@ public final class Biomes {
         String key = dim + "/" + rx + "_" + rz;
         Tile mine = local(key, false), theirs = remote.get(key);
         if (mine == null && theirs == null) return null;
-        long revision = (mine == null ? 0 : mine.revision) * 1_000_000L + (theirs == null ? 0 : theirs.revision);
+        long revision = (long) (mine == null ? 0 : mine.revision) << 32 | (theirs == null ? 0 : theirs.revision);
         Grid grid = grids.get(key);
         if (grid != null && grid.revision() == revision) return grid;
         List<String> names = new ArrayList<>(mine == null ? List.of() : mine.names);
@@ -310,13 +331,33 @@ public final class Biomes {
 
     // ----- Zum Kartenserver ---------------------------------------------------------------------------------------------
 
-    /** Ab und zu eine Nachricht mit Chunks, die der Kartenserver noch nicht hat. Spielthread. */
-    public static synchronized void share(Sender sender, String dim) {
+    /**
+     * Ab und zu eine Nachricht mit Chunks, die der Kartenserver noch nicht hat. {@code map}: seine Karte, {@code scope}: was sie nimmt,
+     * ohne die Sperrzonen. Spielthread.
+     */
+    public static synchronized void share(Sender sender, String map, Worlds.World scope, String dim) {
         long now = System.currentTimeMillis();
         int connection = sender.biomes();
         if (connection == 0 || now < shareAt || store == null) return;
         shareAt = now + 3000;
-        if (connection != sharedConnection) sharedConnection = connection;
+        if (!map.equals(sharedMap)) {
+            // Eine andere Karte hat noch nichts davon.
+            sharedMap = map;
+            lastSaid.clear();
+            local.forEach((key, tile) -> {
+                tile.sent.clear();
+                unsent.add(key);
+            });
+        }
+        if (connection != sharedConnection) {
+            sharedConnection = connection;
+            for (Said said : lastSaid) {
+                Tile tile = local.get(said.key());
+                if (tile != null) tile.sent.andNot(said.chunks());
+                unsent.add(said.key());
+            }
+            lastSaid.clear();
+        }
         for (String key : unsent) {
             if (!key.startsWith(dim + "/")) continue;
             Tile tile = local(key, false);
@@ -324,9 +365,10 @@ public final class Biomes {
             int rx = Integer.parseInt(at[0]), rz = Integer.parseInt(at[1]);
             List<String> names = new ArrayList<>();
             JsonArray chunks = new JsonArray();
+            BitSet said = new BitSet(1024);
             boolean full = false;
             for (int chunk = 0; tile != null && chunk < 1024; chunk++) {
-                if (tile.sent.get(chunk)) continue;
+                if (tile.sent.get(chunk) || !scope.touchesChunk(dim, rx * 32 + (chunk & 31), rz * 32 + (chunk >> 5))) continue;
                 StringBuilder values = new StringBuilder(16);
                 for (int i = 0; i < 16; i++) {
                     int n = tile.cells[((chunk >> 5) * 4 + (i >> 2)) * SIDE + (chunk & 31) * 4 + (i & 3)] & 0xFF;
@@ -337,7 +379,10 @@ public final class Biomes {
                         names.add(name);
                         index = names.size() - 1;
                     }
-                    if (index < 0) break;
+                    if (index < 0) {
+                        full = true; // der Rest kommt mit der nächsten Nachricht
+                        break;
+                    }
                     values.append(Character.forDigit(index, 36));
                 }
                 if (values.length() < 16) continue;
@@ -351,9 +396,12 @@ public final class Biomes {
                 entry.add(values.toString());
                 chunks.add(entry);
                 tile.sent.set(chunk);
+                said.set(chunk);
             }
             if (!full) unsent.remove(key);
             if (chunks.isEmpty()) return;
+            lastSaid.add(new Said(key, said));
+            if (lastSaid.size() > 10) lastSaid.removeFirst();
             JsonObject body = new JsonObject();
             body.addProperty("d", dim);
             JsonArray list = new JsonArray();
@@ -373,6 +421,10 @@ public final class Biomes {
     private static final Map<String, Integer> loaded = new HashMap<>();
     private static List<String> serverNames = List.of();
     private static long indexAt;
+    /** Nach einem Fehler erst einmal nicht wieder fragen. */
+    private static long pauseUntil;
+    /** Woher {@link #remote} stammt. */
+    private static String source = "";
     private static volatile boolean fetching;
     private static HttpClient http;
 
@@ -383,6 +435,12 @@ public final class Biomes {
     public static synchronized void fetch(URI base, String token, String serverDim, String dim, List<int[]> regions) {
         if (store == null || fetching) return;
         long now = System.currentTimeMillis();
+        String from = base + " " + serverDim.substring(0, serverDim.length() - dim.length());
+        if (!from.equals(source)) {
+            forgetOthers();
+            source = from;
+        }
+        if (now < pauseUntil) return;
         List<String> wanted = new ArrayList<>();
         for (int[] r : regions) {
             String key = r[0] + "_" + r[1];
@@ -402,27 +460,39 @@ public final class Biomes {
         CompletableFuture.runAsync(() -> {
             try {
                 if (http == null) http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
-                if (index) readIndex(current, get(base, token));
-                for (String key : wanted) readTile(current, serverDim, dim, key, get(URI.create(base + "/" + serverDim + "/" + key), token));
+                if (index) readIndex(current, from, get(base, token));
+                for (String key : wanted) readTile(current, from, serverDim, dim, key, get(URI.create(base + "/" + serverDim + "/" + key), token));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } catch (IOException | RuntimeException e) {
-                HighResMapClient.LOG.warn("Biomes of the map server: {}", e.toString());
+                failed(index, e.toString());
             } finally {
                 fetching = false;
             }
         }, worker);
     }
 
-    private static JsonObject get(URI address, String token) throws IOException, InterruptedException {
-        HttpRequest.Builder request = HttpRequest.newBuilder(address).timeout(Duration.ofSeconds(20));
-        if (token != null) request.header("Authorization", "Bearer " + token);
-        HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        return response.statusCode() == 200 ? JsonParser.parseString(response.body()).getAsJsonObject() : null;
+    private static String lastFailure = "";
+
+    private static synchronized void failed(boolean index, String why) {
+        if (!why.equals(lastFailure)) HighResMapClient.LOG.warn("Biomes of the map server: {}", why);
+        lastFailure = why;
+        pauseUntil = System.currentTimeMillis() + 20_000;
+        if (index) indexAt = 0;
     }
 
-    private static synchronized void readIndex(MapStore current, JsonObject answer) {
-        if (answer == null || current != store) return;
+    /** {@code null}: Das gibt es dort nicht. */
+    private static JsonObject get(URI address, String token) throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(address);
+        if (token != null) request.header("Authorization", "Bearer " + token);
+        HttpResponse<byte[]> response = Web.get(http, request.build(), 4 << 20, 30);
+        if (response.statusCode() == 404) return null;
+        if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
+        return JsonParser.parseString(new String(response.body(), StandardCharsets.UTF_8)).getAsJsonObject();
+    }
+
+    private static synchronized void readIndex(MapStore current, String from, JsonObject answer) {
+        if (answer == null || current != store || !from.equals(source)) return;
         List<String> names = new ArrayList<>();
         for (JsonElement e : answer.getAsJsonArray("n")) names.add(e.getAsString());
         serverNames = names;
@@ -431,8 +501,8 @@ public final class Biomes {
         }
     }
 
-    private static synchronized void readTile(MapStore current, String serverDim, String dim, String key, JsonObject answer) {
-        if (current != store) return;
+    private static synchronized void readTile(MapStore current, String from, String serverDim, String dim, String key, JsonObject answer) {
+        if (current != store || !from.equals(source)) return;
         int version = versions.getOrDefault(serverDim + "/" + key, 0);
         loaded.put(serverDim + "/" + key, version);
         if (answer == null) return;
@@ -441,8 +511,6 @@ public final class Biomes {
         Tile tile = new Tile();
         tile.names.addAll(serverNames);
         for (int i = 0; i < CELLS; i++) tile.cells[i] = (cells[i] & 0xFF) <= serverNames.size() ? cells[i] : 0;
-        Tile before = remote.get(dim + "/" + key);
-        tile.revision = before == null ? 1 : before.revision + 1;
         remote.put(dim + "/" + key, tile);
     }
 }

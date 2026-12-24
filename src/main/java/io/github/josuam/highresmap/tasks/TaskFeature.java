@@ -1,5 +1,9 @@
 package io.github.josuam.highresmap.tasks;
 
+import java.util.function.Consumer;
+import net.minecraft.network.chat.MutableComponent;
+import io.github.josuam.highresmap.feature.Text;
+import io.github.josuam.highresmap.MapBridge;
 import io.github.josuam.highresmap.feature.Cached;
 import com.google.gson.JsonObject;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -30,10 +34,8 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * Aufgaben, Event und Todespunkte: Ebene auf der Karte, angepinnte Liste im Spiel, Befehle und Chatzeilen. Die Liste am
@@ -44,10 +46,13 @@ public final class TaskFeature implements Feature {
     private static final int PINNED_MOST = 5;
     static final int PINNED_WIDTH = 112;
 
+    /** Eine Stelle in einer Dimension, wie der Kartenserver sie nennt. */
+    record Place(String dimension, int x, int y, int z) {}
+
     /** Die Aufgabe, die der Reiter aufgeklappt zeigt. */
     static String selected = "";
-    /** Die Stelle für eine neue Aufgabe {x, y, z}; {@code null}: beim Spieler. */
-    static int[] newPlace;
+    /** Die Stelle für eine neue Aufgabe; {@code null}: beim Spieler. */
+    static Place newPlace;
     static boolean wantsForm;
 
     private final Set<String> announced = new HashSet<>();
@@ -57,18 +62,9 @@ public final class TaskFeature implements Feature {
 
     // ----- Wer darf was ------------------------------------------------------------------------------------------------------
 
-    static boolean member() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
-    }
-
-    static boolean team() {
-        return "besitzer".equals(Members.role()) || "team".equals(Members.role());
-    }
-
     /** Anlegen und inhaltlich ändern. */
     static boolean helper() {
-        return team() || member() && Members.helper();
+        return Members.team() || Members.member() && Members.helper();
     }
 
     static String me() {
@@ -131,12 +127,13 @@ public final class TaskFeature implements Feature {
                 Members.objects().revision());
     }
 
-    static void claim(Tasks.Task task, Runnable done, java.util.function.Consumer<Component> failed) {
-        String action = task.claimerId().equals(me()) && task.status().equals(Tasks.TAKEN) ? "freigeben" : "uebernehmen";
+    /** Übernehmen, oder freigeben, was schon jemand hat. */
+    static void claim(Tasks.Task task, Runnable done, Consumer<Component> failed) {
+        String action = task.status().equals(Tasks.TAKEN) ? "freigeben" : "uebernehmen";
         Requests.send(Requests.request(action, "task", task.object()), answer -> done.run(), failed);
     }
 
-    static void check(Tasks.Task task, Runnable done, java.util.function.Consumer<Component> failed) {
+    static void check(Tasks.Task task, Runnable done, Consumer<Component> failed) {
         JsonObject request = Requests.request("abhaken", "task", task.object());
         JsonObject data = new JsonObject();
         data.addProperty("erledigt", !task.status().equals(Tasks.DONE));
@@ -149,7 +146,7 @@ public final class TaskFeature implements Feature {
     }
 
     static void head(GuiGraphicsExtractor g, String name, int x, int y, int size) {
-        if (!name.isBlank()) PlayerFaceExtractor.extractRenderState(g, ResolvableProfile.createUnresolved(name), x, y, size);
+        if (!name.isBlank()) MapBridge.head(g, name, x, y, size);
     }
 
     // ----- Verbindung und Ereignisse -----------------------------------------------------------------------------------------
@@ -197,13 +194,13 @@ public final class TaskFeature implements Feature {
             if (death != null && seenDeaths.add(death.id()) && running != null && Objects.equals(death.world(), Members.world())) {
                 say(Component.translatable(T + "death.line", death.name(), death.x(), death.y(), death.z()), ChatFormatting.RED);
             }
-        } else if (type.equals("notice") && team()) {
+        } else if (type.equals("notice") && Members.team()) {
             // Der Server meldet Abgehaktes dem Team.
             JsonObject data = object.getAsJsonObject("daten");
             if (data != null && data.has("aktion") && "aufgaben_oeffnen".equals(data.get("aktion").getAsString())
                     && announced.add(object.get("id").getAsString() + "/" + object.get("rev").getAsInt())) {
-                String who = data.has("text") ? io.github.josuam.highresmap.feature.Text.plain(data.get("text").getAsString(), 32) : "";
-                String title = io.github.josuam.highresmap.feature.Text.plain(data.get("titel").getAsString(), 80);
+                String who = data.has("text") ? Text.plain(data.get("text").getAsString(), 32) : "";
+                String title = data.has("titel") ? Text.plain(data.get("titel").getAsString(), 80) : "";
                 say(Component.literal(who.isBlank() ? title : title + " (" + who + ")"), ChatFormatting.GREEN);
             }
         }
@@ -217,7 +214,7 @@ public final class TaskFeature implements Feature {
             HighResMapClient.requestMap("tasks");
             return 1;
         }));
-        map.then(Cmd.hidden("event", TaskFeature::team)
+        map.then(Cmd.hidden("event", Members::team)
                 .then(Cmd.literal("start").then(ClientCommands.argument("name", StringArgumentType.greedyString()).executes(context -> {
                     start(StringArgumentType.getString(context, "name"));
                     return 1;
@@ -257,9 +254,9 @@ public final class TaskFeature implements Feature {
     }
 
     @Override
-    public void help(net.minecraft.network.chat.MutableComponent text) {
+    public void help(MutableComponent text) {
         text.append("\n").append(Component.translatable(T + "help"));
-        if (team()) text.append("\n").append(Component.translatable(T + "help.event"));
+        if (Members.team()) text.append("\n").append(Component.translatable(T + "help.event"));
     }
 
     @Override
@@ -275,7 +272,6 @@ public final class TaskFeature implements Feature {
             panel.button("tasks_pin_move", null, T + "set.pin_move", () ->
                     Minecraft.getInstance().setScreenAndShow(new PinMoveScreen(panel.screen())));
         }
-        if (member()) panel.toggle("tasks_deaths", T + "set.deaths", () -> option("deathLayer", true), () -> flip("deathLayer", true));
     }
 
     // ----- Karte -------------------------------------------------------------------------------------------------------------
@@ -299,7 +295,7 @@ public final class TaskFeature implements Feature {
     }
 
     private Tasks.Death deathAt(MapView view, double x, double y) {
-        if (!member() || !option("deathLayer", true)) return null;
+        if (!Members.member() || !option("deathLayer", true)) return null;
         for (Tasks.Death d : deaths()) {
             if (shownHere(d.dimension(), d.world(), view) && near(view, d.x(), d.z(), x, y)) return d;
         }
@@ -322,7 +318,7 @@ public final class TaskFeature implements Feature {
     public void draw(GuiGraphicsExtractor g, MapView view, int mouseX, int mouseY) {
         if (Members.role() == null) return;
         Tasks.Death death = deathAt(view, mouseX, mouseY);
-        if (member() && option("deathLayer", true)) {
+        if (Members.member() && option("deathLayer", true)) {
             for (Tasks.Death d : deaths()) {
                 if (shownHere(d.dimension(), d.world(), view)) {
                     marker(g, view, d.x(), d.z(), "grave", death != null && death.id().equals(d.id()), 0xFFB03030);
@@ -356,16 +352,16 @@ public final class TaskFeature implements Feature {
 
     @Override
     public void menu(MapMenu menu, MapPoint at, MapView view) {
-        if (helper()) menu.add("task_here", Component.translatable(T + "menu.here"), () -> {
+        if (helper() && Points.dimensionOf(at.layer()) != null) menu.add("task_here", Component.translatable(T + "menu.here"), () -> {
             Minecraft mc = Minecraft.getInstance();
             int y = mc.player == null ? 64 : mc.player.getBlockY();
-            newPlace = new int[] {at.blockX(), y, at.blockZ()};
+            newPlace = new Place(Points.dimensionOf(at.layer()), at.blockX(), y, at.blockZ());
             wantsForm = true;
             view.open("tasks");
             view.rebuild();
         });
         Tasks.Death death = deathAt(view, at.screenX(), at.screenY());
-        if (death != null && (team() || death.playerId().equals(me()))) {
+        if (death != null && (Members.team() || death.playerId().equals(me()))) {
             menu.danger("death_delete", Component.translatable(T + "menu.death_delete"), () ->
                     Requests.send(Requests.request("loeschen", "death", death.object()), answer -> {}, problem -> say(problem, ChatFormatting.RED)));
         }

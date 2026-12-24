@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Which worlds a map takes blocks from, and in which areas. Only the owner of the map decides that: the mod asks the map
@@ -241,6 +242,7 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
             } catch (IOException e) {
                 return new Answer(null, Sender.State.UNREACHABLE);
             }
-        }).whenComplete((answer, failure) -> http.shutdown());
+        }).completeOnTimeout(new Answer(null, Sender.State.UNREACHABLE), 45, TimeUnit.SECONDS)
+                .whenComplete((answer, failure) -> http.shutdownNow());
     }
 }

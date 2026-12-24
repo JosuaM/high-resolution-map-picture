@@ -22,7 +22,8 @@ final class StatsScene {
     private StatsScene() {}
 
     private static final String ANNA = "1".repeat(32), BEN = "2".repeat(32);
-    private static final List<String> UPLOADS = new CopyOnWriteArrayList<>(), CONSENT = new CopyOnWriteArrayList<>();
+    private static final List<String> UPLOADS = new CopyOnWriteArrayList<>(), CONSENT = new CopyOnWriteArrayList<>(),
+            TOTALS = new CopyOnWriteArrayList<>();
 
     static void run(ClientGameTestContext ctx) {
         HttpServer server = server();
@@ -48,6 +49,26 @@ final class StatsScene {
             ctx.waitTicks(20);
             ctx.runOnClient(mc -> mc.gameMode.startDestroyBlock(floor.above(), Direction.UP));
             ctx.waitTicks(20);
+            // Ernten und sofort neu pflanzen: Beides zählt, obwohl gleich wieder Weizen dasteht.
+            BlockPos crop = floor.above();
+            world.getServer().runCommand("setblock " + floor.getX() + " " + floor.getY() + " " + floor.getZ() + " minecraft:farmland[moisture=7]");
+            world.getServer().runCommand("setblock " + crop.getX() + " " + crop.getY() + " " + crop.getZ() + " minecraft:wheat[age=7]");
+            world.getServer().runCommand("item replace entity @a weapon.mainhand with minecraft:wheat_seeds 64");
+            ctx.waitTicks(20);
+            BlockHitResult soil = new BlockHitResult(Vec3.atCenterOf(floor).add(0, 0.4, 0), Direction.UP, floor, false);
+            ctx.runOnClient(mc -> {
+                mc.gameMode.startDestroyBlock(crop, Direction.UP);
+                mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND, soil);
+            });
+            ctx.waitTicks(20);
+            // Benutzen: Der Stapel in der Hand wird kleiner.
+            world.getServer().runCommand("gamemode survival @a");
+            world.getServer().runCommand("item replace entity @a weapon.mainhand with minecraft:bone_meal 64");
+            ctx.waitTicks(20);
+            ctx.runOnClient(mc -> mc.gameMode.useItemOn(mc.player, InteractionHand.MAIN_HAND,
+                    new BlockHitResult(Vec3.atCenterOf(crop), Direction.UP, crop, false)));
+            ctx.waitTicks(20);
+            world.getServer().runCommand("gamemode creative @a");
             // Erlegen: Schaden vom Spieler, wie ihn der Server meldet.
             world.getServer().runCommand("execute as @p at @s run summon minecraft:pig ~3 ~ ~3 {NoAI:1b}");
             ctx.waitTicks(20);
@@ -59,9 +80,18 @@ final class StatsScene {
             world.getServer().runCommand("tellraw @a \"Deine Spielzeit ohne AFK: 3h 20m\"");
             ctx.waitFor(mc -> !UPLOADS.isEmpty(), 400);
             String sent = String.join("", UPLOADS);
-            for (String needed : List.of("\"gesetzt\":{\"minecraft:stone\":1}", "\"abgebaut\":{\"minecraft:stone\":1}",
+            for (String needed : List.of("\"gesetzt\":{\"minecraft:stone\":1,\"minecraft:wheat\":1}",
+                    "\"abgebaut\":{\"minecraft:stone\":1,\"minecraft:wheat\":1}", "\"minecraft:bone_meal\":1",
                     "\"erlegt\":{\"minecraft:pig\":1}", "\"sek\":12000", "\"zeit\":")) {
                 if (!sent.contains(needed)) throw new AssertionError("Stats upload is missing " + needed + ": " + sent);
+            }
+
+            // Der Spieler öffnet selbst Esc → Statistiken: Was der Server dem Spiel schickt, liest die Mod mit.
+            ctx.setScreen(() -> new net.minecraft.client.gui.screens.achievement.StatsScreen(null, net.minecraft.client.Minecraft.getInstance().player.getStats()));
+            ctx.waitFor(mc -> !TOTALS.isEmpty(), 200);
+            ctx.setScreen(() -> null);
+            for (String needed : List.of("\"minecraft:mined\":{", "\"minecraft:play_time\":", "\"minecraft:used\":{")) {
+                if (!TOTALS.get(0).contains(needed)) throw new AssertionError("Totals are missing " + needed + ": " + TOTALS.get(0));
             }
 
             ctx.runOnClient(mc -> mc.player.connection.sendCommand("mapstats"));
@@ -104,9 +134,13 @@ final class StatsScene {
                 if (path.equals("/anmelden")) {
                     answer = exchange.getRequestMethod().equals("GET")
                             ? "{\"zufall\":\"abc-" + "0".repeat(24) + "-" + "x".repeat(43) + "\"}"
-                            : "{\"sitzung\":\"t.t\",\"bis\":" + (System.currentTimeMillis() + 3_600_000) + ",\"zustimmung\":\"offen\"}";
+                            : "{\"sitzung\":\"t.t\",\"bis\":" + (System.currentTimeMillis() + 3_600_000) + ",\"zustimmung\":\"offen\",\"jetzt\":" + System.currentTimeMillis() + ",\"gesamtFehlt\":false}";
                 } else if (path.equals("/zustimmen")) {
                     CONSENT.add(body);
+                    answer = "{\"ok\":true,\"gesamtFehlt\":true}";
+                } else if (path.equals("/gesamt")) {
+                    TOTALS.add(body);
+                    answer = "{\"ok\":true,\"genommen\":true}";
                 } else if (path.equals("/hochladen")) {
                     UPLOADS.add(body);
                 } else if (path.equals("/uebersicht")) {

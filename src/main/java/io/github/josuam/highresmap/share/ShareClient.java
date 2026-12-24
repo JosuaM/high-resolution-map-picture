@@ -54,7 +54,8 @@ import net.minecraft.world.level.Level;
 /** Sharing: blocks that change on the surface go live to a shared web map. Off until a line of a map server is pasted. */
 public final class ShareClient {
     private static final Outbox outbox = new Outbox();
-    private static Sender sender;
+    /** Changed on the game thread only; the connection thread reads it to tell whether it still counts. */
+    private static volatile Sender sender;
     private static Sender.State state;
     private static int sentColumns;
     private static long lastMillis = -1;
@@ -94,7 +95,6 @@ public final class ShareClient {
     private static final Map<String, CompletableFuture<Worlds.Answer>> askingWorlds = new LinkedHashMap<>();
     /** When to ask the map server next. 0: right away, so every game start asks once. */
     private static long askAt;
-    private static Sender.State askProblem;
     /** What the map server last said about each map ("" = the map list itself). A problem of a map you do not use stays quiet. */
     private static final Map<String, Sender.State> askProblems = new LinkedHashMap<>();
     /** The problem of the map that matters here, refreshed every tick on the game thread (also read by tests off it). */
@@ -130,6 +130,8 @@ public final class ShareClient {
     /** How long the sender gets to hand back the part that was on its way. */
     private static final long CLOSE_WAIT_MS = 1000;
     private static long keepAt;
+    /** What came out of the file of the last game and may still wait in the outbox. */
+    private static final Set<Outbox.Item> restored = new HashSet<>();
     private static final ExecutorService keeper = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "hrmp-share-keep");
         thread.setDaemon(true);
@@ -170,7 +172,10 @@ public final class ShareClient {
     private static void keep(boolean later) {
         if (!keeping || sharing == null) return;
         // The surroundings are not put aside column by column: their chunks are kept packed until the map has them.
-        List<Outbox.Item> items = outbox.snapshot().stream().filter(item -> !item.background()).toList();
+        // What the last game left behind travels in the same lane but is no part of them: it is kept until it has gone out.
+        List<Outbox.Item> all = outbox.snapshot();
+        if (!restored.isEmpty()) restored.retainAll(new HashSet<>(all));
+        List<Outbox.Item> items = all.stream().filter(item -> !item.background() || restored.contains(item)).toList();
         Map<String, List<Reconciler.Kept>> chunks = MapSync.kept();
         String key = backlogWorld(sharingMap, sharing);
         Path file = backlogFile(key), stock = stockFile(key);
@@ -198,6 +203,7 @@ public final class ShareClient {
         if (!keeping) return;
         long now = System.currentTimeMillis();
         String key = backlogWorld(map, here);
+        restored.clear();
         int n = 0;
         Path file = backlogFile(key);
         Backlog.takeOver(file.resolveSibling(BACKLOG_FILE + ".bin"), file, key, now);
@@ -205,6 +211,7 @@ public final class ShareClient {
             // Also outside the areas: a map server that does not keep that drops it.
             if (here.widened(true, List.of()).areaAt(item.dimension(), item.x(), item.z()) == null) continue;
             outbox.offer(item);
+            restored.add(item);
             n++;
         }
         if (n > 0) HighResMapClient.LOG.info("{} column(s) from the last game are still to be sent", n);
@@ -324,7 +331,6 @@ public final class ShareClient {
         oldWorlds.forEach(request -> request.cancel(false));
         loadRemote();
         askAt = 0;
-        askProblem = null;
         askProblems.clear();
         relevantState = null;
         refusedHere = false;
@@ -502,7 +508,7 @@ public final class ShareClient {
             place(mc, scope);
             // Also while the map server cannot be reached: what is seen now is sent later.
             if (comparing && !Settings.mini) MapSync.tick(mc, sender, outbox, scope, syncing);
-            if (!Settings.mini && mc.level != null) Biomes.share(sender, ChangeWatcher.dimension(mc.level));
+            if (!Settings.mini && mc.level != null) Biomes.share(sender, sharingMap, scope, ChangeWatcher.dimension(mc.level));
             if (System.currentTimeMillis() >= keepAt) {
                 keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
                 keep(true);
@@ -610,6 +616,11 @@ public final class ShareClient {
         return sender != null && state == Sender.State.CONNECTED && Members.everywhere() ? sender : null;
     }
 
+    /** Whether this is still the connection of the game, also while it is interrupted for a moment. */
+    static boolean current(Sender other) {
+        return sender == other && !other.ended();
+    }
+
     /** What the map server last said about the map that is shown here, as it came. */
     public static String mapAbout() {
         String address = currentServer();
@@ -686,7 +697,7 @@ public final class ShareClient {
     private static void askLists(Line line) {
         long now = System.currentTimeMillis();
         if (now < askAt) return;
-        askAt = now + (askProblem == Sender.State.UNREACHABLE ? ASK_AFTER_FAILURE_MS : ASK_AGAIN_MS);
+        askAt = now + ASK_AGAIN_MS;
         refreshLists(line, false);
     }
 
@@ -732,7 +743,6 @@ public final class ShareClient {
                 return;
             }
             problem("", answer.problem());
-            askProblem = answer.problem();
             if (answer.problem() != null) listFailures++;
             if (answer.body() == null) {
                 listsDone();
@@ -764,7 +774,6 @@ public final class ShareClient {
                 return;
             }
             problem(id, answer.problem());
-            askProblem = answer.problem();
             if (answer.problem() != null) listFailures++;
             if (answer.body() == null) {
                 freshWorlds.remove(id);
@@ -788,6 +797,7 @@ public final class ShareClient {
     private static void problem(String map, Sender.State problem) {
         Sender.State before = problem == null ? askProblems.remove(map) : askProblems.put(map, problem);
         if (problem != null && problem != before) Diagnostics.note(problem.name());
+        if (problem == Sender.State.UNREACHABLE) askAt = Math.min(askAt, System.currentTimeMillis() + ASK_AFTER_FAILURE_MS);
     }
 
     /** The map whose problems matter right now: the one shown (picked or the world's own), else the map of the line. */
@@ -930,12 +940,12 @@ public final class ShareClient {
 
             @Override
             public void welcome(Sender.Welcome more) {
-                Members.welcomed(more);
+                if (sender == self[0]) Members.welcomed(more);
             }
 
             @Override
             public void object(JsonObject event) {
-                Members.event(event);
+                if (sender == self[0]) Members.event(event);
             }
 
             @Override

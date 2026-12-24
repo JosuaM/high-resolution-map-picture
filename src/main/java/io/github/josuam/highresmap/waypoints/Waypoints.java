@@ -1,5 +1,8 @@
 package io.github.josuam.highresmap.waypoints;
 
+import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
+import io.github.josuam.highresmap.feature.Requests;
 import io.github.josuam.highresmap.feature.Cached;
 import static io.github.josuam.highresmap.commands.Cmd.literal;
 
@@ -18,7 +21,6 @@ import io.github.josuam.highresmap.feature.MapMenu;
 import io.github.josuam.highresmap.feature.MapPoint;
 import io.github.josuam.highresmap.feature.MapView;
 import io.github.josuam.highresmap.share.Members;
-import io.github.josuam.highresmap.share.ShareClient;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,11 +66,6 @@ public final class Waypoints implements Feature {
         return Members.role() != null;
     }
 
-    static boolean team() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role);
-    }
-
     static boolean shown() {
         return !"off".equals(Settings.option("waypoints", "on"));
     }
@@ -110,7 +107,7 @@ public final class Waypoints implements Feature {
     }
 
     /** Die Dimension, in der man steht, wie der Kartenserver sie nennt. */
-    static String dimension() {
+    public static String dimension() {
         Minecraft mc = Minecraft.getInstance();
         return mc.level == null ? null : Points.dimensionOf(MapStore.folderName(mc.level.dimension().identifier().toString()));
     }
@@ -254,10 +251,6 @@ public final class Waypoints implements Feature {
     public void settings(SidePanel panel) {
         panel.toggle("wp_world", "hrmp_waypoints.in_world", Waypoints::inWorld,
                 () -> Settings.setOption("waypoints.world", inWorld() ? "off" : null), "hrmp_waypoints.in_world_tip");
-        panel.toggle("deaths_world", "hrmp_waypoints.deaths_world", () -> Settings.deathsInWorld, () -> {
-            Settings.deathsInWorld = !Settings.deathsInWorld;
-            Settings.save();
-        });
     }
 
     @Override
@@ -269,49 +262,16 @@ public final class Waypoints implements Feature {
 
     // ----- Ändern ------------------------------------------------------------------------------------------------------------
 
-    /** Schickt eine Änderung; bei Erfolg steht sie sofort hier, sonst sagt der Chat, warum nicht. */
     /** Die letzte Ablehnung; der Reiter zeigt sie, denn den Chat sieht man bei offener Karte nicht. */
     static Component error;
 
+    /** Schickt eine Änderung; bei Erfolg steht sie sofort hier, sonst sagt der Chat, warum nicht. */
     static void send(JsonObject request, Consumer<JsonObject> done) {
         error = null;
-        var answer = ShareClient.object(request);
-        if (answer == null) {
-            error = Component.translatable("hrmp_waypoints.error.nicht_verbunden");
-            say(error);
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        answer.whenComplete((result, failure) -> mc.execute(() -> {
-            if (result == null || !result.has("ok") || !result.get("ok").getAsBoolean()) {
-                String code = result != null && result.has("fehler") ? result.get("fehler").getAsString() : "nicht_verbunden";
-                if (result != null && result.has("hinweis")) code += " (" + io.github.josuam.highresmap.feature.Text.plain(result.get("hinweis").getAsString(), 80) + ")";
-                if (result != null && result.has("aktuellesObjekt") && result.get("aktuellesObjekt").isJsonObject()) {
-                    apply(result.getAsJsonObject("aktuellesObjekt"));
-                }
-                String key = List.of("konflikt", "limit", "rate", "kein_recht", "nicht_gefunden", "nicht_verbunden").contains(code) ? code : "other";
-                Waypoints.error = Component.translatable("hrmp_waypoints.error." + key, code);
-                say(Waypoints.error.copy().withStyle(ChatFormatting.RED));
-                return;
-            }
-            if ("loeschen".equals(request.get("aktion").getAsString())) {
-                JsonObject gone = new JsonObject();
-                gone.addProperty("objektId", request.get("objektId").getAsString());
-                gone.addProperty("geloescht", true);
-                Members.objects().event(gone);
-            } else if (result.has("objekt") && result.get("objekt").isJsonObject()) {
-                apply(result.getAsJsonObject("objekt"));
-            }
-            if (done != null) done.accept(result);
-        }));
-    }
-
-    private static void apply(JsonObject object) {
-        if (!object.has("id")) return;
-        JsonObject event = new JsonObject();
-        event.addProperty("objektId", object.get("id").getAsString());
-        event.add("objekt", object);
-        Members.objects().event(event);
+        Requests.send(request, done, problem -> {
+            error = problem;
+            say(problem.copy().withStyle(ChatFormatting.RED));
+        });
     }
 
     static void startMoving(String id) {
@@ -396,7 +356,7 @@ public final class Waypoints implements Feature {
         if (dimension == null || at.dragged() || !connected()) return;
         Points.Point point = at(view, at.screenX(), at.screenY());
         if (point == null) {
-            if (team()) menu.add("wp_here", Component.translatable("hrmp_waypoints.menu.here"), () -> {
+            if (Members.team()) menu.add("wp_here", Component.translatable("hrmp_waypoints.menu.here"), () -> {
                 pending = new Edit(null, dimension, at.blockX(), at.blockZ());
                 view.open("waypoints");
                 view.rebuild();
@@ -407,7 +367,7 @@ public final class Waypoints implements Feature {
         if (minimap.world() != null) menu.add("wp_xaero", Component.translatable("hrmp_waypoints.menu.xaero"), () -> ask(point));
         menu.add("copy", Component.translatable("high_resolution_map_picture.menu.copy"),
                 () -> Minecraft.getInstance().keyboardHandler.setClipboard(words(pos)));
-        if (!team()) return;
+        if (!Members.team()) return;
         menu.add("wp_edit", Component.translatable("hrmp_waypoints.menu.edit"), () -> {
             pending = new Edit(point, dimension, pos.x(), pos.z());
             view.open("waypoints");
@@ -491,13 +451,13 @@ public final class Waypoints implements Feature {
         if (!ready()) return;
         List<Points.Group> groups = groups();
         List<Points.Point> points = points();
-        String wanted = words.toLowerCase(java.util.Locale.ROOT);
+        String wanted = words.toLowerCase(Locale.ROOT);
         int printed = 0, left = 0;
         for (Points.Group group : groups) {
-            String set = group.name().toLowerCase(java.util.Locale.ROOT);
+            String set = group.name().toLowerCase(Locale.ROOT);
             for (Points.Point point : points) {
                 if (!point.group().equals(group.id())) continue;
-                String name = point.title().toLowerCase(java.util.Locale.ROOT);
+                String name = point.title().toLowerCase(Locale.ROOT);
                 if (!wanted.isEmpty() && !wanted.equals(set) && !wanted.equals(set + " " + name) && !wanted.equals(name)) continue;
                 if (printed < 30) {
                     line(group, point);
@@ -509,9 +469,9 @@ public final class Waypoints implements Feature {
         if (printed == 0) say(Component.translatable("hrmp_waypoints.unknown_point", words));
     }
 
-    private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggest(SuggestionsBuilder builder) {
-        String typed = builder.getRemaining().toLowerCase(java.util.Locale.ROOT);
-        for (Points.Group group : groups()) if (group.name().toLowerCase(java.util.Locale.ROOT).startsWith(typed)) builder.suggest(group.name());
+    private static CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggest(SuggestionsBuilder builder) {
+        String typed = builder.getRemaining().toLowerCase(Locale.ROOT);
+        for (Points.Group group : groups()) if (group.name().toLowerCase(Locale.ROOT).startsWith(typed)) builder.suggest(group.name());
         return builder.buildFuture();
     }
 

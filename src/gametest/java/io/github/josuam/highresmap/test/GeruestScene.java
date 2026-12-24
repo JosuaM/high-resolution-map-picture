@@ -20,8 +20,8 @@ final class GeruestScene {
     private static final String[][] WORDS = {
             {"hrmp_waypoints.title", "Waypoints", "Wegpunkte"}, {"hrmp_admin.title", "Management", "Verwaltung"},
             {"hrmp_admin.search.title", "Search", "Suche"}, {"hrmp_report.title", "Bug report", "Fehlerbericht"},
-            {"hrmp_friends.title", "Xaero friends", "Xaero-Freunde"}, {"hrmp_inbox.title", "Inbox", "Postfach"},
-            {"hrmp_drawing.title", "Draw", "Zeichnen"}, {"hrmp_daynight.title", "Day and night", "Tag und Nacht"},
+            {"hrmp_friends.show", "Show Xaero friends", "Xaero-Freunde zeigen"}, {"hrmp_inbox.title", "Inbox", "Postfach"},
+            {"hrmp_drawing.title", "Draw", "Zeichnen"}, {"hrmp_daynight.show", "Show day and night", "Tag und Nacht zeigen"},
             {"hrmp_tasks.title", "Tasks", "Aufgaben"}};
 
     private GeruestScene() {}

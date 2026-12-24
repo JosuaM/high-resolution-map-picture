@@ -397,6 +397,11 @@ public final class Sender implements AutoCloseable {
         pace.backgroundPace(gapMs, need, refillMs);
     }
 
+    /** Whether it has given up or was closed: this sender never connects again. */
+    public boolean ended() {
+        return !running || !thread.isAlive();
+    }
+
     /** Whether no part is on its way to the map server. */
     public boolean idle() {
         return !busy;
@@ -645,6 +650,7 @@ public final class Sender implements AutoCloseable {
                 if (flying == null) continue;
                 if (answer.has("nr") && from != null) {
                     from.done(flying);
+                    if (last != State.CONNECTED) report(State.CONNECTED, line.label());
                 } else if (answer.has("nr")) {
                     // Only what the player did counts for the delay: the surroundings are caught up in the background.
                     long noticed = Long.MAX_VALUE;
@@ -797,18 +803,15 @@ public final class Sender implements AutoCloseable {
         try {
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(15));
             if (kept != null && !kept.tag().isEmpty()) request.header("If-None-Match", kept.tag());
-            HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = response.body()) {
-                if (response.statusCode() != 200) return kept == null ? known : kept.numbers();
-                byte[] body = in.readNBytes(8 << 20);
-                NetStats.down(body.length);
-                var file = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
-                int from = file.get("ab").getAsInt();
-                var list = file.getAsJsonArray("bloecke");
-                if (from < 1 || from + list.size() > Part.OWN_FROM) return known;
-                for (int i = 0; i < list.size(); i++) known.putIfAbsent(list.get(i).getAsJsonArray().get(0).getAsString(), from + i);
-                knownBlocks = new KnownBlocks(address, response.headers().firstValue("ETag").orElse(""), Map.copyOf(known));
-            }
+            HttpResponse<byte[]> response = Web.get(http, request.build(), 8 << 20, 30);
+            if (response.statusCode() != 200) return kept == null ? known : kept.numbers();
+            NetStats.down(response.body().length);
+            var file = JsonParser.parseString(new String(response.body(), StandardCharsets.UTF_8)).getAsJsonObject();
+            int from = file.get("ab").getAsInt();
+            var list = file.getAsJsonArray("bloecke");
+            if (from < 1 || from + list.size() > Part.OWN_FROM) return known;
+            for (int i = 0; i < list.size(); i++) known.putIfAbsent(list.get(i).getAsJsonArray().get(0).getAsString(), from + i);
+            knownBlocks = new KnownBlocks(address, response.headers().firstValue("ETag").orElse(""), Map.copyOf(known));
         } catch (IOException | RuntimeException e) {
             if (kept != null) return kept.numbers();
             known.clear();

@@ -65,7 +65,14 @@ public final class PicturePanel extends PanelTab {
     }
 
     @Override
+    public void released(SidePanel panel) {
+        Settings.save();
+    }
+
+    @Override
     public void leave(SidePanel panel) {
+        // Der Name des Bildes und die Regler: nicht bei jedem Buchstaben auf die Platte.
+        Settings.save();
         problem = null;
         xaeroMaps = null;
     }
@@ -74,7 +81,7 @@ public final class PicturePanel extends PanelTab {
     public void build(SidePanel panel) {
         this.panel = panel;
         if (renderAsked && (Settings.selection != null || HighResMapClient.rendering)) renderSettings();
-        else panel.note(SidePanel.text("high_resolution_map_picture.panel.screen().hint"));
+        else panel.note(SidePanel.text("high_resolution_map_picture.panel.hint"));
         panel.actionIcon("visible", "visible", "high_resolution_map_picture.button.visible_area", panel.screen()::selectVisibleArea, 0, 4);
         panel.actionIcon("clear", "clear", "high_resolution_map_picture.button.clear", () -> { Settings.selection = null; Settings.save(); }, 1, 4);
         panel.actionIcon("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(panel.screen())), 2, 4);
@@ -114,12 +121,12 @@ public final class PicturePanel extends PanelTab {
     }
 
     private void renderSettings() {
-        panel.textBox("high_resolution_map_picture.name", Settings.name, 60, text -> { Settings.name = text; Settings.save(); });
+        panel.textBox("high_resolution_map_picture.name", Settings.name, 60, text -> Settings.name = text);
         stepper();
         panel.slider("shadow_strength", () -> SidePanel.text("high_resolution_map_picture.settings.shadow_strength", Settings.shadowStrength == 0 ? SidePanel.text("high_resolution_map_picture.settings.off") : Settings.shadowStrength + " %"),
-                Settings.shadowStrength / 100.0, f -> { Settings.shadowStrength = (int) Math.round(f * 20) * 5; Settings.save(); });
+                Settings.shadowStrength / 100.0, f -> { Settings.shadowStrength = (int) Math.round(f * 20) * 5; });
         panel.slider("shadow_length", () -> SidePanel.text("high_resolution_map_picture.settings.shadow_length", String.format(Locale.ROOT, "%.2f", Settings.shadowLength / 100.0) + "×"),
-                (Settings.shadowLength - 10) / 390.0, f -> { Settings.shadowLength = 10 + (int) Math.round(f * 78) * 5; Settings.save(); });
+                (Settings.shadowLength - 10) / 390.0, f -> { Settings.shadowLength = 10 + (int) Math.round(f * 78) * 5; });
         panel.paragraph(this::selectionText, () -> MUTED, 3);
         panel.row("render", PAD, INNER, ROW, (g, left, top, w, hovered) -> {
             boolean on = HighResMapClient.rendering || Settings.selection != null;
@@ -136,7 +143,7 @@ public final class PicturePanel extends PanelTab {
     }
 
     private String selectionText() {
-        if (Settings.selection == null) return SidePanel.text("high_resolution_map_picture.panel.screen().hint");
+        if (Settings.selection == null) return SidePanel.text("high_resolution_map_picture.panel.hint");
         ImageRenderer.Request a = panel.screen().request();
         String size = SidePanel.text("high_resolution_map_picture.panel.selection", a.blocksWide(), a.blocksHigh(), a.pixelWidth(), a.pixelHeight(),
                 String.format(Locale.ROOT, "%.1f", a.pixelWidth() * (double) a.pixelHeight() / 1_000_000.0));

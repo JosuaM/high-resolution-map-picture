@@ -1,5 +1,8 @@
 package io.github.josuam.highresmap;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.resources.Identifier;
 
@@ -11,7 +14,6 @@ public final class GuiStyle {
 
     public static final int WHITE = 0xFFFFFFFF;
     public static final int MUTED = 0xFFB0B0B0;
-    public static final int DARK_TEXT = 0xFF3F3F3F;
     public static final int GOOD = 0xFF80E090;
     public static final int BAD = 0xFFE0A0A0;
     public static final int ACCENT = 0xFF55FFFF;
@@ -20,7 +22,7 @@ public final class GuiStyle {
 
     /** Der Klickton des Spiels, für alles, was wie ein Knopf wirkt. */
     public static void clickSound() {
-        net.minecraft.client.gui.components.AbstractWidget.playButtonClickSound(net.minecraft.client.Minecraft.getInstance().getSoundManager());
+        AbstractWidget.playButtonClickSound(Minecraft.getInstance().getSoundManager());
     }
 
     /** A normal button of the game. {@code active false} uses the disabled, darker sprite. */
@@ -49,7 +51,7 @@ public final class GuiStyle {
     }
 
     /** Small black tooltip with a gray rim. */
-    public static void tooltip(GuiGraphicsExtractor g, net.minecraft.client.gui.Font font, String words, int x, int y, int screenWidth, int screenHeight) {
+    public static void tooltip(GuiGraphicsExtractor g, Font font, String words, int x, int y, int screenWidth, int screenHeight) {
         int w = font.width(words) + 8, h = 14;
         x = Math.max(2, Math.min(x, screenWidth - w - 2));
         y = Math.max(2, Math.min(y, screenHeight - h - 2));

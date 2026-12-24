@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.trail;
 
+import java.util.Objects;
 import com.google.gson.JsonObject;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -85,7 +86,7 @@ public final class History {
             }
             if (!e.placed()) continue;
             double apart = last == null ? 0 : Math.hypot(e.x() - last.x(), e.z() - last.z());
-            if (last == null || !last.dimension().equals(e.dimension()) || !java.util.Objects.equals(last.world(), e.world())
+            if (last == null || !last.dimension().equals(e.dimension()) || !Objects.equals(last.world(), e.world())
                     || apart > JUMP || apart > AFTER_PAUSE && e.time() - last.time() > PAUSE_MS) {
                 route = new ArrayList<>();
                 routes.add(route);

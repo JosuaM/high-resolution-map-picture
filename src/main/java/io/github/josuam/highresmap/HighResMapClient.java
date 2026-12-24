@@ -365,7 +365,7 @@ public final class HighResMapClient implements ClientModInitializer {
             pickedLayer = null;
         }
         boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view && !Settings.mini;
-        Biomes.tick(level, Settings.enabled && level != null ? store(level) : null);
+        Biomes.tick(Settings.mini ? null : level, Settings.enabled && level != null ? store(level) : null);
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
         if (shared && !(mc.gui.screen() instanceof MapScreen)) {
             // The shared map keeps itself up to date around you while the map is closed: the line stays open, changes

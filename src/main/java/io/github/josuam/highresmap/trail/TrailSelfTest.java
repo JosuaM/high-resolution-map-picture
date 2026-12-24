@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.trail;
 
+import java.nio.file.StandardOpenOption;
+import java.util.HashMap;
 import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -27,7 +29,7 @@ public final class TrailSelfTest {
         require(History.moved(Map.of("diamond", 8), Map.of(), Map.of(), Map.of()) == null, "somebody else");
         require(History.moved(Map.of(), Map.of(), Map.of(), Map.of("dirt", 3)) == null, "picked up");
         require("-2 diamond".equals(History.moved(Map.of("diamond", 8), Map.of(), Map.of(), Map.of("diamond", 2))), "partly somebody else");
-        Map<String, Integer> many = new java.util.HashMap<>(), none = Map.of();
+        Map<String, Integer> many = new HashMap<>(), none = Map.of();
         for (int i = 0; i < 30; i++) many.put("very_long_item_name_" + i, 1);
         String words = History.moved(none, many, many, none);
         require(words != null && words.length() <= History.DETAILS && words.endsWith(", …"), "cut: " + words);
@@ -56,7 +58,7 @@ public final class TrailSelfTest {
             trail.add(point(2, "minecraft_overworld", 2));
             trail.save().run();
             require(trail.save() == null, "nothing new, nothing written");
-            Files.writeString(file, "{\"type\":\"bew", java.nio.file.StandardOpenOption.APPEND);
+            Files.writeString(file, "{\"type\":\"bew", StandardOpenOption.APPEND);
             require(new LocalTrail(file).entries().size() == 2, "read again, a torn line is skipped");
             LocalTrail after = new LocalTrail(file);
             after.add(point(3, "minecraft_overworld", 3));

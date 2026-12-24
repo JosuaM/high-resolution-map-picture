@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * The maps of one map server, as {@code GET /<host>/karten} answers publicly: {@code {"karten":[{"id","name"}, ...]}}.
@@ -101,6 +102,7 @@ public record Maps(List<Entry> list) {
             } catch (IOException e) {
                 return new Answer(null, Sender.State.UNREACHABLE);
             }
-        }).whenComplete((answer, failure) -> http.shutdown());
+        }).completeOnTimeout(new Answer(null, Sender.State.UNREACHABLE), 45, TimeUnit.SECONDS)
+                .whenComplete((answer, failure) -> http.shutdownNow());
     }
 }

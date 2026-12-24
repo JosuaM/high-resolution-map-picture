@@ -9,7 +9,6 @@ import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.PanelTab;
 import io.github.josuam.highresmap.share.Members;
-import io.github.josuam.highresmap.waypoints.Points;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -30,7 +29,7 @@ public final class DeathsPanel extends PanelTab {
 
     @Override
     public boolean available() {
-        return TaskFeature.member();
+        return Members.member();
     }
 
     @Override
@@ -47,7 +46,9 @@ public final class DeathsPanel extends PanelTab {
             Settings.save();
         });
         panel.divider();
-        List<Tasks.Death> deaths = TaskFeature.deaths().stream().sorted(Comparator.comparing(Tasks.Death::at).reversed()).limit(MOST).toList();
+        List<Tasks.Death> deaths = TaskFeature.deaths().stream()
+                .filter(d -> d.world() == null || Members.world() == null || d.world().equals(Members.world()))
+                .sorted(Comparator.comparing(Tasks.Death::at).reversed()).limit(MOST).toList();
         if (deaths.isEmpty()) panel.note(SidePanel.text(T + "none"));
         for (Tasks.Death death : deaths) {
             panel.row("death_" + death.id(), PAD, INNER, LINE, (g, left, top, w, hovered) -> {
@@ -58,8 +59,7 @@ public final class DeathsPanel extends PanelTab {
                 g.text(panel.font(), when, left + w - 4 - panel.font().width(when), top + 3, GuiStyle.MUTED);
                 g.text(panel.font(), death.x() + "  " + death.y() + "  " + death.z(), left + 24, top + 13, GuiStyle.MUTED);
             }, at -> {
-                if (death.dimension().equals(Points.dimensionOf(panel.screen().layer()))) panel.screen().centerBeside(death.x(), death.z());
-                else panel.screen().jumpTo(death.dimension(), death.x(), death.z());
+                panel.screen().jumpTo(death.dimension(), death.x(), death.z());
             }, null);
             panel.gap(LINE + GAP);
         }

@@ -89,6 +89,17 @@ public final class Members {
         return more == null ? null : more.role();
     }
 
+    /** Mitglied der Karte oder mehr. */
+    public static boolean member() {
+        return team() || "mitglied".equals(role());
+    }
+
+    /** Team oder Besitzer der Karte. */
+    public static boolean team() {
+        String role = role();
+        return "besitzer".equals(role) || "team".equals(role);
+    }
+
     /** Whether this player may give out tasks and write without the hourly limit (helpers, team, owner). */
     public static boolean helper() {
         Sender.Welcome more = welcome;

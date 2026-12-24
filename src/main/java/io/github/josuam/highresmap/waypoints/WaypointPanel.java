@@ -5,6 +5,7 @@ import static io.github.josuam.highresmap.SidePanel.PAD;
 import static io.github.josuam.highresmap.SidePanel.ROW;
 import static io.github.josuam.highresmap.SidePanel.GAP;
 
+import com.google.gson.JsonObject;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SidePanel;
@@ -138,7 +139,7 @@ public final class WaypointPanel extends PanelTab {
             panel.gap(ROW + GAP);
             if (expanded) buildGroup(panel, group, own, xaero);
         }
-        if (Waypoints.team()) {
+        if (Members.team()) {
             panel.divider();
             panel.textBox("hrmp_waypoints.new_set", newSet, 60, value -> newSet = value);
             panel.button("wp_visibility", "visible", "hrmp_waypoints.visibility." + VISIBILITIES.get(newVisibility), () -> {
@@ -167,21 +168,22 @@ public final class WaypointPanel extends PanelTab {
         String shownIn = shownDimension(panel);
         for (Points.Point point : points) {
             Points.Pos pos = shownIn == null ? null : point.at(shownIn);
-            int buttons = (xaero ? 23 : 0) + (Waypoints.team() ? 23 : 0);
+            int buttons = (xaero ? 23 : 0) + (Members.team() ? 23 : 0);
             panel.row("wp_point_" + point.title(), PAD + 8, INNER - 8 - buttons, ROW, (g, x, y, w, hovered) -> {
                 GuiStyle.button(g, x, y, w, ROW, hovered, pos != null);
                 panel.label(g, "waypoint", point.title(), x, y, w, pos != null ? GuiStyle.WHITE : 0xFF909090);
             }, at -> {
-                if (pos != null) ((MapView) panel.screen()).centerOn(pos.x() + 0.5, pos.z() + 0.5);
+                if (pos != null) panel.screen().centerBeside(pos.x() + 0.5, pos.z() + 0.5);
             }, pos == null ? null : Waypoints.words(pos));
             if (xaero) {
-                panel.icon("wp_xaero_" + point.title(), PAD + INNER - (Waypoints.team() ? 43 : 20), "import", "hrmp_waypoints.menu.xaero", () -> {
+                panel.icon("wp_xaero_" + point.title(), PAD + INNER - (Members.team() ? 43 : 20), "import", "hrmp_waypoints.menu.xaero", () -> {
                     choosing = point.id();
                     panel.rebuild();
                 });
             }
-            if (Waypoints.team()) {
+            if (Members.team()) {
                 panel.icon("wp_edit_" + point.title(), PAD + INNER - 20, "edit", "hrmp_waypoints.menu.edit", () -> {
+                    if (point.all().isEmpty()) return;
                     String dimension = shownIn != null && pos != null ? shownIn : point.all().keySet().iterator().next();
                     Points.Pos at = point.at(dimension);
                     edit(new Waypoints.Edit(point, dimension, at.x(), at.z()));
@@ -190,7 +192,7 @@ public final class WaypointPanel extends PanelTab {
             }
             panel.gap(ROW + GAP);
         }
-        if (Waypoints.team()) {
+        if (Members.team()) {
             panel.button("wp_add_here", "add", "hrmp_waypoints.add_here", () -> {
                 Minecraft mc = Minecraft.getInstance();
                 String dimension = Waypoints.dimension();
@@ -248,7 +250,7 @@ public final class WaypointPanel extends PanelTab {
         Form form = this.form;
         List<Points.Group> groups = Waypoints.groups();
         Points.Point point = form.point == null ? null : Waypoints.point(form.point.id());
-        if (form.point != null && point == null || !Waypoints.team()) {
+        if (form.point != null && point == null || !Members.team()) {
             this.form = null;
             buildList(panel);
             return;
@@ -319,7 +321,7 @@ public final class WaypointPanel extends PanelTab {
             return;
         }
         Points.Point point = form.point;
-        var data = pos.equals(point.at(form.dimension)) ? new com.google.gson.JsonObject() : Points.moved(point, form.dimension, pos);
+        var data = pos.equals(point.at(form.dimension)) ? new JsonObject() : Points.moved(point, form.dimension, pos);
         if (!title.equals(point.title())) data.addProperty("titel", title);
         if (!form.group.equals(point.group())) data.addProperty("set", form.group);
         if (data.size() == 0) close(panel);

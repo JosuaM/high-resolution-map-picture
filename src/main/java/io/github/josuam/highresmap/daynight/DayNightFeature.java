@@ -12,7 +12,6 @@ import net.minecraft.client.Minecraft;
  */
 public final class DayNightFeature implements Feature {
     private static final String OPTION = "dayNight";
-    private static final int BOX = 18;
 
     private static boolean shown() {
         return !"off".equals(Settings.option(OPTION, "on"));

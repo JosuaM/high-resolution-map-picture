@@ -132,7 +132,6 @@ public final class SidePanel {
 
     /** Builds what belongs to the current section; called whenever the screen is (re)built. */
     void build(int screenHeight) {
-        height = Math.max(120, screenHeight - top() - MARGIN);
         content.clear();
         fixed.clear();
         fields.clear();
@@ -382,6 +381,13 @@ public final class SidePanel {
                     row.setLength(0);
                 }
                 if (!row.isEmpty()) row.append(' ');
+                // Ein Wort, das allein zu breit ist (eine Adresse etwa), wird getrennt statt über den Rand zu laufen.
+                while (font.width(word) > w) {
+                    String part = font.plainSubstrByWidth(word, w);
+                    if (part.isEmpty()) break;
+                    rows.add(part);
+                    word = word.substring(part.length());
+                }
                 row.append(word);
             }
             rows.add(row.toString());

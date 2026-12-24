@@ -10,8 +10,9 @@ public final class Ranks {
 
     private Ranks() {}
 
-    /** Die Listen sind UUIDs/Namen von Platz 1 abwärts. Ohne früheren Stand (oder ohne mich darin) gibt es nichts zu melden. */
-    public static List<Change> changes(List<String> beforeIds, List<String> nowIds, List<String> nowNames, String me) {
+    /** Die Listen sind UUIDs/Namen von Platz 1 abwärts. Ohne früheren Stand (oder ohne mich darin) gibt es nichts zu melden.
+     * {@code newcomers}: Wer vorher fehlte, stand auf 0 und hat wirklich überholt (Events); sonst ist er nur neu dabei. */
+    public static List<Change> changes(List<String> beforeIds, List<String> nowIds, List<String> nowNames, String me, boolean newcomers) {
         List<Change> changes = new ArrayList<>();
         int was = beforeIds.indexOf(me), is = nowIds.indexOf(me);
         if (was < 0 || is < 0) return changes;
@@ -20,7 +21,7 @@ public final class Ranks {
             if (other.equals(me)) continue;
             int otherWas = beforeIds.indexOf(other);
             boolean wasAhead = otherWas >= 0 && otherWas < was, isAhead = i < is;
-            if (isAhead && !wasAhead) changes.add(new Change(true, nowNames.get(i), is + 1));
+            if (isAhead && !wasAhead && (otherWas >= 0 || newcomers)) changes.add(new Change(true, nowNames.get(i), is + 1));
             else if (!isAhead && wasAhead) changes.add(new Change(false, nowNames.get(i), is + 1));
         }
         return changes;

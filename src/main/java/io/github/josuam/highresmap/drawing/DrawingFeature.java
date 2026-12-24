@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.drawing;
 
+import net.minecraft.ChatFormatting;
+import io.github.josuam.highresmap.inbox.Mail;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.Cached;
 import com.google.gson.JsonArray;
@@ -69,6 +71,8 @@ public final class DrawingFeature implements Feature {
     /** Was gerade gezogen wird, in Blöcken. */
     private final List<double[]> current = new ArrayList<>();
     private boolean drawing, erasing;
+    /** Die Ebene, auf der der Strich begann. */
+    private String drawnOn = "";
     /** Gesendet, aber noch nicht vom Server bestätigt: bleibt sichtbar. */
     private final List<Stroke> pending = new ArrayList<>();
     private final Set<String> deleting = new HashSet<>();
@@ -86,11 +90,6 @@ public final class DrawingFeature implements Feature {
         closeWanted = true;
     }
 
-    public static boolean allowed() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
-    }
-
     private static boolean hidden() {
         return !"on".equals(Settings.option(SHOWN, "off"));
     }
@@ -99,12 +98,16 @@ public final class DrawingFeature implements Feature {
     private void look(MapView view) {
         if (closeWanted) {
             closeWanted = false;
-            open = palette = drawing = erasing = false;
-            tool = Tool.NONE;
-            current.clear();
+            stop();
         }
         if (view == shownIn) return;
+        stop();
         shownIn = view;
+    }
+
+    /** Legt die Werkzeuge weg. Was schon bei den anderen wächst, bleibt und wird geschlossen: offen stünde es dort für immer. */
+    private void stop() {
+        if (drawing && live != null) release();
         open = palette = drawing = erasing = false;
         tool = Tool.NONE;
         current.clear();
@@ -138,7 +141,7 @@ public final class DrawingFeature implements Feature {
     private List<Stroke> strokes(MapView view) {
         String dimension = Points.dimensionOf(view.layer());
         List<Stroke> list = new ArrayList<>();
-        if (dimension == null || !allowed()) return list;
+        if (dimension == null || !Members.member()) return list;
         for (Stroke stroke : saved.get(() -> read(dimension), Members.objects().revision(), dimension, Members.world())) {
             if (!deleting.contains(stroke.id)) list.add(stroke);
         }
@@ -234,7 +237,7 @@ public final class DrawingFeature implements Feature {
 
     /** Welcher Knopf unter dem Zeiger liegt, {@code -1} keiner. */
     private int button(MapView view, double x, double y) {
-        if (!allowed()) return -1;
+        if (!Members.member()) return -1;
         for (int i = 0; i < buttons(); i++) {
             int[] at = place(view, i);
             if (at != null && x >= at[0] && x < at[0] + BUTTON && y >= at[1] && y < at[1] + BUTTON) return i;
@@ -259,7 +262,7 @@ public final class DrawingFeature implements Feature {
     @Override
     public void drawOver(GuiGraphicsExtractor g, MapView view, int mouseX, int mouseY) {
         look(view);
-        if (!allowed()) return;
+        if (!Members.member()) return;
         int over = button(view, mouseX, mouseY);
         for (int i = 0; i < buttons(); i++) {
             int[] at = place(view, i);
@@ -347,6 +350,7 @@ public final class DrawingFeature implements Feature {
             erase(view, event.x(), event.y());
         } else {
             drawing = true;
+            drawnOn = view.layer();
             live = null;
             pressedAt = System.currentTimeMillis();
             current.clear();
@@ -364,23 +368,25 @@ public final class DrawingFeature implements Feature {
         if (tool != Tool.PEN && current.size() > 1) current.set(current.size() - 1, to);
         else if (tool != Tool.PEN || Math.hypot(view.screenX(to[0]) - view.screenX(last[0]), view.screenZ(to[1]) - view.screenZ(last[1])) >= 2)
             current.add(to);
-        grow(view.layer());
+        grow();
     }
 
     @Override
     public void tick(Minecraft mc) {
+        // Die Karte ging mitten im Strich zu.
+        if (drawing && mc.gui.screen() != shownIn) stop();
         // Auch beim Stillhalten kommt an, was noch fehlt.
-        if (drawing && live != null) grow(null);
+        else if (drawing && live != null) grow();
     }
 
-    /** Schickt den Strich, der gerade gezogen wird, in Abständen an den Server. {@code layer}: nur zum Anlegen nötig. */
-    private void grow(String layer) {
+    /** Schickt den Strich, der gerade gezogen wird, in Abständen an den Server. */
+    private void grow() {
         long now = System.currentTimeMillis();
         if (!drawing || now - pressedAt < LIVE_AFTER) return;
         List<int[]> points = drawn();
         if (points.size() < 2) return;
         if (live == null) {
-            String dimension = layer == null ? null : Points.dimensionOf(layer);
+            String dimension = Points.dimensionOf(drawnOn);
             if (dimension != null) start(dimension, points);
         } else if (!live.busy && !live.failed && live.id != null && now - live.at >= LIVE_MS) push(live, points, false);
     }
@@ -503,14 +509,14 @@ public final class DrawingFeature implements Feature {
     public void mouseReleased(MapView view, MouseButtonEvent event) {
         erasing = false;
         if (!drawing) return;
-        release(view.layer());
+        release();
     }
 
-    /** Der Strich ist fertig (losgelassen oder mit Esc beendet). */
-    private void release(String layer) {
+    /** Der Strich ist fertig (losgelassen oder abgebrochen). */
+    private void release() {
         List<int[]> points = live == null ? blocks() : drawn();
         drawing = false;
-        String dimension = Points.dimensionOf(layer);
+        String dimension = Points.dimensionOf(drawnOn);
         String form = live == null ? form() : live.form;
         current.clear();
         Live line = live;
@@ -592,9 +598,8 @@ public final class DrawingFeature implements Feature {
     }
 
     private void erase(MapView view, double x, double y) {
-        String role = Members.role();
-        boolean team = "besitzer".equals(role) || "team".equals(role);
-        String me = Minecraft.getInstance().getUser().getProfileId().toString().replace("-", "");
+        boolean team = Members.team();
+        String me = Mail.key(Minecraft.getInstance().getUser().getProfileId().toString());
         for (Stroke s : strokes(view)) {
             if (s.id.isEmpty() || !team && !owner(s.object).equals(me) || !touches(corners(view, s.form, s.points), x, y)) continue;
             deleting.add(s.id);
@@ -624,18 +629,14 @@ public final class DrawingFeature implements Feature {
     }
 
     private static void say(Component problem) {
-        HighResMapClient.chat(HighResMapClient.prefixed(problem.copy().withStyle(net.minecraft.ChatFormatting.RED)));
+        HighResMapClient.chat(HighResMapClient.prefixed(problem.copy().withStyle(ChatFormatting.RED)));
     }
 
     @Override
     public boolean keyPressed(MapView view, KeyEvent event) {
         look(view);
         if (!open || event.key() != InputConstants.KEY_ESCAPE) return false;
-        // Was schon bei den anderen wächst, bleibt und wird geschlossen.
-        if (drawing && live != null) release(view.layer());
-        open = palette = drawing = erasing = false;
-        tool = Tool.NONE;
-        current.clear();
+        stop();
         return true;
     }
 

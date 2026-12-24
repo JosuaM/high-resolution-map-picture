@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.minimap;
 
+import java.util.Arrays;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.josuam.highresmap.mixin.GuiGraphicsAccessor;
 import net.minecraft.client.Minecraft;
@@ -99,9 +100,9 @@ final class Geometry {
                 quads[count++] = shape[2 * v + 1];
             }
         }
-        float[] used = java.util.Arrays.copyOf(quads, count);
+        float[] used = Arrays.copyOf(quads, count);
         int[] colors = new int[count / 2];
-        java.util.Arrays.fill(colors, color);
+        Arrays.fill(colors, color);
         add(g, new Colored(used, colors, bounds));
     }
 

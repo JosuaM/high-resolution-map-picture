@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.minimap;
 
+import java.util.Locale;
 import io.github.josuam.highresmap.Settings;
 
 /** Alles, was man an der Minimap einstellt. Gespeichert wie die übrigen Wahlen der Mod, je Wert einzeln. */
@@ -82,8 +83,8 @@ public final class MinimapSettings {
     public static void roundness(int value) { load(); roundness = Math.max(0, Math.min(100, value)); keep("minimap.round", Integer.toString(roundness)); }
     public static void thickness(int value) { load(); thickness = Math.max(1, Math.min(THICK_MOST, value)); keep("minimap.thickness", Integer.toString(thickness)); }
     public static void zoomStep(int value) { load(); zoom = Math.max(0, Math.min(ZOOMS.length - 1, value)); keep("minimap.zoom", Integer.toString(zoom)); }
-    public static void players(Marks value) { load(); players = value; keep("minimap.players", value.name().toLowerCase(java.util.Locale.ROOT)); }
-    public static void points(Marks value) { load(); points = value; keep("minimap.points", value.name().toLowerCase(java.util.Locale.ROOT)); }
+    public static void players(Marks value) { load(); players = value; keep("minimap.players", value.name().toLowerCase(Locale.ROOT)); }
+    public static void points(Marks value) { load(); points = value; keep("minimap.points", value.name().toLowerCase(Locale.ROOT)); }
 
     /** Die Lage, als Anteil des freien Platzes; beim Ziehen nur gemerkt, {@link #savePlace} schreibt sie. */
     public static void place(double newX, double newY) {

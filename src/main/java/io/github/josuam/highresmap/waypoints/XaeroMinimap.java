@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.waypoints;
 
+import java.util.Locale;
 import io.github.josuam.highresmap.HighResMapClient;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -147,7 +148,7 @@ final class XaeroMinimap implements Minimap {
             if (world == null) return false;
             if (call(world, "getWaypointSet", set) == null) call(world, "addWaypointSet", set);
             Object into = call(world, "getWaypointSet", set);
-            String initials = mark.name().isEmpty() ? "?" : mark.name().substring(0, mark.name().offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT);
+            String initials = mark.name().isEmpty() ? "?" : mark.name().substring(0, mark.name().offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
             Object point = Class.forName("xaero.common.minimap.waypoints.Waypoint")
                     .getConstructor(int.class, int.class, int.class, String.class, String.class, Class.forName("xaero.hud.minimap.waypoint.WaypointColor"))
                     .newInstance(mark.x(), mark.y() == null ? 0 : mark.y(), mark.z(), mark.name(), initials, color(mark.color()));

@@ -49,10 +49,15 @@ public class ShareClientTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext ctx) {
+        if (System.getProperty("hrmp.nurStats") != null) return;
         String export = System.getProperty("hrmp.exportPictures");
         if (export != null) {
             exportPictures(ctx, Path.of(export));
             return;
+        }
+        // Die einzelnen Szenen laufen statt des normalen Tests (HighResMapClientTest), nicht davor.
+        for (String scene : new String[] {"optik", "bedienung", "funktionen", "notizen", "zoom", "tempo"}) {
+            if (System.getProperty("hrmp." + scene) != null) return;
         }
         String file = System.getProperty("hrmp.lineFile");
         if (file != null && System.getProperty("hrmp.e2e") != null) {

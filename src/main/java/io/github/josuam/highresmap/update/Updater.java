@@ -3,7 +3,9 @@ package io.github.josuam.highresmap.update;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.share.core.Release;
+import io.github.josuam.highresmap.share.core.Web;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -41,14 +43,15 @@ public final class Updater {
     }
 
     private static volatile Offer offer;
-    private static boolean looked, busy, done;
+    private static boolean looked;
+    private static volatile boolean busy, done;
 
     private Updater() {}
 
     /** Beim Betreten einer Welt: beim ersten Mal nachsehen, sonst an eine offene Meldung erinnern. */
     public static synchronized void joined() {
         Path jar = jar();
-        if (looked || jar == null || Boolean.getBoolean("hrmp.test")) return;
+        if (looked || !Settings.enabled || jar == null || Boolean.getBoolean("hrmp.test")) return;
         looked = true;
         try {
             // Reste eines abgebrochenen Austauschs.
@@ -59,7 +62,7 @@ public final class Updater {
         }
         CompletableFuture.runAsync(() -> {
             try {
-                JsonObject info = JsonParser.parseString(new String(get("fassung.json", 4096), StandardCharsets.UTF_8)).getAsJsonObject();
+                JsonObject info = JsonParser.parseString(new String(get("fassung.json", 4096, 30), StandardCharsets.UTF_8)).getAsJsonObject();
                 Offer found = new Offer(info.get("version").getAsString(), info.get("minecraft").getAsString(), info.get("sha256").getAsString());
                 if (!found.version().matches("[0-9]{1,6}(\\.[0-9]{1,6}){0,3}") || !found.sha256().matches("[0-9a-f]{64}")) return;
                 if (!found.minecraft().equals(version("minecraft")) || !new Release(found.version(), null).newerThan(version(HighResMapClient.MOD_ID))) return;
@@ -92,7 +95,7 @@ public final class Updater {
         CompletableFuture.runAsync(() -> {
             Path temp = jar.resolveSibling(TEMP);
             try {
-                Files.write(temp, get("alle/" + wanted.file(), MOST_BYTES));
+                Files.write(temp, get("alle/" + wanted.file(), MOST_BYTES, 300));
                 if (!Swap.sha256(temp).equals(wanted.sha256())) throw new IOException("checksum does not match");
                 // Steht die alte Version im Dateinamen, bekommt die neue ihren; sonst bleibt der Name, wie er ist.
                 String name = jar.getFileName().toString().contains(version(HighResMapClient.MOD_ID)) ? wanted.file() : jar.getFileName().toString();
@@ -131,22 +134,17 @@ public final class Updater {
         Path java = Path.of(System.getProperty("java.home"), "bin", windows ? "javaw.exe" : "java");
         new ProcessBuilder(List.of(java.toString(), "-cp", folder.toString(), Swap.class.getName(), Long.toString(ProcessHandle.current().pid()),
                 old.toAbsolutePath().toString(), download.toAbsolutePath().toString(), target.toAbsolutePath().toString(), sha256))
-                .directory(folder.toFile())
+                .directory(folder.getParent().toFile())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();
     }
 
-    private static byte[] get(String path, int most) throws IOException, InterruptedException {
+    private static byte[] get(String path, int most, long seconds) throws IOException, InterruptedException {
         try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()) {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(BASE + path)).timeout(Duration.ofSeconds(120)).build();
-            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = response.body()) {
-                if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
-                byte[] body = in.readNBytes(most + 1);
-                if (body.length > most) throw new IOException("too large");
-                return body;
-            }
+            HttpResponse<byte[]> response = Web.get(http, HttpRequest.newBuilder(URI.create(BASE + path)).build(), most, seconds);
+            if (response.statusCode() != 200) throw new IOException("HTTP " + response.statusCode());
+            return response.body();
         }
     }
 

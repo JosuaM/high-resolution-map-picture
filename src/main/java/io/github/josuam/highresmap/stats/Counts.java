@@ -55,14 +55,18 @@ public final class Counts {
     /** Ein Paket zum Hochladen und welche Stände darin stehen. */
     public record Upload(String run, JsonObject body, Map<Long, Integer> versions) {}
 
-    /** Je Spielstart ein Paket mit allem, was sich seit dem letzten Erfolg geändert hat. */
-    public synchronized List<Upload> pending() {
+    /**
+     * Je Spielstart ein Paket mit allem, was sich seit dem letzten Erfolg geändert hat, aus Eimern vor {@code before} (Zeit
+     * in ms). Der laufende Eimer wartet sonst: So geht jeder nur einmal über die Leitung.
+     */
+    public synchronized List<Upload> pending(long before) {
         List<Upload> uploads = new ArrayList<>();
         runs.forEach((id, buckets) -> {
             JsonArray list = new JsonArray();
             Map<Long, Integer> versions = new TreeMap<>();
             for (var entry : buckets.entrySet()) {
-                if (entry.getValue().version == entry.getValue().sent || list.size() >= 200) continue;
+                if (entry.getValue().version == entry.getValue().sent || entry.getKey() * BUCKET_MS + BUCKET_MS > before
+                        || list.size() >= 200) continue;
                 list.add(json(entry.getKey(), entry.getValue()));
                 versions.put(entry.getKey(), entry.getValue().version);
             }
@@ -73,6 +77,10 @@ public final class Counts {
             uploads.add(new Upload(id, body, versions));
         });
         return uploads;
+    }
+
+    public List<Upload> pending() {
+        return pending(Long.MAX_VALUE);
     }
 
     /** Angekommen. Fertige, unveränderte Eimer werden vergessen. */

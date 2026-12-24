@@ -9,9 +9,11 @@ import io.github.josuam.highresmap.core.XaeroImport;
 import io.github.josuam.highresmap.share.core.Column;
 import io.github.josuam.highresmap.share.core.Outbox;
 import io.github.josuam.highresmap.share.core.Part;
+import io.github.josuam.highresmap.share.core.Reconciler;
 import io.github.josuam.highresmap.share.core.Sender;
 import io.github.josuam.highresmap.core.SharedFormat;
 import io.github.josuam.highresmap.share.core.Tex;
+import io.github.josuam.highresmap.share.core.Web;
 import io.github.josuam.highresmap.share.core.Worlds;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -29,6 +31,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -47,15 +50,14 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class XaeroUpload implements Sender.Bulk {
     private static final String DONE = "xaero-upload.txt";
-    /** So viele fertige Teile wartet der Leser höchstens voraus. */
-    private static final int AHEAD = 12;
+    /** So viele fertige Chunks liest der Leser höchstens voraus. */
+    private static final int AHEAD = 192;
 
     private static volatile XaeroUpload running;
 
     private final Sender sender;
     private final MapStore store;
-    private final LinkedBlockingDeque<List<Outbox.Item>> parts = new LinkedBlockingDeque<>();
-    /** Chunks, die noch nicht in Teile gefasst sind. */
+    /** Fertige Chunks, die auf den Sender warten; höchstens {@link #AHEAD}. */
     private final LinkedBlockingDeque<List<Outbox.Item>> chunks = new LinkedBlockingDeque<>();
     /** Je Gegend, wie viele Chunks noch nicht bestätigt sind; bei null wird sie gemerkt. */
     private final Map<String, Integer> open = new ConcurrentHashMap<>();
@@ -161,7 +163,7 @@ public final class XaeroUpload implements Sender.Bulk {
                 open.put(id, ready.size());
                 marks.put(id, mark);
                 for (List<Outbox.Item> items : ready) {
-                    while (chunks.size() > AHEAD * 16) {
+                    while (chunks.size() > AHEAD) {
                         if (!alive()) return;
                         Thread.sleep(200);
                     }
@@ -256,16 +258,17 @@ public final class XaeroUpload implements Sender.Bulk {
     }
 
     private static byte[] get(HttpClient http, String address) throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = http.send(HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(30)).build(),
-                HttpResponse.BodyHandlers.ofByteArray());
+        HttpResponse<byte[]> response = Web.get(http, HttpRequest.newBuilder(URI.create(address)).build(), 16 << 20, 60);
         return response.statusCode() == 200 ? response.body() : null;
     }
 
-    /** Endet, wenn die Verbindung eine andere ist (getrennt, Welt gewechselt): dann gehört nichts mehr dorthin. */
+    /**
+     * Endet, wenn die Verbindung eine andere ist (Server verlassen, Welt gewechselt): dann gehört nichts mehr dorthin. Reißt sie nur
+     * kurz ab, wartet der Upload, bis der Sender wieder da ist.
+     */
     private boolean alive() {
         if (running != this) return false;
-        Sender now = Minecraft.getInstance().submit(ShareClient::oldMapSender).join();
-        if (now == sender) return true;
+        if (ShareClient.current(sender)) return true;
         finish(Component.translatable("high_resolution_map_picture.xaero.upload_stopped"));
         return false;
     }
@@ -275,7 +278,6 @@ public final class XaeroUpload implements Sender.Bulk {
         running = null;
         sender.bulk(null);
         chunks.clear();
-        parts.clear();
         show(line);
         HighResMapClient.chat(Component.translatable("high_resolution_map_picture.msg.prefixed", line));
     }
@@ -296,8 +298,6 @@ public final class XaeroUpload implements Sender.Bulk {
 
     @Override
     public List<Outbox.Item> next(Map<String, Integer> known) {
-        List<Outbox.Item> again = parts.poll();
-        if (again != null) return again;
         List<Outbox.Item> part = new ArrayList<>(4000);
         for (List<Outbox.Item> chunk; (chunk = chunks.peek()) != null;) {
             int before = part.size();
@@ -333,6 +333,9 @@ public final class XaeroUpload implements Sender.Bulk {
 
     @Override
     public void back(List<Outbox.Item> items) {
-        parts.addFirst(items);
+        // Chunk für Chunk: Nach einem Abriss passt womöglich weniger in einen Teil als vorher.
+        Map<Long, List<Outbox.Item>> perChunk = new LinkedHashMap<>();
+        for (Outbox.Item item : items) perChunk.computeIfAbsent(Reconciler.key(item.x() >> 4, item.z() >> 4), k -> new ArrayList<>()).add(item);
+        perChunk.values().forEach(chunks::addFirst);
     }
 }

@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.tasks;
 
+import io.github.josuam.highresmap.waypoints.Waypoints;
 import io.github.josuam.highresmap.Settings;
 import static io.github.josuam.highresmap.SidePanel.GAP;
 import static io.github.josuam.highresmap.SidePanel.INNER;
@@ -149,7 +150,10 @@ public final class TaskPanel extends PanelTab {
             TaskFeature.selected = selected ? "" : t.id();
             open = !selected;
             status = null;
-            if (!selected && t.place() != null) panel.screen().centerOn(t.place()[0], t.place()[1]);
+            if (!selected && t.place() != null) {
+                if (t.dimension() == null) panel.screen().centerBeside(t.place()[0], t.place()[1]);
+                else panel.screen().jumpTo(t.dimension(), t.place()[0], t.place()[1]);
+            }
             panel.rebuild();
         }, null);
         panel.gap(LINE + 2);
@@ -178,21 +182,20 @@ public final class TaskPanel extends PanelTab {
             }, null);
             panel.gap(14);
         }
-        if (!TaskFeature.member()) return;
+        if (!Members.member()) return;
         boolean mine = t.claimerId().equals(TaskFeature.me()) && t.status().equals(Tasks.TAKEN);
-        boolean claimable = t.status().equals(Tasks.OPEN) || mine || t.status().equals(Tasks.TAKEN) && TaskFeature.team();
+        boolean claimable = t.status().equals(Tasks.OPEN) || mine || t.status().equals(Tasks.TAKEN) && Members.team();
         boolean release = t.status().equals(Tasks.TAKEN);
         if (claimable) {
             panel.halfButton("task_claim", release ? "clear" : "account", T + (release ? "release" : "claim"), () -> {
-                if (release) Requests.send(Requests.request("freigeben", "task", t.object()), answer -> panel.rebuild(), p -> failed(panel, p));
-                else TaskFeature.claim(t, panel::rebuild, p -> failed(panel, p));
+                TaskFeature.claim(t, panel::rebuild, p -> failed(panel, p));
             }, null, false);
         }
         panel.halfButton("task_check", "check", T + (t.status().equals(Tasks.DONE) ? "reopen" : "check"),
                 () -> TaskFeature.check(t, panel::rebuild, p -> failed(panel, p)), null, claimable);
         panel.gap(ROW + GAP);
         if (TaskFeature.helper()) panel.button("task_edit", "edit", T + "edit", () -> startEdit(t));
-        if (TaskFeature.team()) {
+        if (Members.team()) {
             panel.confirmed("task_delete_" + t.id(), "delete", T + "delete", () -> Requests.send(Requests.request("loeschen", "task", t.object()),
                     answer -> panel.rebuild(), p -> failed(panel, p)));
         }
@@ -211,8 +214,8 @@ public final class TaskPanel extends PanelTab {
         panel.heading(T + "new");
         panel.textBox(T + "form.title", title, Tasks.TITLE, v -> title = v);
         panel.textBox(T + "form.description", description, Tasks.DESCRIPTION, v -> description = v);
-        int[] place = place();
-        panel.note(SidePanel.text(T + "form.place", place[0], place[2]));
+        TaskFeature.Place place = place();
+        panel.note(SidePanel.text(T + "form.place", place.x(), place.z()));
         panel.halfButton("task_save", "check", T + "form.save", () -> save(panel), () -> !sending && !title.isBlank(), false);
         panel.halfButton("task_cancel", "clear", T + "form.cancel", () -> {
             form = false;
@@ -282,29 +285,30 @@ public final class TaskPanel extends PanelTab {
         });
     }
 
-    private static int[] place() {
+    /** Vom Rechtsklick auf der Karte, sonst wo der Spieler steht (nicht, was die Karte gerade zeigt). */
+    private static TaskFeature.Place place() {
         if (TaskFeature.newPlace != null) return TaskFeature.newPlace;
         var player = Minecraft.getInstance().player;
-        return player == null ? new int[] {0, 64, 0} : new int[] {player.getBlockX(), player.getBlockY(), player.getBlockZ()};
+        return player == null ? new TaskFeature.Place(null, 0, 64, 0)
+                : new TaskFeature.Place(Waypoints.dimension(), player.getBlockX(), player.getBlockY(), player.getBlockZ());
     }
 
     private void save(SidePanel panel) {
-        String dimension = panel.screen().serverDimension();
+        TaskFeature.Place place = place();
         Integer world = Members.world();
-        if (dimension == null || world == null) {
+        if (place.dimension() == null || world == null) {
             failed(panel, Component.translatable(T + "event.no_world").withStyle(ChatFormatting.RED));
             return;
         }
-        int[] place = place();
         JsonObject request = Requests.request("anlegen", "task");
         JsonObject data = new JsonObject(), at = new JsonObject();
         data.addProperty("titel", title.strip());
         data.addProperty("beschreibung", description.strip());
         data.addProperty("welt", world);
-        data.addProperty("dimension", dimension);
-        at.addProperty("x", place[0]);
-        at.addProperty("y", place[1]);
-        at.addProperty("z", place[2]);
+        data.addProperty("dimension", place.dimension());
+        at.addProperty("x", place.x());
+        at.addProperty("y", place.y());
+        at.addProperty("z", place.z());
         data.add("ort", at);
         Tasks.Event event = TaskFeature.running();
         if (event != null) {

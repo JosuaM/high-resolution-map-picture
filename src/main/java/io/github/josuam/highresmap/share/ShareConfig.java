@@ -55,6 +55,18 @@ public final class ShareConfig {
 
     /** The stored answers as map id to raw body; only string values count (anything else is a leftover of the old format). */
     private static JsonObject worldsObject() {
+        // Asked in every tick: only taken apart again once the text is another one.
+        if (!worlds.equals(readFrom)) {
+            read = readWorlds();
+            readFrom = worlds;
+        }
+        return read;
+    }
+
+    private static String readFrom;
+    private static JsonObject read;
+
+    private static JsonObject readWorlds() {
         try {
             JsonElement all = JsonParser.parseString(worlds);
             if (!all.isJsonObject()) return new JsonObject();
@@ -76,7 +88,7 @@ public final class ShareConfig {
 
     /** Keeps the answer for one map ({@code null} or empty removes it). */
     public static void worldsFor(String karte, String body) {
-        JsonObject all = worldsObject();
+        JsonObject all = worldsObject().deepCopy();
         if (body == null || body.isEmpty()) all.remove(karte);
         else all.addProperty(karte, body);
         worlds = all.size() == 0 ? "" : all.toString();

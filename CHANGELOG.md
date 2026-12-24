@@ -1,5 +1,16 @@
 # Änderungen
 
+## 0.39.1
+**Fehlerbehebung**
+
+- Todespunkte zeigen auf der Minimap und in der Welt wieder das richtige Zeichen; Wegpunktnamen ragen nicht mehr hinter der Minimap hervor.
+- Aufgaben, Zonen, Suche und Verlauf stimmen jetzt auch in Event-Welten.
+- Angefangene Zeichnungen bleiben nicht mehr hängen; die Suche verdeckt die Ebenenwahl nicht mehr.
+- Updates aus dem Spiel bleiben nicht mehr hängen und stellen bei Problemen die alte Version zuverlässiger wieder her.
+- „Mit Xaero synchronisieren“ übersteht kurze Verbindungsabbrüche; beim Teilen gehen keine wartenden Änderungen mehr verloren.
+- Biome: keine falschen Bilder nach einem Weltwechsel, Sperrzonen werden beachtet.
+- Clan-Stats: Ernten mit Neupflanzen und benutzte Gegenstände zählen richtig, keine falschen Überholt-Meldungen.
+
 ## 0.39.0
 **Großes Update**
 

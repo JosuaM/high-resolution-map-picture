@@ -10,7 +10,7 @@ import net.minecraft.world.item.ItemStack;
 /** Namen, Zahlen und Symbole zu den Werten des Stats-Servers. */
 final class Labels {
     /** Die Gesamtwerte, die der Server führt ({@code sum:<name>}). */
-    static final List<String> SUMS = List.of("spielzeit", "playtime", "aktiv30", "abgebaut", "erlegt", "weg", "xp", "level",
+    static final List<String> SUMS = List.of("spielzeit", "playtime", "aktiv30", "spielzeit30", "abgebaut", "erlegt", "weg", "xp", "level",
             "hergestellt", "benutzt", "spruenge", "tode", "aktiv");
     static final List<String> SKILLS = List.of("combat", "fishing", "foraging", "mining", "woodcutting");
 
@@ -52,7 +52,7 @@ final class Labels {
     }
 
     static String value(String key, long v) {
-        if (key.equals("sum:spielzeit") || key.equals("sum:playtime") || key.equals("sum:aktiv30") || key.equals("sum:aktiv")) return time(v);
+        if (key.equals("sum:spielzeit") || key.equals("sum:playtime") || key.equals("sum:aktiv30") || key.equals("sum:spielzeit30") || key.equals("sum:aktiv")) return time(v);
         if (key.equals("sum:weg") || key.endsWith("_one_cm")) return v >= 100_000 ? String.format(Locale.GERMANY, "%,.1f km", v / 100_000.0) : number(v / 100) + " m";
         return number(v);
     }

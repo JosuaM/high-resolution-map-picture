@@ -20,6 +20,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 
@@ -68,6 +69,8 @@ final class BedienungScene {
             render(ctx, pos);
             keeping(ctx);
             deselect(ctx, pos);
+            broken(ctx);
+            sizes(ctx, pos);
             steady(ctx, pos);
         } finally {
             ctx.runOnClient(mc -> {
@@ -257,6 +260,75 @@ final class BedienungScene {
         click(ctx, width / 2.0 + 24 + 2 + 7, height / 2.0 - 20 - 2 - 7);
         need(Settings.selection == null, "the button clears the selection");
         ctx.setScreen(() -> null);
+    }
+
+    /** Geht die Karte mitten im Strich zu, wird er beim Server trotzdem geschlossen und bleibt dort nicht offen stehen. */
+    private static void broken(ClientGameTestContext ctx) {
+        List<String> sent = new CopyOnWriteArrayList<>();
+        ctx.runOnClient(mc -> Requests.useServer(request -> {
+            sent.add(request.toString());
+            JsonObject answer = ok(), object = new JsonObject();
+            object.addProperty("id", "strich");
+            object.addProperty("rev", 1);
+            object.addProperty("typ", "drawing");
+            object.add("daten", request.get("daten"));
+            answer.add("objekt", object);
+            answer.addProperty("rev", 1);
+            return CompletableFuture.completedFuture(answer);
+        }));
+        ctx.setScreen(MapScreen::new);
+        ctx.waitTicks(10);
+        int[] at = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).rail("draw"));
+        click(ctx, at[0] + 10, at[1] + 10);
+        click(ctx, at[0] - 22 + 10, at[1] + 10);
+        cursor(ctx, 180, 90);
+        ctx.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        for (int i = 1; i <= 12; i++) {
+            cursor(ctx, 180 + i * 6, 90 + i * 3);
+            ctx.waitTicks(2);
+        }
+        need(sent.stream().anyMatch(s -> s.contains("offen")), "the stroke grows while drawing: " + sent);
+        ctx.setScreen(() -> null);
+        ctx.waitTicks(10);
+        ctx.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
+        need(sent.stream().anyMatch(s -> s.contains("\"fertig\":true")), "the stroke is closed with the map: " + sent);
+        ctx.runOnClient(mc -> Requests.useServer(request -> CompletableFuture.completedFuture(ok())));
+    }
+
+    /** Jedes Fenster bei der kleinsten und der größten Oberfläche; nichts Anklickbares ragt aus dem Bild. */
+    private static void sizes(ClientGameTestContext ctx, int[] pos) {
+        for (int[] size : new int[][] {{1280, 960, 4}, {1280, 720, 1}}) {
+            ctx.getInput().resizeWindow(size[0], size[1]);
+            ctx.runOnClient(mc -> {
+                mc.options.guiScale().set(size[2]);
+                mc.resizeGui();
+                MapScreen.lookAt(pos[0], pos[1], 4);
+            });
+            ctx.setScreen(MapScreen::new);
+            ctx.waitTicks(20);
+            String name = "bedienung-17-gui" + size[2] + "-";
+            ctx.runOnClient(mc -> {
+                MapScreen screen = (MapScreen) mc.gui.screen();
+                for (String id : new String[] {"waypoints", "tasks", "draw", "inbox", "admin"}) {
+                    int[] at = screen.rail(id);
+                    need(at == null || at[1] > 26 && at[0] + 20 <= screen.width, "rail button inside the picture: " + id);
+                }
+            });
+            for (String tab : ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).tabs())) {
+                ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).open(tab));
+                ctx.waitTicks(4);
+                ctx.takeScreenshot(name + tab);
+            }
+            ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).open("search"));
+            ctx.waitTicks(2);
+            ctx.getInput().typeChars("a");
+            ctx.waitTicks(15);
+            ctx.takeScreenshot(name + "suche");
+            need(!ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).search().contains(20, 16)), "the hits leave the layer choice free");
+            ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).search().clear());
+            ctx.setScreen(() -> null);
+        }
+        ctx.getInput().resizeWindow(1280, 720);
     }
 
     /**

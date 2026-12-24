@@ -2,7 +2,9 @@ package io.github.josuam.highresmap.trail;
 
 import static io.github.josuam.highresmap.commands.Cmd.hidden;
 
+import io.github.josuam.highresmap.feature.Text;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import io.github.josuam.highresmap.waypoints.Points;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.MapScreen;
@@ -193,7 +195,7 @@ public final class TrailFeature implements Feature {
     static boolean here(History.Entry e, MapView view) {
         if (!e.placed()) return false;
         if (read == null) return e.dimension().equals(Names.dimensionOf(view.layer()));
-        return e.dimension().equals(view.serverDimension()) && (e.world() == null || Members.world() == null || e.world().equals(Members.world()));
+        return e.dimension().equals(Points.dimensionOf(view.layer())) && (e.world() == null || Members.world() == null || e.world().equals(Members.world()));
     }
 
     @Override
@@ -279,7 +281,7 @@ public final class TrailFeature implements Feature {
         String block = e.block() == null ? "" : e.block().startsWith("minecraft:") ? e.block().substring(10) : e.block();
         StringBuilder words = new StringBuilder(when(e.time())).append(' ')
                 .append(Component.translatable("hrmp_trail.entry." + key, block).getString());
-        if (e.details() != null && !e.details().isEmpty()) words.append(": ").append(io.github.josuam.highresmap.feature.Text.plain(e.details(), 120));
+        if (e.details() != null && !e.details().isEmpty()) words.append(": ").append(Text.plain(e.details(), 120));
         if (e.unsure()) words.append(' ').append(Component.translatable("hrmp_trail.unsure").getString());
         return words.toString();
     }

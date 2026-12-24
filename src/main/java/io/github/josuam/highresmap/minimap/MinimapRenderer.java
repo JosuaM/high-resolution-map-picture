@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.minimap;
 
+import io.github.josuam.highresmap.MapScreen;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.Icons;
 import io.github.josuam.highresmap.MapBridge;
@@ -45,9 +46,21 @@ public final class MinimapRenderer {
         return Settings.enabled && Settings.view && HighResMapClient.store() != null && Minecraft.getInstance().player != null;
     }
 
+    /** Ob die Minimap gerade im Spiel steht. Die Debug-Anzeige (F3) braucht den Platz selbst. */
+    static boolean visible() {
+        return MinimapSettings.on() && available() && !Minecraft.getInstance().debugEntries.isOverlayVisible();
+    }
+
+    /** Was sie im Spiel verdeckt, samt den Koordinaten: {x, y, Breite, Höhe}, oder {@code null}. */
+    public static int[] covered(int width, int height) {
+        if (!visible()) return null;
+        int[] area = area(width, height);
+        return new int[] {area[0], area[1], area[2], area[2] + (MinimapSettings.coords() ? 13 : 0)};
+    }
+
     /** Beim Verschwinden: die Kartenbilder freigeben. */
     static void hidden() {
-        if (drawn && !(Minecraft.getInstance().gui.screen() instanceof io.github.josuam.highresmap.MapScreen)) MapBridge.done();
+        if (drawn && !(Minecraft.getInstance().gui.screen() instanceof MapScreen)) MapBridge.done();
         drawn = false;
     }
 
@@ -160,7 +173,7 @@ public final class MinimapRenderer {
                     g.fill(-5, -5, 5, 5, mark.color());
                     g.fill(-4, -4, 4, 4, 0xFF202020);
                     g.pose().scale(0.6f, 0.6f);
-                    Icons.draw(g, "skull", -6, -6);
+                    Icons.draw(g, "grave", -6, -6);
                 } else {
                     g.fill(-3, -3, 3, 3, 0xFF101010);
                     g.fill(-2, -2, 2, 2, mark.color());

@@ -48,10 +48,7 @@ public final class MinimapFeature implements Feature {
 
     @Override
     public void hud(GuiGraphicsExtractor g) {
-        // Die Debug-Anzeige (F3) braucht den Platz selbst.
-        if (MinimapSettings.on() && MinimapRenderer.available() && !Minecraft.getInstance().debugEntries.isOverlayVisible()) {
-            MinimapRenderer.draw(g);
-        }
+        if (MinimapRenderer.visible()) MinimapRenderer.draw(g);
     }
 
     @Override

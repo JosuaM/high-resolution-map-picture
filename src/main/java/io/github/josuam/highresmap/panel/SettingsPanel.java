@@ -5,6 +5,7 @@ import static io.github.josuam.highresmap.SidePanel.INNER;
 import static io.github.josuam.highresmap.SidePanel.PAD;
 import static io.github.josuam.highresmap.SidePanel.ROW;
 
+import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.AutoJoin;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
@@ -155,7 +156,7 @@ public final class SettingsPanel extends PanelTab {
         panel.heading("high_resolution_map_picture.panel.layers");
         boolean ceiling = ceiling();
         // Where you are: the roof or what is below it; without a ceiling the surface or a slice between two heights.
-        boolean roof = io.github.josuam.highresmap.core.Names.isRoof(HighResMapClient.viewedLayer());
+        boolean roof = Names.isRoof(HighResMapClient.viewedLayer());
         boolean lower = ceiling ? !roof : Settings.slice;
         panel.choice("upper", ceiling ? "high_resolution_map_picture.panel.roof" : "high_resolution_map_picture.panel.surface_view",
                 ceiling ? roof : !Settings.slice, () -> choose(panel, ceiling, false), false);
@@ -178,8 +179,8 @@ public final class SettingsPanel extends PanelTab {
         if (ceiling) {
             var level = Minecraft.getInstance().level;
             String dim = level.dimension().identifier().toString();
-            String wanted = lower ? io.github.josuam.highresmap.core.Names.rangeLayer(dim, Settings.netherFrom <= 0 ? null : Settings.netherFrom, Settings.netherY)
-                    : io.github.josuam.highresmap.core.Names.roofLayer(dim);
+            String wanted = lower ? Names.rangeLayer(dim, Settings.netherFrom <= 0 ? null : Settings.netherFrom, Settings.netherY)
+                    : Names.roofLayer(dim);
             // Die Ebene, auf der du stehst, folgt dir wieder; die andere bleibt, bis du wechselst.
             HighResMapClient.pickLayer(wanted.equals(HighResMapClient.currentLayer()) ? null : wanted);
         } else {

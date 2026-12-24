@@ -72,7 +72,8 @@ final class MeldungScene {
         String log = data.get("log").getAsString();
         String home = System.getProperty("user.home");
         if (data.getAsJsonArray("modliste").size() < 5) throw new AssertionError("Mod list missing: " + data.get("modliste"));
-        if (!log.contains("Loading Minecraft")) throw new AssertionError("Log missing: " + log.length());
+        // Ein langes Log wird vorn gekürzt; auf einem ausgelasteten Rechner ist es schon im Test so lang.
+        if (!log.contains("Loading Minecraft") && log.length() < 100 * 1024) throw new AssertionError("Log missing: " + log.length());
         if (log.contains("[CHAT]")) throw new AssertionError("Chat lines in the report");
         if (data.toString().contains(home)) throw new AssertionError("The home folder is in the report");
         int bytes = data.toString().getBytes(StandardCharsets.UTF_8).length;

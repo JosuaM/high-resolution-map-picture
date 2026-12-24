@@ -8,6 +8,7 @@ import io.github.josuam.highresmap.share.core.Sender;
 import io.github.josuam.highresmap.share.core.Worlds;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -94,6 +95,8 @@ final class MapSync {
         for (int x = cx - 1; x <= cx + 1; x++) {
             for (int z = cz - 1; z <= cz + 1; z++) {
                 long key = Reconciler.key(x, z);
+                // Only what is there: a neighbour that never comes would stay in the list for ever.
+                if ((x != cx || z != cz) && world.getChunk(x, z, ChunkStatus.FULL, false) == null) continue;
                 if (here == null || !here.watched(key)) fresh.add(key);
             }
         }
@@ -154,6 +157,7 @@ final class MapSync {
             stock.values().forEach(Reconciler::detachAll);
             level = mc.level;
             dimension = ChangeWatcher.dimension(level);
+            loadedAlready(mc);
         }
         where = shared;
         long time = System.currentTimeMillis();
@@ -184,6 +188,20 @@ final class MapSync {
             }
         }
         ask(mc, sender, time);
+    }
+
+    /** Sharing began (again) in the middle of a world: nobody reports the chunks that are there already, also the far ones. */
+    private static void loadedAlready(Minecraft mc) {
+        if (level != freshLevel) {
+            fresh.clear();
+            freshLevel = level;
+        }
+        int cx = mc.player.getBlockX() >> 4, cz = mc.player.getBlockZ() >> 4, radius = mc.options.getEffectiveRenderDistance() + 1;
+        for (int x = cx - radius; x <= cx + radius; x++) {
+            for (int z = cz - radius; z <= cz + radius; z++) {
+                if (level.getChunk(x, z, ChunkStatus.FULL, false) != null) fresh.add(Reconciler.key(x, z));
+            }
+        }
     }
 
     private static Reconciler of(String name) {
@@ -272,9 +290,12 @@ final class MapSync {
     /** Chunks that have left the outbox with a part the map server has answered: the map is told they are complete. */
     private static void tellDelivered(Sender sender, Outbox outbox) {
         if (!sender.idle()) return;
-        stock.forEach((name, chunks) -> {
-            if (!chunks.uploading()) return;
-            Set<Long> waiting = outbox.chunksWaiting(name);
+        Map<String, Set<Long>> inOutbox = new HashMap<>();
+        stock.forEach((name, chunks) -> { if (chunks.uploading()) inOutbox.put(name, outbox.chunksWaiting(name)); });
+        // Asked again: the sender may just have taken a part out of the outbox, and that one has not arrived yet.
+        if (!sender.idle()) return;
+        inOutbox.forEach((name, waiting) -> {
+            Reconciler chunks = of(name);
             Set<Long> queued = toSend.getOrDefault(name, new LinkedHashSet<>());
             List<Long> done = new ArrayList<>();
             for (long key : chunks.inFlight()) if (!waiting.contains(key) && !queued.contains(key)) done.add(key);

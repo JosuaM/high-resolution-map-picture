@@ -6,13 +6,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import net.fabricmc.fabric.api.event.client.player.ClientPlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -33,11 +36,16 @@ final class Counter {
     private static final int BLOCK_TICKS = 10, CHECKS = 400;
     /** So lange ohne eigene Eingabe gilt man als AFK. */
     private static final int AFK_TICKS = 6000;
+    /** Nach Beitritt, Tod oder Weltwechsel kommt die Erfahrung erst nach: so lange nicht mitzählen. */
+    private static final int SETTLE_TICKS = 60;
+    /** So lange nach einem Rechtsklick gehört ein Schwund in der Hand noch dazu. */
+    private static final int USE_TICKS = 10;
 
     private record Check(Level level, BlockPos pos, Block block, Item with, boolean placed, int due) {}
 
     private final Counts counts;
     private final BooleanSupplier wanted;
+    private final LongSupplier clock;
     private final List<Check> checks = new ArrayList<>();
     /** Schon gezählte Tote (Nummer der Kreatur → Tick). */
     private final Map<Integer, Integer> dead = new HashMap<>();
@@ -48,18 +56,38 @@ final class Counter {
     private int keys, slot, experience = -1;
     private Item eating;
     private int eatingCount;
+    private LocalPlayer body;
+    private int bodySince;
+    private final Hand[] hands = {new Hand(InteractionHand.MAIN_HAND), new Hand(InteractionHand.OFF_HAND)};
 
-    Counter(Counts counts, BooleanSupplier wanted) {
+    /** Was zuletzt in einer Hand lag und wann damit rechts geklickt wurde. */
+    private static final class Hand {
+        final InteractionHand hand;
+        Item item;
+        int slot, count, damage, used = -USE_TICKS;
+
+        Hand(InteractionHand hand) {
+            this.hand = hand;
+        }
+    }
+
+    Counter(Counts counts, BooleanSupplier wanted, LongSupplier clock) {
+        this.clock = clock;
         this.counts = counts;
         this.wanted = wanted;
     }
 
     void init() {
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (level.isClientSide() && player == Minecraft.getInstance().player) used(hand);
+            return InteractionResult.PASS;
+        });
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+            if (level.isClientSide() && player == Minecraft.getInstance().player) used(hand);
             if (level.isClientSide() && player == Minecraft.getInstance().player && wanted.getAsBoolean()
                     && player.getItemInHand(hand).getItem() instanceof BlockItem item) {
                 for (BlockPos pos : new BlockPos[] {hit.getBlockPos(), hit.getBlockPos().relative(hit.getDirection())}) {
-                    if (!level.getBlockState(pos).is(item.getBlock())) check(level, pos, item.getBlock(), item, true);
+                    if (level.getBlockState(pos).canBeReplaced() && !level.getBlockState(pos).is(item.getBlock())) check(level, pos, item.getBlock(), item, true);
                 }
             }
             return InteractionResult.PASS;
@@ -73,9 +101,49 @@ final class Counter {
 
     private void check(Level level, BlockPos pos, Block block, Item with, boolean placed) {
         BlockPos at = pos.immutable();
+        // Ernten und gleich neu pflanzen (oder umgekehrt): Dass man an derselben Stelle weitermachen kann, belegt das Vorige.
+        for (Iterator<Check> it = checks.iterator(); it.hasNext();) {
+            Check c = it.next();
+            if (c.placed == placed || c.level != level || !c.pos.equals(at) || !placed && c.block != block) continue;
+            it.remove();
+            count(c);
+        }
         // Gedrückt gehaltene Tasten melden dieselbe Stelle mehrfach: einmal reicht.
         if (checks.size() >= CHECKS || checks.stream().anyMatch(c -> c.placed == placed && c.pos.equals(at))) return;
         checks.add(new Check(level, at, block, with, placed, ticks + BLOCK_TICKS));
+    }
+
+    private void count(Check c) {
+        long now = clock.getAsLong();
+        counts.add(now, c.placed ? "gesetzt" : "abgebaut", id(c.block), 1);
+        if (c.with != null) counts.add(now, "benutzt", id(c.with), 1);
+    }
+
+    private void used(InteractionHand hand) {
+        for (Hand h : hands) if (h.hand == hand) h.used = ticks;
+    }
+
+    /**
+     * Benutzt, ohne Blöcke und Essen (die zählen oben und unten): Kurz nach einem Rechtsklick wird der Stapel in der Hand
+     * kleiner (Knochenmehl, Raketen, Perlen) oder das Werkzeug nutzt sich ab (Hacke, Schere, Angel, Bogen).
+     */
+    private void hands(Minecraft mc, LocalPlayer player, long now) {
+        for (Hand h : hands) {
+            ItemStack stack = player.getItemInHand(h.hand);
+            int in = h.hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : -1;
+            if (player.isUsingItem() && player.getUsedItemHand() == h.hand) h.used = ticks;
+            boolean emptied = stack.isEmpty() && h.count == 1;
+            if (h.item != null && in == h.slot && (stack.is(h.item) || emptied) && ticks - h.used < USE_TICKS && mc.gui.screen() == null
+                    && !(h.item instanceof BlockItem) && !new ItemStack(h.item).has(DataComponents.CONSUMABLE)) {
+                int less = h.count - stack.getCount();
+                if (less > 0) counts.add(now, "benutzt", id(h.item), less);
+                else if (less == 0 && stack.getDamageValue() > h.damage && !mc.options.keyAttack.isDown()) counts.add(now, "benutzt", id(h.item), 1);
+            }
+            h.item = stack.isEmpty() ? null : stack.getItem();
+            h.slot = in;
+            h.count = stack.getCount();
+            h.damage = stack.getDamageValue();
+        }
     }
 
     private static String id(Block block) {
@@ -94,26 +162,37 @@ final class Counter {
         experience = -1;
         eating = null;
         lastInput = ticks - AFK_TICKS;
+        body = null;
+        for (Hand h : hands) h.item = null;
     }
 
     void tick(Minecraft mc) {
         ticks++;
         LocalPlayer player = mc.player;
         if (player == null || mc.level == null) return;
-        long now = System.currentTimeMillis();
+        if (body != player) {
+            // Neuer Körper (Beitritt, Tod, anderer Unterserver): Erfahrung und Ort beginnen von vorn, nichts davon ist verdient.
+            body = player;
+            bodySince = ticks;
+            position = null;
+            experience = -1;
+            eating = null;
+            for (Hand h : hands) h.item = null;
+        }
+        long now = clock.getAsLong();
         for (Iterator<Check> it = checks.iterator(); it.hasNext();) {
             Check c = it.next();
             if (c.due > ticks) continue;
             it.remove();
             if (c.level != mc.level || mc.level.getBlockState(c.pos).is(c.block) != c.placed) continue;
-            counts.add(now, c.placed ? "gesetzt" : "abgebaut", id(c.block), 1);
-            if (c.with != null) counts.add(now, "benutzt", id(c.with), 1);
+            count(c);
         }
         input(mc, player);
         move(player, now);
         food(player, now);
+        hands(mc, player, now);
         if (experience >= 0 && player.totalExperience > experience) counts.xp(now, player.totalExperience - experience);
-        experience = player.totalExperience;
+        experience = ticks - bodySince < SETTLE_TICKS ? -1 : player.totalExperience;
         if (ticks % 20 == 0) counts.time(now, 1, ticks - lastInput < AFK_TICKS);
         if (ticks % 5 == 0) kills(mc, player, now);
     }

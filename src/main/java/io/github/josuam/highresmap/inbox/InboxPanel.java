@@ -4,8 +4,10 @@ import static io.github.josuam.highresmap.SidePanel.GAP;
 import static io.github.josuam.highresmap.SidePanel.PAD;
 import static io.github.josuam.highresmap.SidePanel.ROW;
 
+import net.minecraft.ChatFormatting;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.github.josuam.highresmap.MapBridge;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.PanelTab;
@@ -25,8 +27,6 @@ import java.util.Locale;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
-import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -51,15 +51,9 @@ public final class InboxPanel extends PanelTab {
     private int seen;
     /** Wie viele Zeilen die Liste links gerade fasst, und die Aufteilung der Breite. */
     private int perPage = 5, listWidth, detailAt, detailWidth;
-    private static final Map<String, ResolvableProfile> PROFILES = new HashMap<>();
 
     /** Ein vorbereiteter Text (geteilte Koordinaten): beim nächsten Aufbau steht „Schreiben“ damit offen. */
     private static String prepared;
-
-    public static boolean canSend() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
-    }
 
     public static void compose(String text) {
         prepared = text;
@@ -74,12 +68,7 @@ public final class InboxPanel extends PanelTab {
 
     @Override
     public boolean available() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
-    }
-
-    private static boolean team() {
-        return "besitzer".equals(Members.role()) || "team".equals(Members.role());
+        return Members.member();
     }
 
     @Override
@@ -131,7 +120,7 @@ public final class InboxPanel extends PanelTab {
     }
 
     private void toolbar(SidePanel panel) {
-        boolean team = team();
+        boolean team = Members.team();
         int count = team ? 4 : 3, w = Math.min(96, (panel.width() - 2 * PAD - (count - 1) * 4) / count);
         int x = PAD;
         panel.buttonAt("mail_write", "edit", T + "write", x, w, () -> go(panel, View.WRITE), null, view == View.WRITE);
@@ -224,10 +213,7 @@ public final class InboxPanel extends PanelTab {
 
     private static void face(GuiGraphicsExtractor g, String name, int x, int y, int size) {
         if (name.equals("?")) return;
-        var connection = Minecraft.getInstance().getConnection();
-        var info = connection == null ? null : connection.getPlayerInfo(name);
-        if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, y, size);
-        else PlayerFaceExtractor.extractRenderState(g, PROFILES.computeIfAbsent(name, ResolvableProfile::createUnresolved), x, y, size);
+        MapBridge.head(g, name, x, y, size);
     }
 
     private void toggle(SidePanel panel, Mail.Message m, boolean unread) {
@@ -378,7 +364,7 @@ public final class InboxPanel extends PanelTab {
         Requests.send(request, done -> {
             sending = false;
             draft = "";
-            status = Component.translatable(T + "was_sent").withStyle(net.minecraft.ChatFormatting.GREEN);
+            status = Component.translatable(T + "was_sent").withStyle(ChatFormatting.GREEN);
             panel.rebuild();
         }, problem -> {
             sending = false;
@@ -469,7 +455,7 @@ public final class InboxPanel extends PanelTab {
     }
 
     private void failed(Component problem) {
-        status = problem.copy().withStyle(net.minecraft.ChatFormatting.RED);
+        status = problem.copy().withStyle(ChatFormatting.RED);
     }
 
     private static String when(long at) {

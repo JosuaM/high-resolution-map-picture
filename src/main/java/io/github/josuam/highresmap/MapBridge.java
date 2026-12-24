@@ -1,7 +1,6 @@
 package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.MapStore;
-import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Tracks;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -87,11 +86,7 @@ public final class MapBridge {
         List<SharedMap.Player> shared = SharedMap.players();
         if (dimension == null || shared.isEmpty() || mc.level == null) return List.of();
         // Wen der Client selbst sieht, der steht genau dort; sonst wird zwischen den Meldungen gerechnet.
-        Map<String, Vec3> near = new HashMap<>();
-        if (dimension.equals(SharedMap.serverDimension(MapStore.folderName(mc.level.dimension().identifier().toString())))) {
-            float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-            for (var player : mc.level.players()) near.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player.getPosition(partial));
-        }
+        Map<String, Vec3> near = inSight(dimension);
         List<Other> others = new ArrayList<>();
         for (SharedMap.Player player : shared) {
             if (!player.dimension().equals(dimension) || player.name().equalsIgnoreCase(mc.getUser().getName())) continue;
@@ -102,15 +97,24 @@ public final class MapBridge {
         return others;
     }
 
+    /**
+     * Die Spieler, die dieser Client gerade selbst sieht (nach Name), wenn {@code dimension} seine eigene ist. Genutzt nur für
+     * Spieler, die ihren Standort ohnehin teilen: wer das nicht tut, erscheint auch in Sichtweite nicht.
+     */
+    static Map<String, Vec3> inSight(String dimension) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || !dimension.equals(SharedMap.serverDimension(MapStore.folderName(mc.level.dimension().identifier().toString())))) return Map.of();
+        Map<String, Vec3> near = new HashMap<>();
+        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+        for (var player : mc.level.players()) near.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player.getPosition(partial));
+        return near;
+    }
+
+    /** Kopf eines Spielers: online aus der Spielerliste, sonst einmal je Name über das Profil nachgesehen. */
     public static void head(GuiGraphicsExtractor g, String name, int x, int y, int size) {
         var connection = Minecraft.getInstance().getConnection();
         var info = connection == null ? null : connection.getPlayerInfo(name);
         if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, y, size);
         else PlayerFaceExtractor.extractRenderState(g, PROFILES.computeIfAbsent(name, ResolvableProfile::createUnresolved), x, y, size);
-    }
-
-    /** Die Dimension des Kartenservers-Namens ohne Dach und Höhen. */
-    public static String dimensionOf(String layer) {
-        return Names.dimensionOf(layer);
     }
 }

@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap.tasks;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import io.github.josuam.highresmap.feature.Requests;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.Icons;
@@ -94,7 +95,7 @@ public final class InventoryList {
             } else if (t.status().equals(Tasks.TAKEN)) {
                 TaskFeature.head(g, t.claimer(), x + 17, top + 13, 8);
                 g.text(mc.font, mc.font.plainSubstrByWidth(t.claimer(), w - 32), x + 28, top + 13, GuiStyle.MUTED);
-            } else if (TaskFeature.member()) {
+            } else if (Members.member()) {
                 boolean hovered = over(mouseX, mouseY, x + 17, top + 12, w - 21, 11);
                 g.text(mc.font, mc.font.plainSubstrByWidth(Component.translatable("hrmp_tasks.claim").getString(), w - 22), x + 17, top + 13,
                         hovered ? GuiStyle.WHITE : GuiStyle.ACCENT);
@@ -119,7 +120,7 @@ public final class InventoryList {
         Tasks.Task t = shown().get(index);
         int top = y + HEAD + index * ROW;
         if (event.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
-            armed = TaskFeature.team() && !armed.equals(t.id()) ? t.id() : "";
+            armed = Members.team() && !armed.equals(t.id()) ? t.id() : "";
             return true;
         }
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return true;
@@ -127,12 +128,12 @@ public final class InventoryList {
         armed = "";
         GuiStyle.clickSound();
         if (over(event.x(), event.y(), x + 2, top, 13, 13)) {
-            if (TaskFeature.member()) TaskFeature.check(t, () -> {}, InventoryList::say);
+            if (Members.member()) TaskFeature.check(t, () -> {}, InventoryList::say);
         } else if (over(event.x(), event.y(), x + 17, top + 12, w - 21, 11)) {
-            if (wasArmed && TaskFeature.team()) {
-                io.github.josuam.highresmap.feature.Requests.send(io.github.josuam.highresmap.feature.Requests.request("loeschen", "task", t.object()),
+            if (wasArmed && Members.team()) {
+                Requests.send(Requests.request("loeschen", "task", t.object()),
                         answer -> {}, InventoryList::say);
-            } else if (TaskFeature.member() && (t.status().equals(Tasks.OPEN) || t.claimerId().equals(TaskFeature.me()))) {
+            } else if (Members.member() && (t.status().equals(Tasks.OPEN) || t.claimerId().equals(TaskFeature.me()))) {
                 TaskFeature.claim(t, () -> {}, InventoryList::say);
             }
         }

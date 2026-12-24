@@ -7,6 +7,7 @@ import static io.github.josuam.highresmap.SidePanel.ROW;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.github.josuam.highresmap.inbox.Mail;
 import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.Settings;
@@ -67,7 +68,7 @@ public final class TrailPanel extends PanelTab {
     @Override
     public void tick(SidePanel panel) {
         // Die eigene Liste holt sich selbst, aber nie während des Aufbaus: Eine Antwort kann sofort da sein.
-        if (server && player == null && !choosing && segments == null && !loading && status == null && member()) list(panel, 0);
+        if (server && player == null && !choosing && segments == null && !loading && status == null && Members.member()) list(panel, 0);
     }
 
     @Override
@@ -90,22 +91,13 @@ public final class TrailPanel extends PanelTab {
         TrailFeature.show(null);
     }
 
-    private static boolean member() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
-    }
-
-    private static boolean team() {
-        return "besitzer".equals(Members.role()) || "team".equals(Members.role());
-    }
-
     @Override
     public void build(SidePanel panel) {
-        if (server && !member()) {
+        if (server && !Members.member()) {
             server = false;
             forget();
         }
-        if (member()) {
+        if (Members.member()) {
             panel.choice("trail_local", T + "local", !server, () -> source(panel, false), false);
             panel.choice("trail_server", T + "server", server, () -> source(panel, true), true);
             panel.gap(ROW + GAP);
@@ -168,7 +160,7 @@ public final class TrailPanel extends PanelTab {
     // ----- Beim Kartenserver ------------------------------------------------------------------------------------------------
 
     private void server(SidePanel panel) {
-        if (team()) who(panel);
+        if (Members.team()) who(panel);
         if (choosing) {
             people(panel);
             return;
@@ -224,16 +216,12 @@ public final class TrailPanel extends PanelTab {
             if (asked != run) return;
             List<JsonObject> list = new ArrayList<>();
             if (answer != null && answer.has("personen")) for (JsonElement e : answer.getAsJsonArray("personen")) list.add(e.getAsJsonObject());
-            String me = plain(Minecraft.getInstance().getUser().getProfileId().toString());
-            list.removeIf(p -> plain(p.get("uuid").getAsString()).equals(me) || p.get("name").getAsString().isBlank());
+            String me = Mail.key(Minecraft.getInstance().getUser().getProfileId().toString());
+            list.removeIf(p -> Mail.key(p.get("uuid").getAsString()).equals(me) || p.get("name").getAsString().isBlank());
             list.sort(Comparator.comparing(p -> p.get("name").getAsString().toLowerCase(Locale.ROOT)));
             people = list;
             panel.rebuild();
         }));
-    }
-
-    private static String plain(String uuid) {
-        return uuid.replace("-", "").toLowerCase(Locale.ROOT);
     }
 
     private void people(SidePanel panel) {
@@ -315,7 +303,7 @@ public final class TrailPanel extends PanelTab {
         }
         if (s.gaps() > 0) panel.note(SidePanel.text(T + "gaps", s.gaps()), 0xFFFFD040);
         events(panel, TrailFeature.events(entries));
-        if (team()) {
+        if (Members.team()) {
             panel.confirmed("trail_delete_" + s.id(), "delete", T + "delete", () -> {
                 int asked = run;
                 Requests.send(Requests.request("loeschen", "trace", s.object()), answer -> {

@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.waypoints;
 
+import java.util.Locale;
+import io.github.josuam.highresmap.minimap.MinimapRenderer;
 import io.github.josuam.highresmap.Icons;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.feature.Cached;
@@ -54,6 +56,8 @@ final class WorldMarkers {
         Vec3 eye = camera.position();
         var forward = camera.forwardVector();
         int width = g.guiWidth(), height = g.guiHeight();
+        // Unter der Minimap bliebe von Marken und Schrift nur ein Rest am Rand zu sehen.
+        int[] minimap = MinimapRenderer.covered(width, height);
         List<Placed> placed = new ArrayList<>();
         for (Marks.Mark mark : marks) {
             double y = mark.y() == null ? mc.player.getEyeY() : mark.y() + 1.2;
@@ -63,6 +67,7 @@ final class WorldMarkers {
             Vec3 screen = mc.gameRenderer.projectPointToScreen(at);
             float sx = (float) ((screen.x + 1) / 2 * width), sy = (float) ((1 - screen.y) / 2 * height);
             if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) continue;
+            if (minimap != null && overlaps(minimap, new int[] {Math.round(sx) - 6, Math.round(sy) - 6, 12, 12})) continue;
             double away = mark.y() == null ? Math.hypot(mark.x() + 0.5 - mc.player.getX(), mark.z() + 0.5 - mc.player.getZ())
                     : mc.player.position().distanceTo(new Vec3(mark.x() + 0.5, mark.y(), mark.z() + 0.5));
             placed.add(new Placed(mark, sx, sy, away));
@@ -76,11 +81,16 @@ final class WorldMarkers {
             Placed p = placed.get(i);
             int w = Math.max(font.width(name(p.mark())), font.width(distance(p.distance()))) + 6;
             int[] box = {Math.round(p.x()) - w / 2, Math.round(p.y()) + 7, w, 20};
-            if (taken.stream().anyMatch(o -> box[0] < o[0] + o[2] && o[0] < box[0] + box[2] && box[1] < o[1] + o[3] && o[1] < box[1] + box[3])) continue;
+            if (minimap != null && overlaps(minimap, box) || taken.stream().anyMatch(other -> overlaps(other, box))) continue;
             taken.add(box);
             labelled[i] = true;
         }
         for (int i = placed.size() - 1; i >= 0; i--) marker(g, font, placed.get(i), labelled[i]);
+    }
+
+    /** Ob sich zwei Rechtecke {x, y, Breite, Höhe} überdecken. */
+    private static boolean overlaps(int[] a, int[] b) {
+        return a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
     }
 
     private static String name(Marks.Mark mark) {
@@ -88,7 +98,7 @@ final class WorldMarkers {
     }
 
     private static String distance(double blocks) {
-        return blocks < 1000 ? Math.round(blocks) + " m" : String.format(java.util.Locale.ROOT, "%.1f km", blocks / 1000);
+        return blocks < 1000 ? Math.round(blocks) + " m" : String.format(Locale.ROOT, "%.1f km", blocks / 1000);
     }
 
     private static void marker(GuiGraphicsExtractor g, Font font, Placed p, boolean labelled) {
@@ -98,7 +108,7 @@ final class WorldMarkers {
             g.fill(-6, -6, 6, 6, p.mark().color());
             g.fill(-5, -5, 5, 5, 0xE0202020);
             g.pose().scale(0.75f, 0.75f);
-            Icons.draw(g, "skull", -6, -6);
+            Icons.draw(g, "grave", -6, -6);
         } else {
             g.pose().rotate((float) (Math.PI / 4));
             g.fill(-4, -4, 4, 4, 0xFF101010);

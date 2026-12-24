@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.feature;
 
+import java.util.HashSet;
+import java.util.Set;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.commands.TeamCommands;
@@ -39,7 +41,7 @@ public final class Features {
         }
     }
 
-    private static final java.util.Set<String> reported = new java.util.HashSet<>();
+    private static final Set<String> reported = new HashSet<>();
 
     /** Ein Fehler steht einmal im Log, nicht in jedem Bild. */
     public static void failed(Object part, RuntimeException e) {

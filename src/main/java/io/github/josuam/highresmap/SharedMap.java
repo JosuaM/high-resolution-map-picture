@@ -14,6 +14,7 @@ import io.github.josuam.highresmap.share.ShareClient;
 import io.github.josuam.highresmap.share.ShareConfig;
 import io.github.josuam.highresmap.share.core.Line;
 import io.github.josuam.highresmap.share.core.NetStats;
+import io.github.josuam.highresmap.share.core.Web;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -66,9 +67,11 @@ public final class SharedMap {
     static final int MOST_OVERVIEWS_IN_VIEW = 700;
     /** Files fetched at the same time, like a browser does. */
     private static final int MOST_AT_ONCE = 16;
-    /** How many map tiles were filled so far: the map screen looks for new ones when this grows. */
+    /** Bleibt eine Leitung mitten in einer Datei stehen, wird ihr Platz nach so vielen Sekunden wieder frei. */
+    private static final int MOST_SECONDS = 60;
     /** So lange baut ein Schritt höchstens weitere Kacheln. */
     private static final long STEP_NANOS = 200_000_000L;
+    /** How many map tiles were filled so far: the map screen looks for new ones when this grows. */
     private static volatile int builds;
     private static final long INDEX_MS = 10 * 60_000, IDLE_MS = 10_000, PING_MS = 50_000, FAILED_MS = 30_000;
     private static final int LAUB = 0x59AE30;
@@ -227,6 +230,21 @@ public final class SharedMap {
     /** Where the website of the map keeps its data, from the answer of the map server; only encrypted addresses. */
     private static String[] sources(String about) {
         if (about == null || about.isEmpty()) return null;
+        // Gefragt wird je Spieltick und Bild, geantwortet hat der Kartenserver aber nur alle paar Minuten.
+        SourcesOf of = new SourcesOf(about, ShareClient.currentWorld(), ShareClient.currentServer());
+        if (!of.equals(sourcesOf)) {
+            sourcesHere = readSources(about);
+            sourcesOf = of;
+        }
+        return sourcesHere;
+    }
+
+    private record SourcesOf(String about, String world, String server) {}
+
+    private static SourcesOf sourcesOf;
+    private static String[] sourcesHere;
+
+    private static String[] readSources(String about) {
         try {
             JsonObject root = JsonParser.parseString(about).getAsJsonObject();
             JsonObject o = root.getAsJsonObject("ansehen");
@@ -628,7 +646,7 @@ public final class SharedMap {
             if (wait != null && now < wait) return;
             HttpRequest request = HttpRequest.newBuilder(URI.create(basis + "/" + dimension + "/u/" + rx + "_" + rz + ".webp?v=" + hash))
                     .timeout(Duration.ofSeconds(20)).build();
-            fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
+            fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()).orTimeout(MOST_SECONDS, TimeUnit.SECONDS));
             overviewFetching.put(file, key);
         }
 
@@ -1082,16 +1100,13 @@ public final class SharedMap {
         /** One file of the website, fetched at once; {@code null} if there is nothing to be had. */
         private byte[] get(String address, int most) throws IOException, InterruptedException {
             HttpRequest request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20)).build();
-            HttpResponse<InputStream> response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = response.body()) {
-                if (response.statusCode() != 200) {
-                    problem = "high_resolution_map_picture.shared.unreachable";
-                    return null;
-                }
-                byte[] data = in.readNBytes(most);
-                NetStats.down(data.length);
-                return data;
+            HttpResponse<byte[]> response = Web.get(client(), request, most, MOST_SECONDS);
+            if (response.statusCode() != 200) {
+                problem = "high_resolution_map_picture.shared.unreachable";
+                return null;
             }
+            NetStats.down(response.body().length);
+            return response.body();
         }
 
         /**
@@ -1107,7 +1122,7 @@ public final class SharedMap {
             if (counted && !count()) return false;
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20));
             if (key != null) request.header("Authorization", "Bearer " + key); // never in the address
-            fetching.put(file, client().sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()));
+            fetching.put(file, client().sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()).orTimeout(MOST_SECONDS, TimeUnit.SECONDS));
             return false;
         }
 

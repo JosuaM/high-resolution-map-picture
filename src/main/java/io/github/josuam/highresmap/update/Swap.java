@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -21,6 +22,21 @@ public final class Swap {
         var game = ProcessHandle.of(Long.parseLong(args[0]));
         if (game.isPresent()) game.get().onExit().get();
         replace(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), args[4], 120);
+        removeSelf();
+    }
+
+    /** Räumt den Ordner weg, aus dem dieses Programm läuft; nur die eigene Klasse und danach leere Ordner. */
+    private static void removeSelf() {
+        try {
+            Path folder = Path.of(System.getProperty("java.class.path")).toAbsolutePath();
+            Path at = folder.resolve(Swap.class.getName().replace('.', '/') + ".class");
+            while (at.startsWith(folder)) {
+                Files.delete(at);
+                at = at.getParent();
+            }
+        } catch (IOException | RuntimeException e) {
+            // bleibt im Ordner für Zwischendateien liegen
+        }
     }
 
     /** {@code true}: die neue Fassung liegt an ihrem Platz. {@code false}: es bleibt bei der alten. */
@@ -31,11 +47,13 @@ public final class Swap {
                 Files.deleteIfExists(download);
                 return false;
             }
+            // Schon von Hand dazugelegt: dann muss nur noch die alte weg.
+            boolean there = !target.equals(old) && Files.isRegularFile(target) && sha256.equalsIgnoreCase(sha256(target));
             Path aside = old.resolveSibling(old.getFileName() + ".old");
             // Windows gibt die Datei manchmal erst kurz nach dem Spiel frei.
             for (int i = 1; ; i++) {
                 try {
-                    Files.move(old, aside);
+                    Files.move(old, aside, StandardCopyOption.REPLACE_EXISTING);
                     break;
                 } catch (IOException e) {
                     if (i >= tries) return false;
@@ -43,9 +61,10 @@ public final class Swap {
                 }
             }
             try {
-                Files.move(download, target);
+                if (there) Files.delete(download);
+                else Files.move(download, target);
             } catch (IOException e) {
-                Files.move(aside, old);
+                putBack(aside, old, tries);
                 Files.deleteIfExists(download);
                 return false;
             }
@@ -53,6 +72,19 @@ public final class Swap {
             return true;
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    /** Ohne diesen Schritt wäre die Mod ganz weg: auch hier mehrmals versuchen. */
+    private static void putBack(Path aside, Path old, int tries) throws IOException, InterruptedException {
+        for (int i = 1; ; i++) {
+            try {
+                Files.move(aside, old);
+                return;
+            } catch (IOException e) {
+                if (i >= tries) throw e;
+                Thread.sleep(500);
+            }
         }
     }
 

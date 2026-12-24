@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.inbox;
 
+import java.util.Locale;
 import com.google.gson.JsonObject;
 import io.github.josuam.highresmap.feature.Text;
 import java.time.Instant;
@@ -19,7 +20,7 @@ public final class Mail {
 
     /** Ohne Bindestriche, klein: so führt der Server die Spieler. */
     public static String key(String uuid) {
-        return uuid == null ? "" : uuid.replace("-", "").toLowerCase(java.util.Locale.ROOT);
+        return uuid == null ? "" : uuid.replace("-", "").toLowerCase(Locale.ROOT);
     }
 
     /** {@code null} für alles, was keine lesbare Nachricht ist (etwa global gelöscht). */

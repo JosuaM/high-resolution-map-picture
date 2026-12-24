@@ -1,5 +1,7 @@
 package io.github.josuam.highresmap.waypoints;
 
+import java.util.Set;
+import java.util.stream.Collectors;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import java.util.ArrayList;
@@ -68,7 +70,7 @@ public final class Points {
 
     /** Die Punkte dieser Sets, nach Namen sortiert. */
     public static List<Point> points(List<JsonObject> objects, List<Group> groups) {
-        java.util.Set<String> ids = groups.stream().map(Group::id).collect(java.util.stream.Collectors.toSet());
+        Set<String> ids = groups.stream().map(Group::id).collect(Collectors.toSet());
         List<Point> points = new ArrayList<>();
         for (JsonObject object : objects) {
             try {

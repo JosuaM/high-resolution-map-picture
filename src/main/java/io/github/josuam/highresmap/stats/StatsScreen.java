@@ -55,7 +55,7 @@ final class StatsScreen extends CompatScreen {
     private JsonArray players, events;
     private JsonObject profile, event;
     private String viewed = me;
-    private boolean comparing, creating;
+    private boolean comparing, creating, sending;
     private Component status = Component.translatable("hrmp_stats.loading");
     private int scroll, kind, length = 1;
     private String eventName = "", eventTarget = "";
@@ -83,7 +83,8 @@ final class StatsScreen extends CompatScreen {
     }
 
     private void failed(StatsApi.Failure failure) {
-        status = Component.translatable(failure.code == 403 ? "hrmp_stats.no_member" : "hrmp_stats.unreachable");
+        sending = false;
+        status = failure.code == 400 || failure.code == 409 || failure.code == 429 ? Component.translatable("hrmp_stats.event_failed") : Component.translatable(failure.code == 403 ? "hrmp_stats.no_member" : "hrmp_stats.unreachable");
     }
 
     private boolean joined() {
@@ -180,7 +181,7 @@ final class StatsScreen extends CompatScreen {
     private void create() {
         String target = eventTarget.strip().toLowerCase(java.util.Locale.ROOT).replace(' ', '_');
         if (!target.isEmpty() && !target.contains(":")) target = "minecraft:" + target;
-        if (eventName.isBlank() || !target.isEmpty() && !target.matches("[a-z0-9_.-]{1,30}:[a-z0-9_./-]{1,50}")) return;
+        if (sending || eventName.isBlank() || !target.isEmpty() && !target.matches("[a-z0-9_.-]{1,30}:[a-z0-9_./-]{1,50}")) return;
         // Weizen setzt man als Körner: gezählt wird der Block, also heißt auch das Ziel wie der Block.
         var key = net.minecraft.resources.Identifier.tryParse(target);
         if (KINDS[kind].equals("gesetzt") && key != null && BuiltInRegistries.ITEM.getOptional(key).orElse(null) instanceof net.minecraft.world.item.BlockItem item) {
@@ -192,10 +193,13 @@ final class StatsScreen extends CompatScreen {
         JsonArray targets = new JsonArray();
         if (!target.isEmpty()) targets.add(target);
         body.add("ziele", targets);
-        body.addProperty("von", System.currentTimeMillis());
-        body.addProperty("bis", System.currentTimeMillis() + LENGTHS[length]);
+        long now = stats.now();
+        body.addProperty("von", now);
+        body.addProperty("bis", now + LENGTHS[length]);
+        sending = true;
+        status = null;
         stats.send("/events", body, answer -> {
-            creating = false;
+            creating = sending = false;
             eventName = "";
             reload();
             rebuild();
@@ -371,15 +375,18 @@ final class StatsScreen extends CompatScreen {
         Map<String, Component> labels = new HashMap<>();
         if (events != null) for (JsonElement element : events) {
             JsonObject e = element.getAsJsonObject();
-            if (e.get("bis").getAsLong() < System.currentTimeMillis()) continue;
             String key = "event:" + e.get("id").getAsString();
+            if (e.get("bis").getAsLong() < stats.now() && !watched.contains(key)) continue;
             all.add(0, key);
             labels.put(key, Component.literal(Text.plain(e.get("name").getAsString(), 60)));
         }
+        // Auch Gelöschtes bleibt stehen, solange es ausgewählt ist: sonst ließe es sich nicht mehr abwählen.
+        for (String key : watched) if (!all.contains(key)) all.add(0, key);
         for (String key : all) {
+            Component label = labels.getOrDefault(key, stats.watchLabel(key));
             boolean on = watched.contains(key);
-            rows.add(new Row(null, null, labels.getOrDefault(key, Labels.of(key)), on ? "[x]" : "[  ]", 0, () -> {
-                stats.toggleWatch(key);
+            rows.add(new Row(null, null, label, on ? "[x]" : "[  ]", 0, () -> {
+                stats.toggleWatch(key, label.getString());
                 build();
             }, on));
         }
@@ -413,6 +420,7 @@ final class StatsScreen extends CompatScreen {
         } else if (rows.isEmpty() && !creating) {
             g.centeredText(font, status != null ? status : Component.translatable("hrmp_stats.empty"), width / 2, TOP + 14, GuiStyle.MUTED);
         }
+        if (creating && status != null) g.centeredText(font, status, width / 2, TOP + 118, GuiStyle.ACCENT);
         for (int n = 0; n < visible() && scroll + n < rows.size(); n++) {
             Row row = rows.get(scroll + n);
             int y = TOP + 3 + n * ROW, at = x + 6;

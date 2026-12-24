@@ -30,8 +30,7 @@ final class Tickets {
     }
 
     void tell(List<JsonObject> notices) {
-        String role = Members.role();
-        if (!"besitzer".equals(role) && !"team".equals(role)) return;
+        if (!Members.team()) return;
         boolean changed = false;
         for (JsonObject notice : notices) {
             try {

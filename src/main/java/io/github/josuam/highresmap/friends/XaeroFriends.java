@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.friends;
 
+import io.github.josuam.highresmap.HighResMapClient;
 import java.lang.reflect.InvocationTargetException;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +48,7 @@ final class XaeroFriends {
                 }
             } catch (ReflectiveOperationException | LinkageError | ClassCastException | NullPointerException e) {
                 broken.put(source.mod, true);
-                io.github.josuam.highresmap.HighResMapClient.LOG.warn("Cannot read friends from {}", source.mod, e);
+                HighResMapClient.LOG.warn("Cannot read friends from {}", source.mod, e);
             }
         }
         return found.values();

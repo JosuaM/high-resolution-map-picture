@@ -15,6 +15,8 @@ final class PinMoveScreen extends CompatScreen {
     private boolean dragging;
     /** Wo in der Liste sie angefasst wurde. */
     private double grabX, grabY;
+    /** Der Platz als Anteil des Schirms; gespeichert wird erst beim Loslassen. */
+    private double shareX = TaskFeature.share("tasksPinX"), shareY = TaskFeature.share("tasksPinY");
 
     PinMoveScreen(Screen back) {
         super(Component.translatable("hrmp_tasks.set.pin_move"));
@@ -28,8 +30,8 @@ final class PinMoveScreen extends CompatScreen {
 
     private int[] area() {
         int h = TaskFeature.pinnedHeight();
-        return new int[] {(int) Math.round(TaskFeature.share("tasksPinX") * (width - TaskFeature.PINNED_WIDTH)),
-                (int) Math.round(TaskFeature.share("tasksPinY") * (height - h)), TaskFeature.PINNED_WIDTH, h};
+        return new int[] {(int) Math.round(shareX * (width - TaskFeature.PINNED_WIDTH)),
+                (int) Math.round(shareY * (height - h)), TaskFeature.PINNED_WIDTH, h};
     }
 
     @Override
@@ -47,18 +49,25 @@ final class PinMoveScreen extends CompatScreen {
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
         if (!dragging) return super.mouseDragged(e, dx, dy);
         int h = TaskFeature.pinnedHeight();
-        put("tasksPinX", (e.x() - grabX) / Math.max(1, width - TaskFeature.PINNED_WIDTH));
-        put("tasksPinY", (e.y() - grabY) / Math.max(1, height - h));
+        shareX = within((e.x() - grabX) / Math.max(1, width - TaskFeature.PINNED_WIDTH));
+        shareY = within((e.y() - grabY) / Math.max(1, height - h));
         return true;
     }
 
-    private static void put(String key, double share) {
-        Settings.setOption(key, Double.toString(Math.max(0, Math.min(1, share))));
+    private static double within(double share) {
+        return Math.max(0, Math.min(1, share));
+    }
+
+    private void keep() {
+        if (!dragging) return;
+        dragging = false;
+        Settings.setOption("tasksPinX", Double.toString(shareX));
+        Settings.setOption("tasksPinY", Double.toString(shareY));
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
-        dragging = false;
+        keep();
         return super.mouseReleased(e);
     }
 
@@ -73,6 +82,7 @@ final class PinMoveScreen extends CompatScreen {
 
     @Override
     public void onClose() {
+        keep();
         Minecraft.getInstance().setScreenAndShow(back);
     }
 

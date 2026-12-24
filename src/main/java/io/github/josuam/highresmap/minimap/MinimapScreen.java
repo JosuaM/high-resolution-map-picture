@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.minimap;
 
+import java.util.Locale;
 import io.github.josuam.highresmap.CompatScreen;
 import io.github.josuam.highresmap.GuiStyle;
 import java.util.function.DoubleConsumer;
@@ -109,7 +110,7 @@ public final class MinimapScreen extends CompatScreen {
     }
 
     private void marks(int x, int y, String key, Supplier<MinimapSettings.Marks> value, Runnable change) {
-        button(x, y, text(key, text("hrmp_minimap.marks." + value.get().name().toLowerCase(java.util.Locale.ROOT))), () -> {
+        button(x, y, text(key, text("hrmp_minimap.marks." + value.get().name().toLowerCase(Locale.ROOT))), () -> {
             change.run();
             rebuildWidgets();
         });

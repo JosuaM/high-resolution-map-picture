@@ -4,7 +4,7 @@
   "hrmp_stats.menu": "Clan stats",
   "hrmp_stats.help": "/mapstats – clan rankings, events and alerts (ja / nein: share your own numbers)",
   "hrmp_stats.ask": "May all your past and future statistics be uploaded to the clan stats? Past ones come from the CastCrafter statistics, new ones are counted by the mod while you play.",
-  "hrmp_stats.consent_text": "May all your past and future statistics be uploaded to the clan stats? Past ones come from the public CastCrafter statistics, new ones are counted by the mod while you play. Members of the island can see them. /mapstats nein deletes everything again.",
+  "hrmp_stats.consent_text": "May all your past and future statistics be uploaded to the clan stats? Past ones come from the public CastCrafter statistics (if you are missing there: from your statistics screen when you open it), new ones are counted by the mod while you play. Members of the island can see them. /mapstats nein deletes everything again.",
   "hrmp_stats.yes": "Yes, upload",
   "hrmp_stats.no": "No",
   "hrmp_stats.thanks": "Thanks! Your numbers are in: /mapstats",
@@ -68,5 +68,9 @@
   "hrmp_stats.top.mined": "Most mined",
   "hrmp_stats.top.used": "Most used/placed",
   "hrmp_stats.top.killed": "Most killed",
-  "hrmp_stats.top.crafted": "Most crafted"
+  "hrmp_stats.top.crafted": "Most crafted",
+  "hrmp_stats.remind_totals": "CastCrafter has no totals for you. Open Esc → Statistics yourself once and the mod takes them from there.",
+  "hrmp_stats.totals_read": "Totals taken from your statistics screen.",
+  "hrmp_stats.sum.spielzeit30": "Play time in 30 days (with AFK)",
+  "hrmp_stats.event_failed": "The event could not be created."
 }

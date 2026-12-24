@@ -52,6 +52,8 @@ public final class SelfTest {
         pictures();
         release();
         swap();
+        web();
+        zonesStay();
         reconciler();
         flownPast();
         lanes();
@@ -308,8 +310,65 @@ public final class SelfTest {
         java.nio.file.Files.writeString(download, "new");
         check(io.github.josuam.highresmap.update.Swap.replace(next, download, next, sum, 1), "exchanged under the same name");
         check(java.nio.file.Files.readString(next).equals("new"), "same name, new content");
+        java.nio.file.Files.writeString(old, "old");
+        java.nio.file.Files.writeString(mods.resolve("map-1.0.jar.old"), "left over");
+        java.nio.file.Files.writeString(download, "new");
+        check(io.github.josuam.highresmap.update.Swap.replace(old, download, next, sum, 1), "the new one was already put there by hand");
+        try (var files = java.nio.file.Files.list(mods)) {
+            check(files.map(f -> f.getFileName().toString()).toList().equals(java.util.List.of("map-1.1.jar")), "still only one jar, nothing left over");
+        }
         java.nio.file.Files.delete(next);
         java.nio.file.Files.delete(mods);
+    }
+
+    /** A line that stops in the middle of an answer must not hold anyone up for ever. */
+    private static void web() throws Exception {
+        System.out.println("files from the web");
+        try (var server = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress()); var http = java.net.http.HttpClient.newHttpClient()) {
+            Thread.ofPlatform().daemon().start(() -> {
+                List<java.net.Socket> open = new ArrayList<>();
+                try {
+                    while (true) {
+                        var socket = server.accept();
+                        open.add(socket);
+                        byte[] asked = new byte[4096];
+                        String path = new String(asked, 0, Math.max(0, socket.getInputStream().read(asked)));
+                        String body = path.startsWith("GET /stall") ? "12" : "1234567890";
+                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n" + body).getBytes());
+                        socket.getOutputStream().flush();
+                    }
+                } catch (java.io.IOException e) {
+                    // the test is over
+                }
+            });
+            var at = java.net.URI.create("http://127.0.0.1:" + server.getLocalPort() + "/");
+            check(Web.get(http, java.net.http.HttpRequest.newBuilder(at).build(), 10, 5).body().length == 10, "a whole answer");
+            boolean large = false, slow = false;
+            try {
+                Web.get(http, java.net.http.HttpRequest.newBuilder(at).build(), 9, 5);
+            } catch (java.io.IOException e) {
+                large = true;
+            }
+            long before = System.nanoTime();
+            try {
+                Web.get(http, java.net.http.HttpRequest.newBuilder(at.resolve("stall")).build(), 100, 1);
+            } catch (java.io.IOException e) {
+                slow = System.nanoTime() - before < 4_000_000_000L;
+            }
+            check(large, "too large is refused");
+            check(slow, "a stalled answer ends after its time");
+            http.shutdownNow();
+        }
+    }
+
+    /** While the objects are loaded anew, page by page, the lock zones still count. */
+    private static void zonesStay() {
+        System.out.println("lock zones while loading anew");
+        MapObjects objects = new MapObjects();
+        objects.zones(json("{\"z\":[{\"id\":\"a\",\"typ\":\"zone\",\"dimension\":\"overworld\",\"daten\":{\"aktiv\":true,\"x1\":0,\"z1\":0,\"x2\":9,\"z2\":9}}]}").getAsJsonArray("z"));
+        objects.event(json("{\"objektId\":\"b\",\"objekt\":{\"id\":\"b\",\"typ\":\"death\"}}"));
+        objects.page(json("{\"ok\":true,\"neuLaden\":true,\"objekte\":[],\"weiter\":5}"), true);
+        check(objects.locked(null).size() == 1 && objects.of("death").isEmpty() && !objects.complete(), "the zone stays, the rest is loaded anew");
     }
 
     private static void release() {

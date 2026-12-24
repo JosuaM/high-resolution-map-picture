@@ -1,6 +1,7 @@
 package io.github.josuam.highresmap;
 
 import net.minecraft.world.phys.Vec3;
+import io.github.josuam.highresmap.share.Members;
 import io.github.josuam.highresmap.core.Tracks;
 import io.github.josuam.highresmap.daynight.DayNightFeature;
 import io.github.josuam.highresmap.drawing.DrawingFeature;
@@ -26,7 +27,6 @@ import io.github.josuam.highresmap.panel.Tabs;
 import io.github.josuam.highresmap.share.ShareClient;
 import io.github.josuam.highresmap.share.core.Worlds;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +35,6 @@ import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -43,7 +42,6 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
-import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * The overview map in the game, fullscreen. Drag with the left mouse button to move, scroll to zoom, drag with the right mouse
@@ -133,10 +131,8 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
     private boolean plainClick;
     /** The part of the mod that took the mouse button. */
     private Feature held;
-    /** Who the heads of the other players belong to; their skin is looked up once. */
-    private final Map<String, ResolvableProfile> profiles = new HashMap<>();
     /** Tiles whose chunk times are being read in the background. */
-    private final java.util.Set<String> loadingTimes = new HashSet<>();
+    private final Set<String> loadingTimes = new HashSet<>();
     /** Areas the map server takes blocks from, refreshed in {@link #tick}. */
     private Worlds.World liveWorld;
     private boolean layerOpen;
@@ -167,10 +163,15 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         zoomLoaded = true;
         try {
             double saved = Double.parseDouble(Settings.option("map.zoom", "1.0"));
-            if (saved > 0 && Double.isFinite(saved)) zoom = saved;
+            if (saved > 0 && Double.isFinite(saved)) zoom = withinZoom(saved);
         } catch (NumberFormatException e) {
             // Unlesbar: es bleibt beim Üblichen.
         }
+    }
+
+    /** As on the website: from the whole island (64 blocks per screen pixel) to 128 screen pixels per block, in the same steps. */
+    private static double withinZoom(double zoom) {
+        return Math.max(1 / 64.0 / windowScale(), Math.min(128.0 / windowScale(), zoom));
     }
 
     /** What the floating panel shows, or {@code none} (for automated tests). */
@@ -228,6 +229,8 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     @Override
     protected void init() {
+        // Nach einer anderen Oberflächengröße gelten andere Grenzen.
+        zoom = withinZoom(zoom);
         if (!opened) {
             opened = true;
             centerOnSelf();
@@ -246,7 +249,8 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         }
         panel.build(height);
         EditBox field = search.build(font);
-        addRenderableWidget(field);
+        // Gezeichnet wird es in drawScreen, damit ein offenes Fenster darüber liegt.
+        addWidget(field);
         if (wantSearch || field.isFocused()) setFocused(field);
     }
 
@@ -335,16 +339,11 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     @Override
     public void jumpTo(String dimension, int x, int z) {
-        String viewed = HighResMapClient.viewedLayer();
-        if (!dimension.equals(Points.dimensionOf(viewed))) {
-            showLayer(switch (dimension) {
-                case Points.NETHER -> "minecraft_the_nether_roof";
-                case Points.END -> "minecraft_the_end";
-                default -> "minecraft_overworld";
-            });
+        if (!dimension.equals(Points.dimensionOf(HighResMapClient.viewedLayer()))) {
+            showLayer(layerFor(dimension, HighResMapClient.layers(recordedLayers)));
         }
         following = null;
-        centerOn(x, z);
+        centerBeside(x, z);
     }
 
     private void focusSearch() {
@@ -364,7 +363,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
     }
 
     private boolean railAvailable(String id) {
-        if (id.equals("draw")) return Settings.enabled && HighResMapClient.store() != null && DrawingFeature.allowed();
+        if (id.equals("draw")) return Settings.enabled && HighResMapClient.store() != null && Members.member();
         return panel.tabs().stream().anyMatch(t -> t.id().equals(id));
     }
 
@@ -383,6 +382,9 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             centerX *= factor;
             centerZ *= factor;
             centerDimension = dimension;
+            // Die Kacheln der alten Dimension liegen hier woanders.
+            regions = List.of();
+            sharedRegions = Set.of();
         }
         HighResMapClient.pickedLayer = layer.equals(HighResMapClient.currentLayer()) ? null : layer;
         lastListing = 0;
@@ -403,21 +405,19 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     /** Jumps to a live area of the map server. Its coordinates already belong to the dimension the server names. */
     public void useLiveArea(Worlds.Area area) {
-        String layer = layerFor(area, HighResMapClient.layers(recordedLayers));
-        if (layer == null) return;
+        String layer = layerFor(area.dimension(), HighResMapClient.layers(recordedLayers));
         showLayer(layer);
         centerX = (area.x1() + (double) area.x2()) / 2;
         centerZ = (area.z1() + (double) area.z2()) / 2;
         centerDimension = Names.dimensionOf(layer);
-        double scale = Minecraft.getInstance().getWindow().getGuiScale();
         double wide = Math.abs(area.x2() - area.x1()) + 1, high = Math.abs(area.z2() - area.z1()) + 1;
         double fit = Math.min(Math.max(20, width - 80) / wide, Math.max(20, height - 80) / high);
-        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, fit));
+        zoom = withinZoom(fit);
     }
 
-    /** The layer on which an area of the server is shown. Without a recorded Nether the roof still exists as a view for the shared map. */
-    private static String layerFor(Worlds.Area area, List<String> layers) {
-        String wanted = switch (area.dimension()) {
+    /** The layer on which a dimension of the server is shown. Without a recorded Nether the roof still exists as a view for the shared map. */
+    private static String layerFor(String dimension, List<String> layers) {
+        String wanted = switch (dimension) {
             case "nether" -> "minecraft_the_nether";
             case "end" -> "minecraft_the_end";
             default -> "minecraft_overworld";
@@ -495,6 +495,11 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         // A tab may appear or go while the map is open (a right that was given or taken).
         if (panel.section() != null && !panel.section().available()) panel.close();
         liveWorld = ShareClient.currentMapWorld();
+        listTiles();
+    }
+
+    /** Sucht die Kacheln der gezeigten Ebene, alle zwei Sekunden und nach jeder Änderung gleich. */
+    private void listTiles() {
         long now = System.currentTimeMillis();
         String layer = SharedMap.shown(HighResMapClient.viewedLayer());
         if ((now - lastListing > 2000 || listedBuilds != SharedMap.builds() || !layer.equals(listedLayer)) && !listingRunning) {
@@ -517,10 +522,13 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
                         }
                         List<String> recorded = store.layers();
                         Minecraft.getInstance().execute(() -> {
-                            regions = list;
-                            sharedRegions = shared;
-                            recordedLayers = recorded;
                             listingRunning = false;
+                            recordedLayers = recorded;
+                            // Inzwischen eine andere Ebene gewählt: deren Suche folgt gleich.
+                            if (layer.equals(SharedMap.shown(HighResMapClient.viewedLayer()))) {
+                                regions = list;
+                                sharedRegions = shared;
+                            }
                             keptFor = key;
                             keptRegions = list;
                             keptShared = shared;
@@ -554,7 +562,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         }
         String viewed = HighResMapClient.viewedLayer();
         String dimension = SharedMap.shown(viewed);
-        if (!dimension.equals(listedLayer)) tick();
+        if (!dimension.equals(listedLayer)) listTiles();
         followPlayer(viewed);
 
         long started = System.nanoTime();
@@ -622,7 +630,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             g.outline(sx0, sz0, Math.max(1, sx1 - sx0), Math.max(1, sz1 - sz0), 0xFF40A0FF);
         }
 
-        features(feature -> feature.draw(g, this, mx, my));
+        Features.each(feature -> feature.draw(g, this, mx, my));
         edgeTooltip = null;
         heads.clear();
         hoveredName = null;
@@ -641,7 +649,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         for (Head head : heads) if (Math.abs(mx - head.x()) <= head.reach() && Math.abs(my - head.z()) <= head.reach()) hoveredName = head.name();
         if (hoveredName != null && !panel.contains(mx, my)) drawName(g, hoveredName);
         g.disableScissor();
-        findEdgeTooltip(mx, my);
+        if (!panel.contains(mx, my)) findEdgeTooltip(mx, my);
 
         boolean wide = panel.section() != null && panel.section().wide();
         search.setVisible(!wide);
@@ -650,10 +658,11 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             drawInfo(g, mx, my);
             drawLayerDropdown(g, mx, my);
             search.drawBox(g, mx, my);
+            drawWidget(g, search.field());
         }
         panel.draw(g, mx, my);
         drawWidgets(g);
-        if (!wide) features(feature -> feature.drawOver(g, this, mx, my));
+        if (!wide) Features.each(feature -> feature.drawOver(g, this, mx, my));
         if (!wide) search.drawList(g, font, mx, my);
         drawRail(g, mx, my);
         drawMenu(g, mx, my);
@@ -757,7 +766,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
      */
     private int drawPieces(GuiGraphicsExtractor g, MapStore store, String layer, double left, double right, double topEdge, double bottomEdge, double pixels) {
         if (pixels < 1.5) return 0;
-        int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
+        int px = MapBridge.detailPx(pixels), side = MapTextures.pieceBlocks(px);
         int x1 = Math.floorDiv((int) Math.floor(left), side), x2 = Math.floorDiv((int) Math.floor(right), side);
         int z1 = Math.floorDiv((int) Math.floor(topEdge), side), z2 = Math.floorDiv((int) Math.floor(bottomEdge), side);
         // Far out the one-pixel tiles are the right picture already; thousands of small textures would only cost the game.
@@ -827,10 +836,11 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
      * nicht: dort sind es große Bilder, deren Hochladen beim Spielen ruckeln könnte, und wenige, die schnell gezeichnet sind.
      */
     static void warmPieces(MapStore store, String layer, double x, double z) {
+        loadZoom();
         var window = Minecraft.getInstance().getWindow();
         double pixels = zoom * window.getGuiScale();
         if (pixels < 1.5) return;
-        int px = detailPx(pixels), side = MapTextures.pieceBlocks(px);
+        int px = MapBridge.detailPx(pixels), side = MapTextures.pieceBlocks(px);
         if (px > 16) return;
         double halfWidth = window.getGuiScaledWidth() / zoom / 2, halfHeight = window.getGuiScaledHeight() / zoom / 2;
         int x1 = Math.floorDiv((int) Math.floor(x - halfWidth), side), x2 = Math.floorDiv((int) Math.floor(x + halfWidth), side);
@@ -841,13 +851,6 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             if (x2 - x1 > z2 - z1) { x1++; x2--; } else { z1++; z2--; }
         }
         for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) MapTextures.warmPiece(store, layer, bx, bz, px);
-    }
-
-    /** Texture pixels per block for detailed pieces: the next power of two that covers the screen density, at most 128. */
-    private static int detailPx(double pixels) {
-        int px = 2;
-        while (px < pixels && px < 128) px <<= 1;
-        return px;
     }
 
     /** The areas the server takes blocks from: a green frame and, when there is room, their name. */
@@ -916,7 +919,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         List<SharedMap.Player> all = new ArrayList<>(shared);
         all.sort((a, b) -> a.name().compareToIgnoreCase(b.name()));
         List<EdgeHit> outside = new ArrayList<>();
-        Map<String, Vec3> near = inSight(mc, dimension);
+        Map<String, Vec3> near = MapBridge.inSight(dimension);
         for (SharedMap.Player other : all) {
             if (!other.dimension().equals(dimension) || other.name().equalsIgnoreCase(me)) continue;
             // In Sichtweite zählt, was der Client selbst sieht; sonst wird zwischen den Meldungen gerechnet.
@@ -938,22 +941,10 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         g.pose().popMatrix();
     }
 
-    /**
-     * Die Spieler, die dieser Client gerade selbst sieht (nach Name), wenn die Karte seine Dimension zeigt. Genutzt nur für
-     * Spieler, die ihren Standort ohnehin teilen: wer das nicht tut, erscheint auch in Sichtweite nicht.
-     */
-    private Map<String, Vec3> inSight(Minecraft mc, String dimension) {
-        Map<String, Vec3> near = new HashMap<>();
-        if (mc.level == null || !dimension.equals(SharedMap.serverDimension(MapStore.folderName(mc.level.dimension().identifier().toString())))) return near;
-        float partial = mc.getDeltaTracker().getGameTimeDeltaPartialTick(false);
-        for (var player : mc.level.players()) near.put(player.getScoreboardName().toLowerCase(Locale.ROOT), player.getPosition(partial));
-        return near;
-    }
-
     /** Spieler im sichtbaren Ausschnitt: ein kleiner Kopf an der echten Position; der Name erscheint erst unter der Maus. */
     private void drawVisiblePlayer(GuiGraphicsExtractor g, SharedMap.Player other, int x, int z) {
         rim(g, x, z, other.afk() ? PLAYER_AFK : PLAYER_ONLINE);
-        drawHead(g, other.name(), x - 3, z - 3, 6);
+        MapBridge.head(g, other.name(), x - 3, z - 3, 6);
         heads.add(new Head(other.name(), x, z, 6));
     }
 
@@ -991,7 +982,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         if (dimension == null) return;
         for (SharedMap.Player other : SharedMap.players()) {
             if (!other.name().equalsIgnoreCase(following) || !other.dimension().equals(dimension)) continue;
-            Vec3 seen = inSight(mc, dimension).get(other.name().toLowerCase(Locale.ROOT));
+            Vec3 seen = MapBridge.inSight(dimension).get(other.name().toLowerCase(Locale.ROOT));
             Tracks.Point at = seen != null ? new Tracks.Point(seen.x, seen.z) : SharedMap.position(other);
             centerOn(at.x(), at.z());
         }
@@ -1051,12 +1042,12 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         g.fill(x - box / 2 - 1, z - box / 2 - 1, x + box / 2 + 1, z + box / 2 + 1, 0xE0000000);
         g.fill(x - box / 2, z - box / 2, x + box / 2, z + box / 2, color);
         if (count == 1) {
-            drawHead(g, first.player().name(), x - 4, z - 4, 8);
+            MapBridge.head(g, first.player().name(), x - 4, z - 4, 8);
         } else {
             int[][] places = {{-7, -3, 7}, {-3, -5, 7}, {1, -7, 7}};
             int shown = Math.min(3, count);
             for (int i = 0; i < shown; i++) {
-                drawHead(g, group.get(i).player().name(), x + places[i][0], z + places[i][1], places[i][2]);
+                MapBridge.head(g, group.get(i).player().name(), x + places[i][0], z + places[i][1], places[i][2]);
             }
             String number = count > 99 ? "99+" : String.valueOf(count);
             int nw = font.width(number) + 3;
@@ -1091,14 +1082,6 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
-    }
-
-    /** Kopf eines Spielers: online aus der Spielerliste, sonst einmal je Name über das Profil nachgesehen. */
-    private void drawHead(GuiGraphicsExtractor g, String name, int x, int z, int size) {
-        Minecraft mc = Minecraft.getInstance();
-        var info = mc.getConnection() == null ? null : mc.getConnection().getPlayerInfo(name);
-        if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, z, size);
-        else PlayerFaceExtractor.extractRenderState(g, profiles.computeIfAbsent(name, ResolvableProfile::createUnresolved), x, z, size);
     }
 
     private void outline(GuiGraphicsExtractor g, int x1, int z1, int x2, int z2, int color) {
@@ -1247,14 +1230,14 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         for (String id : RAIL) {
             int[] at = rail(id);
             if (at == null || id.equals("draw") || !inside(x, y, at[0], at[1], ICON, ICON)) continue;
-            clickSound();
+            GuiStyle.clickSound();
             moreOpen = false;
             pressRail(id);
             return true;
         }
         int[] corner = corner();
         if (inside(x, y, corner[0], corner[1], ICON, ICON)) {
-            clickSound();
+            GuiStyle.clickSound();
             moreOpen = !moreOpen;
             return true;
         }
@@ -1262,7 +1245,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             List<String> items = moreItems();
             for (int i = 0; i < items.size(); i++) {
                 if (!inside(x, y, corner[0] - (i + 1) * (ICON + ICON_GAP), corner[1], ICON, ICON)) continue;
-                clickSound();
+                GuiStyle.clickSound();
                 moreOpen = false;
                 pressRail(items.get(i));
                 return true;
@@ -1272,10 +1255,6 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         return false;
     }
 
-    private int dropWidth() {
-        return DROP_W;
-    }
-
     /** Layers of your own map, plus the dimensions for which the server has live areas even if you have not been there yet. */
     private List<String> dropdownLayers() {
         List<String> own = HighResMapClient.layers(recordedLayers);
@@ -1283,15 +1262,15 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         Worlds.World world = liveWorld;
         if (world != null) {
             for (Worlds.Area area : world.areas()) {
-                String layer = layerFor(area, own);
-                if (layer != null && !layers.contains(layer)) layers.add(layer);
+                String layer = layerFor(area.dimension(), own);
+                if (!layers.contains(layer)) layers.add(layer);
             }
         }
         return layers;
     }
 
     private void drawLayerDropdown(GuiGraphicsExtractor g, int mx, int my) {
-        int wide = dropWidth();
+        int wide = DROP_W;
         boolean active = layerOpen || inside(mx, my, DROP_X, UI_TOP, wide, ICON);
         // Halb durchsichtig, deckend unter der Maus und offen.
         g.fill(DROP_X, UI_TOP, DROP_X + wide, UI_TOP + ICON, active ? 0xF4101010 : 0x90101010);
@@ -1336,16 +1315,12 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         return Component.translatable(key).getString();
     }
 
-    private static void clickSound() {
-        AbstractWidget.playButtonClickSound(Minecraft.getInstance().getSoundManager());
-    }
-
     /** The layer dropdown. Returns whether the click belongs to it. */
     private boolean clickDropdown(double x, double y) {
         if (HighResMapClient.store() == null || panel.section() != null && panel.section().wide()) return false;
-        int wide = dropWidth();
+        int wide = DROP_W;
         if (inside(x, y, DROP_X, UI_TOP, wide, ICON)) {
-            clickSound();
+            GuiStyle.clickSound();
             layerOpen = !layerOpen;
             layerScroll = 0;
             return true;
@@ -1357,7 +1332,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             if (inside(x, y, DROP_X, top, wide, rows * DROP_ROW + 2)) {
                 int index = layerScroll + (int) ((y - top - 1) / DROP_ROW);
                 if (index >= 0 && index < layers.size()) {
-                    clickSound();
+                    GuiStyle.clickSound();
                     showLayer(layers.get(index));
                 }
                 layerOpen = false;
@@ -1368,10 +1343,6 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             return true;
         }
         return false;
-    }
-
-    private void features(java.util.function.Consumer<Feature> call) {
-        Features.each(call);
     }
 
     // ----- Auswahl abwählen ---------------------------------------------------------------------------------------------
@@ -1398,7 +1369,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         Icons.draw(g, "clear", at[0] + 1, at[1] + 1);
     }
 
-    private void clearSelection() {
+    private static void clearSelection() {
         Settings.selection = null;
         Settings.save();
     }
@@ -1417,13 +1388,10 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
     public void openMenu(double mouseX, double mouseY, boolean dragged) {
         menuOfDrag = dragged;
         int blockX = (int) Math.floor(screenToBlockX(mouseX)), blockZ = (int) Math.floor(screenToBlockZ(mouseY));
-        int[] sel = Settings.selection;
-        boolean within = sel != null && blockX >= Math.min(sel[0], sel[2]) && blockX <= Math.max(sel[0], sel[2])
-                && blockZ >= Math.min(sel[1], sel[3]) && blockZ <= Math.max(sel[1], sel[3]);
         MapPoint point = new MapPoint(blockX, blockZ, (int) mouseX, (int) mouseY, HighResMapClient.viewedLayer(),
-                within || dragged ? sel : null, dragged);
+                dragged || inSelection(mouseX, mouseY) ? Settings.selection : null, dragged);
         MapMenu entries = new MapMenu();
-        features(feature -> feature.menu(entries, point, this));
+        Features.each(feature -> feature.menu(entries, point, this));
         if (HighResMapClient.rendering) {
             entries.add("render_cancel", Component.translatable("high_resolution_map_picture.button.cancel"), () -> HighResMapClient.renderCancelled = true);
         } else if (point.selection() != null) {
@@ -1433,16 +1401,13 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             });
         }
         if (point.selection() != null) {
-            entries.add("selection_clear", Component.translatable("high_resolution_map_picture.button.clear"), () -> {
-                Settings.selection = null;
-                Settings.save();
-            });
+            entries.add("selection_clear", Component.translatable("high_resolution_map_picture.button.clear"), MapScreen::clearSelection);
         }
         if (!dragged) {
             entries.add("copy", Component.translatable("high_resolution_map_picture.menu.copy"),
                     () -> Minecraft.getInstance().keyboardHandler.setClipboard(point.blockX() + " " + point.blockZ()));
         }
-        if (!dragged && InboxPanel.canSend()) {
+        if (!dragged && Members.member()) {
             entries.add("share", Component.translatable("high_resolution_map_picture.menu.share"), () -> {
                 InboxPanel.compose(Component.translatable("high_resolution_map_picture.menu.share_text", String.valueOf(point.blockX()),
                         String.valueOf(point.blockZ()), Names.dimensionLabel(point.layer())).getString());
@@ -1484,7 +1449,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             if (menuOfDrag && !inSelection(x, y)) clearSelection();
             return;
         }
-        clickSound();
+        GuiStyle.clickSound();
         HighResMapClient.LOG.info("Map menu: {}", entry.id());
         entry.action().run();
     }
@@ -1520,7 +1485,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         }
         int[] close = selectionClose();
         if (e.button() == LEFT && !inPanel && close != null && inside(e.x(), e.y(), close[0], close[1], CLOSE, CLOSE)) {
-            clickSound();
+            GuiStyle.clickSound();
             clearSelection();
             return true;
         }
@@ -1595,7 +1560,9 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             return true;
         }
         boolean wasDragging = panel.release() || draggingMap || draggingSelection;
-        if (draggingSelection) {
+        // Die andere Taste losgelassen, während rechts noch gezogen wird: das Rechteck geht weiter.
+        boolean selecting = draggingSelection && e.button() != RIGHT;
+        if (draggingSelection && !selecting) {
             if (rightMoved) {
                 Settings.save();
                 openMenu(e.x(), e.y(), true);
@@ -1605,14 +1572,14 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             }
         }
         if (pressedHead != null && e.button() == LEFT) {
-            clickSound();
+            GuiStyle.clickSound();
             follow(pressedHead.name());
         }
         if (plainClick && e.button() == LEFT && !inSelection(e.x(), e.y()) && Settings.selection != null) clearSelection();
         plainClick = false;
         pressedHead = null;
         draggingMap = false;
-        draggingSelection = false;
+        draggingSelection = selecting;
         return wasDragging || super.mouseReleased(e);
     }
 
@@ -1623,7 +1590,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         if (layerOpen) {
             int top = UI_TOP + ICON + 2;
             int rowsHeight = Math.min(DROP_ROWS, dropdownLayers().size()) * DROP_ROW + 2;
-            if (inside(x, y, DROP_X, top, dropWidth(), rowsHeight)) {
+            if (inside(x, y, DROP_X, top, DROP_W, rowsHeight)) {
                 int most = Math.max(0, dropdownLayers().size() - DROP_ROWS);
                 layerScroll = Math.max(0, Math.min(most, layerScroll - (int) scrollY));
                 return true;
@@ -1647,9 +1614,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     private void zoomAt(double x, double y, double factor) {
         double before = zoom;
-        // As on the website: from the whole island (64 blocks per screen pixel) to 128 screen pixels per block, in the same steps.
-        double scale = Minecraft.getInstance().getWindow().getGuiScale();
-        zoom = Math.max(1 / 64.0 / scale, Math.min(128.0 / scale, zoom * factor));
+        zoom = withinZoom(zoom * factor);
         // The block under the mouse stays under the mouse.
         double blockX = centerX + (x - middleX()) / before, blockZ = centerZ + (y - middleZ()) / before;
         centerX = blockX - (x - middleX()) / zoom;

@@ -37,23 +37,31 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.stats.Stat;
+import net.minecraft.stats.StatType;
+import net.minecraft.stats.Stats;
+import net.minecraft.stats.StatsCounter;
 
 /**
  * Die Clan-Stats ({@code /mapstats}). Gezählt und hochgeladen wird nur auf CastCrafter, nur für Mitglieder der Insel und erst
  * nach ihrem Ja. Alles geht an den Stats-Server des Clans; an den Minecraft-Server geht <b>nichts</b>: Die Mod gibt dort
- * keinen Befehl ein und öffnet nichts. {@code /playtime} liest sie nur mit, wenn der Spieler es selbst eingibt.
+ * keinen Befehl ein und öffnet nichts. {@code /playtime} und den Statistik-Bildschirm liest sie nur mit, wenn der Spieler
+ * sie selbst eingibt bzw. öffnet.
  */
 public final class StatsFeature implements Feature {
-    private static final int FIVE_MINUTES = 6000, GREET_AFTER = 160, PLAYTIME_TICKS = 100;
+    private static final int GREET_AFTER = 160, PLAYTIME_TICKS = 100;
     static final int MOST_WATCHED = 6;
     private static StatsFeature instance;
 
     private final StatsApi api = new StatsApi();
     private final Counts counts = new Counts(UUID.randomUUID().toString().replace("-", "").substring(0, 12));
-    private final Counter counter = new Counter(counts, this::counting);
+    private final Counter counter = new Counter(counts, this::counting, api::now);
+    /** Wie lange nach dem Ende eines Eimers hochgeladen wird: bei jedem anders, damit nicht alle zugleich kommen. */
+    private final long uploadDelay = 5_000 + (long) (Math.random() * 60_000);
     private final ExecutorService thread = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "hrmp-stats");
         t.setDaemon(true);
@@ -62,8 +70,13 @@ public final class StatsFeature implements Feature {
     /** Gespeichert: je Konto die Antwort und die beobachteten Werte, dazu was noch nicht hochgeladen ist. */
     private JsonObject saved = new JsonObject();
     private boolean loaded, onServer, greeted, asked, reminded;
+    /** Der Server hat abgelehnt (kein Mitglied mehr, anderswo widerrufen): bis zum nächsten Beitritt Ruhe. */
+    private boolean refused;
     private volatile String consent = "";
-    private int joined, ticks, playtimeUntil = -1, commandAt = -1;
+    private int joined, ticks, playtimeUntil = -1;
+    private long uploadedBucket;
+    /** Spielzeit im Statistik-Bildschirm, als er aufging; -1: er ist zu. */
+    private int statsOpenedWith = -1;
     private final List<String> chat = new ArrayList<>();
     private JsonObject playtime;
 
@@ -78,7 +91,7 @@ public final class StatsFeature implements Feature {
     public void init() {
         counter.init();
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, access) -> dispatcher.register(root()));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> leave());
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(this::leave));
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             if (loaded) save();
         });
@@ -88,7 +101,6 @@ public final class StatsFeature implements Feature {
             Minecraft mc = Minecraft.getInstance();
             if (words[0].equals("playtime") && (words.length == 1 || mc.player != null && words[1].equals(mc.player.getName().getString().toLowerCase(Locale.ROOT)))) {
                 chat.clear();
-                commandAt = ticks;
                 playtimeUntil = ticks + PLAYTIME_TICKS;
             }
         });
@@ -156,6 +168,8 @@ public final class StatsFeature implements Feature {
 
     String consent() { return consent; }
 
+    long now() { return api.now(); }
+
     @Override
     public void tick(Minecraft mc) {
         if (mc.player == null || mc.level == null) return;
@@ -171,17 +185,23 @@ public final class StatsFeature implements Feature {
         if (playtimeUntil >= 0 && ticks > playtimeUntil) readPlaytime();
         if (!counting()) return;
         counter.tick(mc);
-        if (ticks % FIVE_MINUTES == 0) {
-            upload();
+        readTotals(mc);
+        long due = (api.now() - uploadDelay) / Counts.BUCKET_MS;
+        if (uploadedBucket == 0) uploadedBucket = due;
+        if (due > uploadedBucket) {
+            uploadedBucket = due;
+            upload(false);
             watch();
+            save();
         }
     }
 
     private void leave() {
-        if (loaded && consent.equals("ja") && onServer) upload();
+        if (loaded && consent.equals("ja") && onServer) upload(true);
         if (loaded) save();
         counter.reset();
-        greeted = false;
+        greeted = refused = false;
+        statsOpenedWith = -1;
         onServer = false;
         joined = 0;
         playtimeUntil = -1;
@@ -196,16 +216,17 @@ public final class StatsFeature implements Feature {
             api.login();
             Minecraft.getInstance().execute(() -> {
                 String server = api.consent();
+                refused = false;
                 if (server.equals("offen")) {
                     consent = "";
                     ask();
                 } else {
                     store(server);
                     if (server.equals("ja")) {
-                        upload();
+                        upload(true);
                         watch();
-                        remindPlaytime();
-                    }
+                        remind();
+                    } else counts.clear();
                 }
             });
         }, null);
@@ -231,21 +252,27 @@ public final class StatsFeature implements Feature {
             body.addProperty("ja", yes);
             api.post("/zustimmen", body);
             Minecraft.getInstance().execute(() -> {
-                store(yes ? "ja" : "nein");
                 if (!yes) counts.clear();
+                store(yes ? "ja" : "nein");
+                refused = false;
                 counter.reset();
                 say(Component.translatable(yes ? "hrmp_stats.thanks" : "hrmp_stats.declined"));
-                if (yes) remindPlaytime();
+                if (yes) remind();
                 if (Minecraft.getInstance().gui.screen() instanceof StatsScreen screen) screen.reload();
             });
         }, failure -> say(Component.translatable(failure.code == 403 ? "hrmp_stats.no_member" : "hrmp_stats.unreachable").withStyle(ChatFormatting.RED)));
     }
 
-    private void remindPlaytime() {
-        long last = mine().has("playtimeAt") ? mine().get("playtimeAt").getAsLong() : 0;
-        if (reminded || System.currentTimeMillis() - last < 7 * 86_400_000L) return;
+    private void remind() {
+        if (reminded) return;
         reminded = true;
-        say(Component.translatable("hrmp_stats.remind_playtime"));
+        if (api.totalsMissing() && old("totalsAt")) say(Component.translatable("hrmp_stats.remind_totals"));
+        if (old("playtimeAt")) say(Component.translatable("hrmp_stats.remind_playtime"));
+    }
+
+    /** Zuletzt vor mehr als einer Woche (oder nie). */
+    private boolean old(String when) {
+        return !mine().has(when) || System.currentTimeMillis() - mine().get(when).getAsLong() > 7 * 86_400_000L;
     }
 
     private void readPlaytime() {
@@ -258,12 +285,49 @@ public final class StatsFeature implements Feature {
         playtime.addProperty("text", reading.line().substring(0, Math.min(200, reading.line().length())));
         mine().addProperty("playtimeAt", System.currentTimeMillis());
         say(Component.translatable("hrmp_stats.playtime_read"));
-        upload();
+        upload(true);
     }
 
-    /** Alles Geänderte hochladen. */
-    void upload() {
-        List<Counts.Upload> uploads = new ArrayList<>(counts.pending());
+    /**
+     * Hat CastCrafter keine Gesamtwerte, kommen sie aus dem Statistik-Bildschirm des Spiels, wenn der Spieler ihn selbst
+     * öffnet: Die Zahlen, die der Server dann dem Spiel schickt, werden nur abgelesen.
+     */
+    private void readTotals(Minecraft mc) {
+        if (!(mc.gui.screen() instanceof net.minecraft.client.gui.screens.achievement.StatsScreen)) {
+            statsOpenedWith = -1;
+            return;
+        }
+        StatsCounter all = mc.player.getStats();
+        int played = all.getValue(Stats.CUSTOM.get(Stats.PLAY_TIME));
+        if (statsOpenedWith < 0) statsOpenedWith = played;
+        // Die Spielzeit wächst immer: Ist sie anders als beim Öffnen, sind die neuen Zahlen da.
+        if (played == statsOpenedWith || !api.totalsMissing() || refused) return;
+        statsOpenedWith = played;
+        JsonObject stats = new JsonObject();
+        for (StatType<?> type : BuiltInRegistries.STAT_TYPE) stats.add(BuiltInRegistries.STAT_TYPE.getKey(type).toString(), totals(type, all));
+        JsonObject body = new JsonObject();
+        body.add("stats", stats);
+        send("/gesamt", body, answer -> {
+            if (answer.has("genommen") && answer.get("genommen").getAsBoolean()) {
+                mine().addProperty("totalsAt", System.currentTimeMillis());
+                say(Component.translatable("hrmp_stats.totals_read"));
+            }
+        }, null);
+    }
+
+    private static <T> JsonObject totals(StatType<T> type, StatsCounter all) {
+        JsonObject values = new JsonObject();
+        for (Stat<T> stat : type) {
+            int value = all.getValue(stat);
+            if (value > 0) values.addProperty(String.valueOf(type.getRegistry().getKey(stat.getValue())), value);
+        }
+        return values;
+    }
+
+    /** Alles Geänderte hochladen, ohne {@code all} nur fertige Eimer. */
+    private void upload(boolean all) {
+        if (refused) return;
+        List<Counts.Upload> uploads = new ArrayList<>(all ? counts.pending() : counts.pending(api.now()));
         JsonObject time = playtime;
         playtime = null;
         if (uploads.isEmpty() && time != null) {
@@ -277,11 +341,12 @@ public final class StatsFeature implements Feature {
         task(() -> {
             for (Counts.Upload upload : uploads) {
                 api.post("/hochladen", upload.body());
-                counts.sent(upload, System.currentTimeMillis());
+                counts.sent(upload, api.now());
             }
         }, failure -> {
             // Bleibt liegen und geht beim nächsten Mal mit.
             if (time != null && playtime == null) playtime = time;
+            if (failure.code == 403) refused = true;
         });
     }
 
@@ -292,9 +357,20 @@ public final class StatsFeature implements Feature {
         return keys;
     }
 
-    void toggleWatch(String key) {
+    /** Wie der beobachtete Wert heißt; bei Events der Name, den es beim Auswählen hatte. */
+    Component watchLabel(String key) {
+        JsonObject names = mine().getAsJsonObject("eventNames");
+        return names != null && names.has(key) ? Component.literal(names.get(key).getAsString()) : Labels.of(key);
+    }
+
+    void toggleWatch(String key, String name) {
         List<String> keys = watched();
         if (!keys.remove(key) && keys.size() < MOST_WATCHED) keys.add(key);
+        if (key.startsWith("event:")) {
+            if (!mine().has("eventNames")) mine().add("eventNames", new JsonObject());
+            if (keys.contains(key)) mine().getAsJsonObject("eventNames").addProperty(key, name);
+            else mine().getAsJsonObject("eventNames").remove(key);
+        }
         JsonArray list = new JsonArray();
         keys.forEach(list::add);
         mine().add("watches", list);
@@ -304,7 +380,7 @@ public final class StatsFeature implements Feature {
 
     void watch() {
         List<String> keys = watched();
-        if (keys.isEmpty() || !consent.equals("ja")) return;
+        if (keys.isEmpty() || refused || !consent.equals("ja")) return;
         StringBuilder path = new StringBuilder("/raenge?");
         for (String key : keys) path.append("w=").append(URLEncoder.encode(key, StandardCharsets.UTF_8)).append('&');
         String me = Minecraft.getInstance().getUser().getProfileId().toString().replace("-", "");
@@ -322,10 +398,10 @@ public final class StatsFeature implements Feature {
             }
             if (before.has(entry.getKey())) before.getAsJsonArray(entry.getKey()).forEach(e -> old.add(e.getAsString()));
             int said = 0;
-            for (Ranks.Change change : Ranks.changes(old, ids, names, me)) {
+            for (Ranks.Change change : Ranks.changes(old, ids, names, me, entry.getKey().startsWith("event:"))) {
                 if (++said > 3) break;
                 say(Component.translatable(change.overtaken() ? "hrmp_stats.overtaken" : "hrmp_stats.climbed", change.other(),
-                        Labels.of(entry.getKey()), change.place()).withStyle(change.overtaken() ? ChatFormatting.GOLD : ChatFormatting.GREEN));
+                        watchLabel(entry.getKey()), change.place()).withStyle(change.overtaken() ? ChatFormatting.GOLD : ChatFormatting.GREEN));
             }
             JsonArray list = new JsonArray();
             ids.forEach(list::add);
@@ -408,7 +484,7 @@ public final class StatsFeature implements Feature {
     }
 
     private void save() {
-        mine().add("pending", counts.save(System.currentTimeMillis()));
+        mine().add("pending", counts.save(api.now()));
         try {
             Path part = file().resolveSibling("hrmp-stats.json.tmp");
             Files.createDirectories(part.getParent());

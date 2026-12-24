@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.tasks;
 
+import io.github.josuam.highresmap.inbox.Mail;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -119,7 +120,7 @@ public final class Tasks {
     }
 
     private static String key(String uuid) {
-        return io.github.josuam.highresmap.inbox.Mail.key(uuid);
+        return Mail.key(uuid);
     }
 
     private static String string(JsonObject object, String key) {

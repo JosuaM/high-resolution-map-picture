@@ -2,6 +2,8 @@ package io.github.josuam.highresmap.search;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.github.josuam.highresmap.feature.Cached;
+import io.github.josuam.highresmap.MapBridge;
 import io.github.josuam.highresmap.BiomeLayer;
 import io.github.josuam.highresmap.biome.Biomes;
 import io.github.josuam.highresmap.GuiStyle;
@@ -31,11 +33,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
-import net.minecraft.world.item.component.ResolvableProfile;
 
 /**
  * Die Suche unten links auf der Karte, wie auf karte.cc-insel.de: Spieler, Orte, Wegpunkte und Biome. Spieler mit einer Base (ein
@@ -45,6 +45,8 @@ import net.minecraft.world.item.component.ResolvableProfile;
 public final class MapSearch {
     /** Das Eingabefeld, sein Kasten und die Trefferliste. */
     public static final int LEFT = 6, BOTTOM = 6, WIDTH = 150, BOX = 20, LIST = 230;
+    /** Darüber steht die Ebenenwahl. */
+    private static final int TOP = 30;
     private static final int ROW = 20, PLAYERS = 6, PLACES = 6, BIOMES = 4;
     private static final long SETTLE_MS = 400;
     private static final String T = "hrmp_admin.search.";
@@ -56,9 +58,6 @@ public final class MapSearch {
 
         /** Die Mitte auf diesen Block dieser Server-Dimension ({@code overworld}, {@code nether}, {@code end}). */
         void jumpTo(String dimension, int x, int z);
-
-        /** Die Server-Dimension der gezeigten Ebene, oder {@code null}. */
-        String serverDimension();
 
         int width();
 
@@ -73,11 +72,15 @@ public final class MapSearch {
     /** Ein Ort: Wegpunkt oder eigenes Gebiet. */
     public record Place(String title, String symbol, Map<String, Points.Pos> positions) {}
 
-    /** Wo eine Person wohnt, soweit es im öffentlichen Set steht. */
-    private record Base(Place place) {}
+    private enum Kind { HEADING, NOTHING, PLAYER, UNKNOWN, PLACE }
+
+    /** Eine Zeile der Trefferliste. */
+    private record Line(Kind kind, String words, Row player, Place place) {}
+
+    private static final Cached<Map<String, Place>> BASES = new Cached<>();
+    private static final Cached<List<Points.Point>> POINTS = new Cached<>();
 
     private static final Map<String, String> LOOKED_UP = new HashMap<>();
-    private static final Map<String, ResolvableProfile> PROFILES = new HashMap<>();
     private static String wanted;
 
     private final Surface map;
@@ -90,6 +93,10 @@ public final class MapSearch {
     private String biomesFor = "";
     private List<JsonObject> people;
     private boolean loading, looking;
+    /** Die Zeilen, wie sie gerade dastehen: Zeichnen und Klicken fragen dieselben, neu gerechnet wird nicht in jedem Bild. */
+    private List<Line> lines = List.of();
+    private String linesFor = "";
+    private long linesAt;
 
     public MapSearch(Surface map) {
         this.map = map;
@@ -160,10 +167,10 @@ public final class MapSearch {
         }
         // Genau der Name getippt und eine Base: die Kamera springt gleich dorthin (einmal je Suchwort).
         if (!q.equals(jumped)) {
-            Base base = base(q);
+            Place base = base(q);
             if (base != null) {
                 jumped = q;
-                jump(base.place());
+                jump(base);
             }
         }
     }
@@ -258,14 +265,20 @@ public final class MapSearch {
     }
 
     /** Die Base dieser Person: ein Wegpunkt mit ihrem Namen im öffentlichen Set „S26“. */
-    private static Base base(String name) {
-        List<Points.Group> own = groups().stream()
-                .filter(g -> g.name().equalsIgnoreCase(BASE_SET) && "oeffentlich".equals(g.visibility())).toList();
-        if (own.isEmpty()) return null;
-        for (Points.Point p : Points.points(Members.objects().of("waypoint"), own)) {
-            if (p.title().strip().equalsIgnoreCase(name)) return new Base(new Place(p.title(), "waypoint", p.all()));
-        }
-        return null;
+    private static Place base(String name) {
+        return BASES.get(() -> {
+            List<Points.Group> own = groups().stream()
+                    .filter(g -> g.name().equalsIgnoreCase(BASE_SET) && "oeffentlich".equals(g.visibility())).toList();
+            Map<String, Place> bases = new HashMap<>();
+            for (Points.Point p : Points.points(Members.objects().of("waypoint"), own)) {
+                bases.putIfAbsent(p.title().strip().toLowerCase(Locale.ROOT), new Place(p.title(), "waypoint", p.all()));
+            }
+            return bases;
+        }, Members.objects().revision(), Members.world()).get(name.toLowerCase(Locale.ROOT));
+    }
+
+    private static List<Points.Point> points() {
+        return POINTS.get(() -> Points.points(Members.objects().of("waypoint"), groups()), Members.objects().revision(), Members.world());
     }
 
     /** Wegpunkte und eigene Gebiete, deren Name passt. */
@@ -273,7 +286,7 @@ public final class MapSearch {
         String q = query.strip().toLowerCase(Locale.ROOT);
         if (q.isEmpty()) return List.of();
         List<Place> places = new ArrayList<>();
-        for (Points.Point p : Points.points(Members.objects().of("waypoint"), groups())) {
+        for (Points.Point p : points()) {
             if (p.title().toLowerCase(Locale.ROOT).contains(q)) places.add(new Place(p.title(), "waypoint", p.all()));
         }
         String world = HighResMapClient.worldKey();
@@ -297,15 +310,44 @@ public final class MapSearch {
         return box != null && shown && !query.isBlank();
     }
 
-    private int rowCount() {
-        int players = Math.min(PLAYERS, players().size()), places = Math.min(PLACES, places().size());
-        int found = biomes().size();
-        int rows = players + places + found + (unknownName() ? 1 : 0) + (players > 0 ? 1 : 0) + (places > 0 ? 1 : 0) + (found > 0 ? 1 : 0);
-        return Math.max(1, rows);
+    /** Die Zeilen der Liste, höchstens so viele, wie zwischen Ebenenwahl und Suchfeld passen; von jeder Art bleibt etwas stehen. */
+    private List<Line> lines() {
+        long now = System.currentTimeMillis();
+        if (query.equals(linesFor) && now - linesAt < 100) return lines;
+        List<Row> players = players();
+        List<Place> places = places(), found = biomes();
+        boolean unknown = unknownName();
+        int[] count = {Math.min(PLAYERS, players.size()), Math.min(PLACES, places.size()), Math.min(BIOMES, found.size())};
+        int most = Math.max(1, (map.height() - BOTTOM - BOX - 7 - TOP) / ROW);
+        while (rows(count, unknown) > most) {
+            int longest = count[0] >= count[1] && count[0] >= count[2] ? 0 : count[1] >= count[2] ? 1 : 2;
+            if (count[longest] <= 1) break;
+            count[longest]--;
+        }
+        List<Line> list = new ArrayList<>();
+        if (count[0] > 0) list.add(new Line(Kind.HEADING, "players", null, null));
+        for (Row row : players.subList(0, count[0])) list.add(new Line(Kind.PLAYER, "", row, null));
+        if (unknown) list.add(new Line(Kind.UNKNOWN, "", null, null));
+        if (count[1] > 0) list.add(new Line(Kind.HEADING, "points", null, null));
+        for (Place place : places.subList(0, count[1])) list.add(new Line(Kind.PLACE, "", null, place));
+        if (count[2] > 0) list.add(new Line(Kind.HEADING, "biomes", null, null));
+        for (Place place : found.subList(0, count[2])) list.add(new Line(Kind.PLACE, "", null, place));
+        if (list.isEmpty()) list.add(new Line(Kind.NOTHING, "nothing", null, null));
+        lines = list.size() > most ? List.copyOf(list.subList(0, most)) : list;
+        linesFor = query;
+        linesAt = now;
+        return lines;
+    }
+
+    /** So viele Zeilen brauchen diese Treffer mit ihren Überschriften. */
+    private static int rows(int[] count, boolean unknown) {
+        int rows = unknown ? 1 : 0;
+        for (int n : count) rows += n == 0 ? 0 : n + 1;
+        return rows;
     }
 
     private int listTop() {
-        return map.height() - BOTTOM - BOX - 3 - rowCount() * ROW - 4;
+        return map.height() - BOTTOM - BOX - 3 - lines().size() * ROW - 4;
     }
 
     public boolean contains(double x, double y) {
@@ -327,54 +369,37 @@ public final class MapSearch {
 
     public void drawList(GuiGraphicsExtractor g, Font font, int mx, int my) {
         if (!open()) return;
-        List<Row> players = players();
-        List<Place> places = places();
-        int top = listTop(), height = rowCount() * ROW + 4;
-        GuiStyle.panel(g, LEFT, top, LIST, height);
-        int y = top + 2;
-        if (players.isEmpty() && places.isEmpty() && biomes().isEmpty() && !unknownName()) {
-            g.text(font, text(T + "nothing"), LEFT + 8, y + 6, GuiStyle.MUTED);
-            return;
-        }
-        if (!players.isEmpty()) {
-            g.text(font, text(T + "players"), LEFT + 6, y + 8, GuiStyle.MUTED);
-            y += ROW;
-            for (int i = 0; i < Math.min(PLAYERS, players.size()); i++, y += ROW) drawPlayer(g, font, players.get(i), y, mx, my);
-        }
-        if (unknownName()) {
-            boolean hover = hovered(mx, my, y);
-            if (hover) g.fill(LEFT + 2, y, LEFT + LIST - 2, y + ROW, 0xFF2A3440);
-            Icons.draw(g, "account", LEFT + 6, y + 4);
-            g.text(font, font.plainSubstrByWidth(lookupWords(), LIST - 32), LEFT + 24, y + 6, GuiStyle.WHITE);
+        List<Line> lines = lines();
+        int top = listTop(), y = top + 2;
+        GuiStyle.panel(g, LEFT, top, LIST, lines.size() * ROW + 4);
+        for (Line line : lines) {
+            boolean text = line.kind() == Kind.HEADING || line.kind() == Kind.NOTHING;
+            if (!text && hovered(mx, my, y)) g.fill(LEFT + 2, y, LEFT + LIST - 2, y + ROW, 0xFF2A3440);
+            switch (line.kind()) {
+                case HEADING -> g.text(font, text(T + line.words()), LEFT + 6, y + 8, GuiStyle.MUTED);
+                case NOTHING -> g.text(font, text(T + line.words()), LEFT + 8, y + 6, GuiStyle.MUTED);
+                case PLAYER -> drawPlayer(g, font, line.player(), y);
+                case UNKNOWN -> entry(g, font, "account", lookupWords(), y);
+                case PLACE -> entry(g, font, line.place().symbol(), line.place().title(), y);
+            }
             y += ROW;
         }
-        y = drawPlaces(g, font, "points", places, PLACES, y, mx, my);
-        drawPlaces(g, font, "biomes", biomes(), BIOMES, y, mx, my);
     }
 
-    private int drawPlaces(GuiGraphicsExtractor g, Font font, String heading, List<Place> list, int most, int y, int mx, int my) {
-        if (list.isEmpty()) return y;
-        g.text(font, text(T + heading), LEFT + 6, y + 8, GuiStyle.MUTED);
-        y += ROW;
-        for (int i = 0; i < Math.min(most, list.size()); i++, y += ROW) {
-            if (hovered(mx, my, y)) g.fill(LEFT + 2, y, LEFT + LIST - 2, y + ROW, 0xFF2A3440);
-            Icons.draw(g, list.get(i).symbol(), LEFT + 6, y + 4);
-            g.text(font, font.plainSubstrByWidth(list.get(i).title(), LIST - 32), LEFT + 24, y + 6, GuiStyle.WHITE);
-        }
-        return y;
+    private static void entry(GuiGraphicsExtractor g, Font font, String symbol, String words, int y) {
+        Icons.draw(g, symbol, LEFT + 6, y + 4);
+        g.text(font, font.plainSubstrByWidth(words, LIST - 32), LEFT + 24, y + 6, GuiStyle.WHITE);
     }
 
     private static boolean hovered(int mx, int my, int y) {
         return mx >= LEFT && mx < LEFT + LIST && my >= y && my < y + ROW;
     }
 
-    private void drawPlayer(GuiGraphicsExtractor g, Font font, Row row, int y, int mx, int my) {
-        if (hovered(mx, my, y)) g.fill(LEFT + 2, y, LEFT + LIST - 2, y + ROW, 0xFF2A3440);
-        head(g, row.name(), LEFT + 6, y + 4, 12);
+    private void drawPlayer(GuiGraphicsExtractor g, Font font, Row row, int y) {
+        MapBridge.head(g, row.name(), LEFT + 6, y + 4, 12);
         if (row.online()) g.fill(LEFT + 15, y + 13, LEFT + 19, y + 17, 0xFF40E060);
-        boolean base = base(row.name()) != null;
         int right = LEFT + LIST - 6;
-        if (base) {
+        if (base(row.name()) != null) {
             // Zwei Zeichen: die Zeile führt zur Base, dieses öffnet das Profil.
             Icons.draw(g, "account", right - 12, y + 4);
             right -= 16;
@@ -405,13 +430,6 @@ public final class MapSearch {
         return Component.translatable(T + "seen", when).getString();
     }
 
-    private static void head(GuiGraphicsExtractor g, String name, int x, int y, int size) {
-        var connection = Minecraft.getInstance().getConnection();
-        var info = connection == null ? null : connection.getPlayerInfo(name);
-        if (info != null) PlayerFaceExtractor.extractRenderState(g, info.getSkin(), x, y, size);
-        else PlayerFaceExtractor.extractRenderState(g, PROFILES.computeIfAbsent(name, ResolvableProfile::createUnresolved), x, y, size);
-    }
-
     // ----- Klicken ----------------------------------------------------------------------------------------------------------
 
     /** Ein Klick in die Trefferliste; {@code true}, wenn er ihr gehört. */
@@ -419,38 +437,19 @@ public final class MapSearch {
         if (!open() || x < LEFT || x >= LEFT + LIST) return false;
         int top = listTop();
         if (y < top || y >= map.height() - BOTTOM - BOX - 3) return false;
-        int at = top + 2;
-        List<Row> players = players();
-        if (!players.isEmpty()) {
-            at += ROW;
-            for (int i = 0; i < Math.min(PLAYERS, players.size()); i++, at += ROW) {
-                if (y < at || y >= at + ROW) continue;
-                GuiStyle.clickSound();
-                Row row = players.get(i);
+        int index = (int) Math.floor((y - top - 2) / ROW);
+        if (index < 0 || index >= lines.size()) return true;
+        Line line = lines.get(index);
+        if (line.kind() == Kind.HEADING || line.kind() == Kind.NOTHING) return true;
+        GuiStyle.clickSound();
+        switch (line.kind()) {
+            case PLAYER -> {
                 // Rechts das Profil-Zeichen, wenn es eine Base gibt.
-                if (base(row.name()) != null && x >= LEFT + LIST - 20) profile(row);
-                else choose(row);
-                return true;
+                if (base(line.player().name()) != null && x >= LEFT + LIST - 20) profile(line.player());
+                else choose(line.player());
             }
-        }
-        if (unknownName()) {
-            if (y >= at && y < at + ROW) {
-                GuiStyle.clickSound();
-                lookup();
-                return true;
-            }
-            at += ROW;
-        }
-        List<Place> places = new ArrayList<>(places().stream().limit(PLACES).toList());
-        int own = places.size();
-        places.addAll(biomes());
-        for (int i = 0; i < places.size(); i++, at += ROW) {
-            // Vor jeder Gruppe steht ihre Überschrift.
-            if (i == 0 && own > 0 || i == own) at += ROW;
-            if (y < at || y >= at + ROW) continue;
-            GuiStyle.clickSound();
-            jump(places.get(i));
-            break;
+            case UNKNOWN -> lookup();
+            default -> jump(line.place());
         }
         return true;
     }
@@ -465,8 +464,8 @@ public final class MapSearch {
     }
 
     private void choose(Row row) {
-        Base base = base(row.name());
-        if (base != null) jump(base.place());
+        Place base = base(row.name());
+        if (base != null) jump(base);
         else profile(row);
     }
 
@@ -501,7 +500,7 @@ public final class MapSearch {
 
     private void jump(Place place) {
         if (place.positions().isEmpty()) return;
-        String shown = map.serverDimension();
+        String shown = Points.dimensionOf(HighResMapClient.viewedLayer());
         String dimension = shown != null && place.positions().containsKey(shown) ? shown
                 : place.positions().containsKey(Points.OVERWORLD) ? Points.OVERWORLD : place.positions().keySet().iterator().next();
         Points.Pos pos = place.positions().get(dimension);

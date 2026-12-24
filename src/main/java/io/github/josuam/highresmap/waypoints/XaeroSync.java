@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.waypoints;
 
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -84,7 +85,7 @@ public final class XaeroSync {
     public Result update(String key, List<Points.Group> groups, List<Points.Point> points, String dimension, boolean complete) {
         if (state.empty(key)) return new Result(0, 0, 0);
         XaeroState.Scope scope = state.scope(key);
-        Map<String, Points.Group> byId = new java.util.HashMap<>();
+        Map<String, Points.Group> byId = new HashMap<>();
         for (Points.Group g : groups) byId.put(g.id(), g);
         Set<String> here = new HashSet<>();
         for (Points.Point point : points) {

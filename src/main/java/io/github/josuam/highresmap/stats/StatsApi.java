@@ -36,6 +36,10 @@ final class StatsApi {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private String session;
     private long until;
+    /** So viel geht die Uhr dieses PCs gegenüber dem Server nach (ms). */
+    private volatile long behind;
+    /** CastCrafter kennt keine Gesamtwerte dieses Spielers: Sein eigener Statistik-Bildschirm darf sie liefern. */
+    private volatile boolean totalsMissing;
     /** "offen", "ja" oder "nein", wie der Server es bei der Anmeldung sagt. */
     private volatile String consent = "offen";
 
@@ -46,6 +50,11 @@ final class StatsApi {
     }
 
     String consent() { return consent; }
+
+    boolean totalsMissing() { return totalsMissing; }
+
+    /** Die Zeit des Servers: Eine falsch gestellte Uhr verschöbe sonst alles Gezählte aus den Events. */
+    long now() { return System.currentTimeMillis() + behind; }
 
     boolean member(String uuid) throws IOException, InterruptedException {
         if (!address().equals(ADDRESS)) return true;
@@ -61,7 +70,7 @@ final class StatsApi {
         Identity who = ShareClient.identity();
         Identity.Certificate c = who.certificate();
         // Nur gegen den Testserver auf diesem PC geht es ohne Ausweis (Spieltest).
-        if (c == null && address().equals(ADDRESS)) throw new Failure(403, "no certificate");
+        if (c == null && address().equals(ADDRESS)) throw new Failure(0, "no certificate");
         JsonObject body = new JsonObject();
         body.addProperty("zufall", random);
         body.addProperty("uuid", who.uuid().toString().replace("-", ""));
@@ -78,12 +87,18 @@ final class StatsApi {
             body.addProperty("mojang", base64.encodeToString(c.mojangSignature()));
             body.addProperty("unterschrift", base64.encodeToString(signature.sign()));
         } catch (java.security.GeneralSecurityException e) {
-            throw new Failure(403, "could not sign");
+            throw new Failure(0, "could not sign");
         }
         JsonObject answer = send(HttpRequest.newBuilder(URI.create(address() + "/anmelden")).POST(HttpRequest.BodyPublishers.ofString(body.toString())));
         session = answer.get("sitzung").getAsString();
         until = answer.get("bis").getAsLong();
         consent = answer.get("zustimmung").getAsString();
+        if (answer.has("jetzt")) behind = answer.get("jetzt").getAsLong() - System.currentTimeMillis();
+        noteTotals(answer);
+    }
+
+    private void noteTotals(JsonObject answer) {
+        if (answer.has("gesamtFehlt")) totalsMissing = answer.get("gesamtFehlt").getAsBoolean();
     }
 
     JsonObject get(String path) throws IOException, InterruptedException {
@@ -91,11 +106,13 @@ final class StatsApi {
     }
 
     JsonObject post(String path, JsonObject body) throws IOException, InterruptedException {
-        return call("POST", path, body);
+        JsonObject answer = call("POST", path, body);
+        noteTotals(answer);
+        return answer;
     }
 
     private JsonObject call(String method, String path, JsonObject body) throws IOException, InterruptedException {
-        if (session == null || System.currentTimeMillis() > until - 60_000) login();
+        if (session == null || now() > until - 60_000) login();
         try {
             return once(method, path, body);
         } catch (Failure e) {

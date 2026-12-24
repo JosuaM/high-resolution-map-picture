@@ -34,14 +34,9 @@ public final class Marks {
     public static List<Mark> in(String dimension) {
         if (forTest != null) return forTest;
         if (dimension == null || !Waypoints.connected()) return List.of();
-        boolean waypoints = Waypoints.shown(), deaths = member() && "on".equals(Settings.option("deathLayer", "on"));
+        boolean waypoints = Waypoints.shown(), deaths = Members.member() && "on".equals(Settings.option("deathLayer", "on"));
         return MARKS.get(() -> read(dimension, waypoints, deaths), dimension, Members.objects().revision(), Members.world(), Members.role(),
                 waypoints, deaths);
-    }
-
-    private static boolean member() {
-        String role = Members.role();
-        return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
     }
 
     private static List<Mark> read(String dimension, boolean waypoints, boolean deaths) {
@@ -62,7 +57,7 @@ public final class Marks {
     /** Die Todespunkte dieser Welt und Dimension. */
     static List<Mark> deaths(String dimension) {
         if (forTest != null) return forTest.stream().filter(Mark::death).toList();
-        if (!member()) return List.of();
+        if (!Members.member()) return List.of();
         List<Mark> marks = new ArrayList<>();
         for (var object : Members.objects().of("death")) {
             Tasks.Death death = Tasks.death(object);

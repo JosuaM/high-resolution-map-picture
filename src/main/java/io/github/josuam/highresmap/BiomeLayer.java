@@ -115,6 +115,8 @@ public final class BiomeLayer {
     static void drawBorders(GuiGraphicsExtractor g, String layer, double left, double right, double top, double bottom, int anchorX, int anchorZ, double zoom) {
         String dim = dimensionOf(layer);
         if (dim == null || !borders() || zoom >= FINE) return;
+        // Vor dem Zeichnen: Was in diesem Bild schon gezeichnet ist, darf nicht mehr verschwinden.
+        if (PICTURES.size() > MOST_REGIONS * 2) close();
         int built = 0;
         for (int[] r : regions(left, right, top, bottom)) {
             Biomes.Grid grid = Biomes.grid(dim, r[0], r[1]);
@@ -134,7 +136,6 @@ public final class BiomeLayer {
             }
             if (picture.image != null) Compat.blit(g, picture.id, r[0] * Region.SIZE - anchorX, r[1] * Region.SIZE - anchorZ, Region.SIZE, Region.SIZE, PX, PX);
         }
-        if (PICTURES.size() > MOST_REGIONS * 2) close();
     }
 
     /** Eine dunkle Linie mit hellem Rand dort, wo die Zelle links oder darüber ein anderes Biom hat. */

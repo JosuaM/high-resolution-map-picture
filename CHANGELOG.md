@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.38.2
+**Fehlerbehebung**
+
+- Die Karte zeichnet nur noch neu, wo sich wirklich etwas geändert hat, und braucht weniger Speicher.
+- Neue Blöcke unter der Netherdecke und in der Höhenansicht erscheinen gleich statt erst nach Minuten.
+- Kein Hänger mehr beim Betreten und Wechseln der Welt.
+- Teilen: Was in deiner Nähe ist, geht zuerst hinaus. Eine abgerissene Verbindung wird schneller bemerkt.
+- Sicherer beim Speichern: Kartenteile gehen beim Beenden oder bei kurzzeitig gesperrten Dateien nicht mehr verloren.
+
 ## 0.38.1
 **Fehlerbehebung**
 

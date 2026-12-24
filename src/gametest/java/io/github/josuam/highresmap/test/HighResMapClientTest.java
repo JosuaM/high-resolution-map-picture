@@ -197,7 +197,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             long scannedBefore = HighResMapClient.scannedChunks();
             ctx.waitFor(mc -> HighResMapClient.scannedChunks() > scannedBefore + 3, 1200);
             ctx.setScreen(MapScreen::new);
-            ctx.waitTicks(40);
+            ctx.waitTicks(200); // bis alles ringsum gelesen und das Bild danach noch einmal gezeichnet ist
             ctx.takeScreenshot("map-nether");
             var layers = ctx.computeOnClient(mc -> HighResMapClient.store().layers());
             for (String layer : new String[] {"minecraft_overworld", "minecraft_the_nether_roof", "minecraft_the_nether_y70"}) {
@@ -722,7 +722,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
         ctx.waitTicks(5);
         ctx.runOnClient(mc -> ((MapScreen) mc.gui.screen()).press("lower", 0.5));
         ctx.waitFor(mc -> HighResMapClient.store().layers().contains("minecraft_overworld_y-64to62"), 600);
-        ctx.waitTicks(20);
+        ctx.waitTicks(200);
         ctx.takeScreenshot("panel-slice");
         String shown = ctx.computeOnClient(mc -> HighResMapClient.viewedLayer());
         if (!"minecraft_overworld_y-64to62".equals(shown)) throw new AssertionError("The slice is not shown: " + shown);

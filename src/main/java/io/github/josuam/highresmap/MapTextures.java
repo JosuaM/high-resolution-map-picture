@@ -2,6 +2,7 @@ package io.github.josuam.highresmap;
 
 import io.github.josuam.highresmap.core.ImageCache;
 import io.github.josuam.highresmap.core.ImageRenderer;
+import io.github.josuam.highresmap.core.Light;
 import io.github.josuam.highresmap.core.Textures;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Overview;
@@ -86,7 +87,10 @@ final class MapTextures {
     private static final class Entry {
         Identifier id;
         GpuImage texture;
-        int version = -1;
+        /** Zählerstand ({@link #changes}), für den das Bild gezeichnet ist; -1: ein altes Bild, das nur bis zum neuen dasteht. */
+        long state = -1;
+        /** Bei diesem Stand aller Änderungen war das Bild noch aktuell. */
+        long checked = -1;
         boolean loading;
         /** Liegt noch beim Vorwärm-Faden in der Warteschlange; wird es vorher gebraucht, übernehmen die Rechenfäden. */
         volatile boolean queued;
@@ -95,8 +99,6 @@ final class MapTextures {
         boolean empty;
         /** Gestrichen oder verworfen: bei der nächsten Anforderung sofort neu zeichnen. */
         boolean stale;
-        /** The tile was filled from outside: draw it again (after {@link #REDRAW_PAUSE}), even if the store no longer holds it in memory. */
-        boolean changed;
         /** Wann das Zeichnen zuletzt begann. */
         long computedAt;
         int size;
@@ -203,27 +205,37 @@ final class MapTextures {
     }
 
     /**
-     * The shared map built or changed this map tile: its images are drawn again. Without this, a tile that the store had
-     * already dropped from memory again stayed empty or old until the next world change. May be called from any thread.
+     * Zählerstand von allem, was in dieses Bild hineinwirkt: die eigene Fläche und, wo Schatten und Gelände über den Rand
+     * reichen, ein Streifen ringsum (die Sonne steht im Nordwesten). Ändert sich anderswo etwas, bleibt das Bild, wie es ist.
      */
-    static void changed(int rx, int rz) {
-        Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> ENTRIES.forEach((key, e) -> {
-            if (!key.dimension().endsWith(MapStore.SHARED)) return;
-            if (key.px() == 0) {
-                // In voller Auflösung werfen Höhen Schatten auf die Kachel südlich und östlich davon.
-                int east = key.rx() - rx, south = key.rz() - rz, reach = key.lod() == 1 && Settings.lightingOn() ? 1 : 0;
-                if (east < 0 || south < 0 || east > reach || south > reach) return;
-            } else {
-                // Auch Stücke knapp neben der Kachel: Schatten und Gelände reichen über ihren Rand.
-                int side = pieceBlocks(key.px()), x = key.rx() * side, z = key.rz() * side, near = 32;
-                if (x + side + near <= rx * Region.SIZE || x - near >= (rx + 1) * Region.SIZE
-                        || z + side + near <= rz * Region.SIZE || z - near >= (rz + 1) * Region.SIZE) return;
-            }
-            e.changed = true;
+    private static long changes(MapStore store, Key key) {
+        boolean tile = key.px() == 0, lit = Settings.lightingOn();
+        int side = tile ? Region.SIZE : pieceBlocks(key.px()), x = key.rx() * side, z = key.rz() * side;
+        int before = 0, after = 0;
+        if (!tile || key.lod() == 1 && lit) {
+            before = lit ? Light.margin(Settings.shadowLength) : ImageRenderer.MAX_SHADOW_REACH;
+            after = Light.RING + 1;
+        }
+        return store.changes(key.dimension(), x - before, z - before, x + side - 1 + after, z + side - 1 + after);
+    }
+
+    /** Ob sich seit dem Zeichnen etwas geändert hat, das im Bild zu sehen ist. Steht alles still, kostet die Frage nichts. */
+    private static boolean outOfDate(MapStore store, Key key, Entry e) {
+        long all = Region.changes();
+        if (e.state >= 0 && e.checked == all) return false;
+        if (changes(store, key) != e.state) return true;
+        e.checked = all;
+        return false;
+    }
+
+    /** Eine Kachel, die es nicht gab, wird erst wieder gefragt, wenn sich dort etwas tut; eine nur unlesbare nach einer Pause. */
+    private static void wake(MapStore store, Key key, Entry e, long now) {
+        if (!e.empty) return;
+        boolean unreadable = e.failedReads >= 3;
+        if (unreadable ? now - e.computedAt > 10_000_000_000L : outOfDate(store, key, e)) {
             e.empty = false;
             e.failedReads = 0;
-        }));
+        }
     }
 
     /**
@@ -344,6 +356,12 @@ final class MapTextures {
             else queue(REFRESH, number, () -> computeTile(mc, store, key, e, gen, false, 0));
         }
         if (e.id != null) return new Tex(e.id, e.size);
+        if (lod < 4) {
+            // Das Viertelbild gilt als sichtbar, solange es unterwegs ist: sonst würde es bei der Ankunft verworfen und nie mehr geholt.
+            Key coarse = new Key(dimension, rx, rz, 4, 0);
+            Entry waiting = ENTRIES.get(coarse);
+            if (waiting != null && waiting.loading) seen(coarse);
+        }
         // Nothing of this resolution yet: the same tile coarser or finer is far better than a gray square while zooming.
         // The nearest resolution first, the finer ones before the coarser ones.
         for (int other = lod >> 1; other >= 1; other >>= 1) {
@@ -480,16 +498,14 @@ final class MapTextures {
      * Game thread.
      */
     private static boolean prepare(MapStore store, Key key, Entry e) {
-        int current = store.cachedVersion(key.dimension(), key.rx(), key.rz());
-        if (e.empty && current >= 0) e.empty = false; // the tile exists by now
         long now = System.nanoTime();
+        wake(store, key, e, now);
         int look = Settings.look();
-        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
+        boolean outdated = !e.loading && !e.empty && now - e.computedAt > REDRAW_PAUSE && outOfDate(store, key, e)
                 || e.id != null && e.shadows != look;
         if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return false;
         e.loading = true;
         e.stale = false;
-        e.changed = false;
         e.shadows = look;
         e.computedAt = e.requestedAt = now;
         return true;
@@ -513,7 +529,7 @@ final class MapTextures {
             }
             int size = Region.SIZE / key.lod();
             // Zuerst das abgelegte Bild: gleicher Stand der Kacheldateien, dann ist nichts zu rechnen.
-            int held = Math.max(0, store.cachedVersion(key.dimension(), key.rx(), key.rz()));
+            long state = changes(store, key); // vor dem Lesen: was danach kommt, macht das Bild wieder veraltet
             boolean lit = Settings.lightingOn();
             int strength = Settings.shadowStrength, length = Settings.shadowLength;
             long stamp = imageStamp(store, key, lit, strength, length);
@@ -523,7 +539,7 @@ final class MapTextures {
                 if (image != null) {
                     (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                         try {
-                            upload(mc, key, e, image, size, held, gen, warm);
+                            upload(mc, key, e, image, size, state, gen, warm);
                         } finally {
                             e.loading = false; // auch wenn das Hochladen scheitert: sonst würde die Kachel nie mehr gerechnet
                         }
@@ -542,7 +558,8 @@ final class MapTextures {
                 queue(old != null ? REFRESH : DRAW, first, () -> computeTile(mc, store, key, e, gen, false, 0));
                 return;
             }
-            Region region = store.readRegion(key.dimension(), key.rx(), key.rz());
+            // Die Rechenfäden teilen sich gelesene Kacheln: jede sind 6 MB, die sonst je Bild neu entstehen.
+            Region region = store.viewRegion(key.dimension(), key.rx(), key.rz());
             if (region == null) {
                 // A file that is there but could not be read is not an empty tile: try again on a later frame (a few times).
                 boolean there = store.tileFileExists(key.dimension(), key.rx(), key.rz());
@@ -552,6 +569,8 @@ final class MapTextures {
                         e.size = 0;
                     }
                     if (!there || ++e.failedReads >= 3) e.empty = true;
+                    if (!there) e.failedReads = 0;
+                    e.state = state;
                     e.loading = false;
                 });
                 return;
@@ -560,14 +579,13 @@ final class MapTextures {
                 cancelCompute(mc, e);
                 return;
             }
-            int version = region.version;
             // In voller Auflösung reichen Schatten und Gelände über den Kachelrand: dann gehören die Nachbarn dazu.
             Overview.Shading shading = !lit ? null : new Overview.Shading(strength, length,
                     key.lod() > 1 ? null : (dx, dz) -> store.heights(key.dimension(), key.rx() + dx, key.rz() + dz));
             int[] image = Overview.colors(region, store.palette, key.lod(), shading);
             (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                 try {
-                    upload(mc, key, e, image, size, version, gen, warm);
+                    upload(mc, key, e, image, size, state, gen, warm);
                 } finally {
                     e.loading = false;
                 }
@@ -620,7 +638,7 @@ final class MapTextures {
                     // Das Entpacken der 1024er-WebP dauert spürbar: die verkleinerte Fassung liegt daneben. Der Dateiname nennt den
                     // Stand, und beim nächsten Stand räumt die Gemeinschaftskarte beide weg.
                     Path small = file.resolveSibling(file.getFileName() + ".small");
-                    int[] held = ImageCache.read(small, 1, OVERVIEW);
+                    int[] held = ImageCache.read(small, 2, OVERVIEW);
                     int[] image = held != null ? held : overviewImage(file);
                     UPLOADS.add(() -> {
                         try {
@@ -631,7 +649,7 @@ final class MapTextures {
                     });
                     if (held == null) {
                         try {
-                            ImageCache.write(small, 1, OVERVIEW, image);
+                            ImageCache.write(small, 2, OVERVIEW, image);
                         } catch (IOException ex) {
                             HighResMapClient.LOG.warn("Could not keep the map overview", ex);
                         }
@@ -655,11 +673,17 @@ final class MapTextures {
             throw new java.io.UncheckedIOException(e);
         }
         if (src == null) throw new IllegalArgumentException("Not an image: " + file);
-        BufferedImage small = new BufferedImage(OVERVIEW, OVERVIEW, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = small.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.drawImage(src, 0, 0, OVERVIEW, OVERVIEW, null);
-        g.dispose();
+        // Schrittweise halbieren: in einem Zug sieht die Glättung nur jeden vierten Bildpunkt, und das Bild rauscht.
+        BufferedImage small = src;
+        for (int side = src.getWidth(); small == src || side > OVERVIEW; ) {
+            side = Math.max(OVERVIEW, side / 2);
+            BufferedImage half = new BufferedImage(side, side, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = half.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(small, 0, 0, side, side, null);
+            g.dispose();
+            small = half;
+        }
         return small.getRGB(0, 0, OVERVIEW, OVERVIEW, null, 0, OVERVIEW);
     }
 
@@ -720,17 +744,15 @@ final class MapTextures {
         String dimension = key.dimension();
         int bx = key.rx(), bz = key.rz(), px = key.px(), side = pieceBlocks(px);
         int rx = Math.floorDiv(bx, Region.SIZE / side), rz = Math.floorDiv(bz, Region.SIZE / side);
-        int current = store.cachedVersion(dimension, rx, rz);
-        if (e.empty && current >= 0 && current != e.version) e.empty = false;
         int shadow = Settings.shadowStrength, shadowLength = Settings.shadowLength, shadows = Settings.look();
         boolean lit = Settings.lightingOn();
         long now = System.nanoTime();
-        boolean outdated = (e.changed || current >= 0 && current != e.version) && now - e.computedAt > REDRAW_PAUSE
+        wake(store, key, e, now);
+        boolean outdated = !e.loading && !e.empty && now - e.computedAt > REDRAW_PAUSE && outOfDate(store, key, e)
                 || e.id != null && e.shadows != shadows;
         if (e.loading || !(e.stale || !e.empty && (e.id == null || outdated))) return;
         e.loading = true;
         e.stale = false;
-        e.changed = false;
         e.shadows = shadows;
         e.computedAt = now;
         e.requestedAt = warm ? 0 : now;
@@ -747,9 +769,9 @@ final class MapTextures {
                     cancelCompute(mc, e);
                     return;
                 }
-                int version = Math.max(0, store.cachedVersion(dimension, rx, rz));
+                long state = changes(store, key); // vor dem Lesen, wie bei den Kacheln
                 if (!store.tileFileExists(dimension, rx, rz) && store.cachedVersion(dimension, rx, rz) < 0) {
-                    mc.execute(() -> { e.empty = true; e.version = version; e.loading = false; });
+                    mc.execute(() -> { e.empty = true; e.state = state; e.loading = false; });
                     return;
                 }
                 PieceHolder holder = PIECES.get();
@@ -768,7 +790,7 @@ final class MapTextures {
                 }
                 (warm ? UPLOADS_WARM : UPLOADS).add(() -> {
                     try {
-                        upload(mc, key, e, image, side * px, version, gen, warm);
+                        upload(mc, key, e, image, side * px, state, gen, warm);
                     } finally {
                         e.loading = false;
                     }
@@ -790,7 +812,7 @@ final class MapTextures {
         });
     }
 
-    private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, int version, int gen, boolean warm) {
+    private static void upload(Minecraft mc, Key key, Entry e, int[] argb, int size, long state, int gen, boolean warm) {
         if (gen != generation || !warm && !visible(key)) {
             e.stale = true; // verworfen: die nächste Anforderung rechnet es neu
             e.requestedAt = 0;
@@ -812,7 +834,7 @@ final class MapTextures {
             e.id = id;
             e.size = size;
         }
-        e.version = version;
+        e.state = state;
         e.failedReads = 0;
         e.early = warm && key.px() != 0;
     }

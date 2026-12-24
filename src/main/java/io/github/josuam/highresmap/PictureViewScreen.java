@@ -43,6 +43,7 @@ public final class PictureViewScreen extends CompatScreen {
     private boolean failed;
     /** Zählt jedes Laden: eine späte Antwort zum vorigen Bild wird verworfen. */
     private int asked;
+    private boolean removed;
 
     public PictureViewScreen(Screen back, List<String> ids) {
         super(Component.translatable("hrmp_tasks.pictures.title"));
@@ -53,6 +54,10 @@ public final class PictureViewScreen extends CompatScreen {
 
     @Override
     protected void init() {
+        if (removed) { // wieder geöffnet: das Bild war freigegeben
+            removed = false;
+            load();
+        }
         int y = height - 26;
         if (ids.size() > 1) {
             addRenderableWidget(Button.builder(Component.literal("<"), b -> step(-1)).bounds(width / 2 - 86, y, 40, 20).build());
@@ -147,10 +152,17 @@ public final class PictureViewScreen extends CompatScreen {
         drawWidgets(g);
     }
 
+    /** Auch wenn ein anderes Fenster dieses verdrängt (Tod, Weltwechsel): das Bild gibt seinen Grafikspeicher zurück. */
     @Override
-    public void onClose() {
+    public void removed() {
+        removed = true;
         asked++;
         release();
+        super.removed();
+    }
+
+    @Override
+    public void onClose() {
         Minecraft.getInstance().setScreenAndShow(back);
     }
 

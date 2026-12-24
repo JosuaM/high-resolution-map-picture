@@ -645,6 +645,9 @@ public final class MapScreen extends CompatScreen implements MapView {
         return HighResMapClient.worldKey() + "|" + layer;
     }
 
+    /** So viele Bildpunkte an scharfen Stücken liegen bei geschlossener Karte höchstens bereit. */
+    private static final long WARM_PIXELS = 16L << 20;
+
     /**
      * Die Stücke, die die Karte beim Öffnen rund um dich zeigen würde, beim zuletzt genutzten Zoom. Nah herangezoomt
      * nicht: dort sind es große Bilder, deren Hochladen beim Spielen ruckeln könnte, und wenige, die schnell gezeichnet sind.
@@ -658,7 +661,11 @@ public final class MapScreen extends CompatScreen implements MapView {
         double halfWidth = window.getGuiScaledWidth() / zoom / 2, halfHeight = window.getGuiScaledHeight() / zoom / 2;
         int x1 = Math.floorDiv((int) Math.floor(x - halfWidth), side), x2 = Math.floorDiv((int) Math.floor(x + halfWidth), side);
         int z1 = Math.floorDiv((int) Math.floor(z - halfHeight), side), z2 = Math.floorDiv((int) Math.floor(z + halfHeight), side);
-        if ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > 200) return;
+        // Nicht mehr, als neben den Kacheln Platz hat: sonst zeichnet das Vorbereiten im Kreis, was gleich wieder weichen muss.
+        long most = Math.min(200, WARM_PIXELS / ((long) side * px * side * px));
+        while ((long) (x2 - x1 + 1) * (z2 - z1 + 1) > most) {
+            if (x2 - x1 > z2 - z1) { x1++; x2--; } else { z1++; z2--; }
+        }
         for (int bz = z1; bz <= z2; bz++) for (int bx = x1; bx <= x2; bx++) MapTextures.warmPiece(store, layer, bx, bz, px);
     }
 

@@ -99,7 +99,11 @@ public final class HighResMapClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { leaveWorld(); WorldGuard.reset(); });
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> { if (store != null) store.saveAll(); if (times != null) times.save(); }, "hrmp-save"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (store != null) store.saveAll();
+            if (times != null) times.save();
+            awaitPendingSave(); // die gerade verlassene Welt schreibt vielleicht noch
+        }, "hrmp-save"));
 
         Compat.addHud(Identifier.fromNamespaceAndPath(MOD_ID, "status"), Hud::draw);
 
@@ -275,13 +279,11 @@ public final class HighResMapClient implements ClientModInitializer {
         if (store == null || !key.equals(worldKey)) {
             // A folder that cannot be used is tried again only every few seconds (this runs on every tick and chunk).
             if (key.equals(failedKey) && System.currentTimeMillis() - failedAt < RETRY_MILLIS) return false;
-            if (store != null) {
-                store.saveAll();
-                Guide.reset();
-                pickedLayer = null;
-            }
-            if (times != null) times.save();
-            awaitPendingSave();
+            // In eine andere Welt gewechselt, ohne die Verbindung zu trennen: Die alte Karte wird nebenbei gesichert, das Spiel wartet
+            // nie darauf. Solange noch geschrieben wird, bleibt die neue zu, sonst läse sie veraltete Dateien; was derweil geladen
+            // wurde, holt die Aufnahme danach selbst nach.
+            if (store != null) leaveWorld();
+            if (saving()) return false;
             try {
                 store = new MapStore(dataRoot().resolve(key), MAX_TILES_IN_MEMORY);
             } catch (IOException e) {
@@ -409,7 +411,7 @@ public final class HighResMapClient implements ClientModInitializer {
         }
     }
 
-    /** When re-joining quickly, wait for the save of the old session; otherwise the new one reads outdated files. */
+    /** Beim Beenden des Spiels: die Sicherung der zuletzt verlassenen Welt abwarten. */
     private static void awaitPendingSave() {
         Thread t = lastSaver;
         if (t == null) return;

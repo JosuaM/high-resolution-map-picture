@@ -46,6 +46,11 @@ public final class Outbox {
         perSecond = columns;
     }
 
+    /** How many columns of the surroundings go out per second. */
+    public synchronized int backgroundPerSecond() {
+        return perSecond;
+    }
+
     public synchronized void offer(Item item) {
         Key key = new Key(item.dimension(), item.x(), item.z());
         if (item.background()) {

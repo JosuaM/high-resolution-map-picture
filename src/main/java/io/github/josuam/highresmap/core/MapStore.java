@@ -1,15 +1,16 @@
 package io.github.josuam.highresmap.core;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -25,6 +26,8 @@ public final class MapStore {
     public final Palette palette;
     private final int maxTiles;
     private final Map<String, Region> cache = new LinkedHashMap<>(32, 0.75f, true);
+    /** Die Änderungszähler jeder Kachel, die einmal im Speicher war (je 1 KB); sie überdauern das Verdrängen. */
+    private final Map<String, Region.Track> tracks = new ConcurrentHashMap<>();
     /** So viele nur zum Zeichnen gelesene Kacheln (je rund 6 MB) teilen sich die Rechenfäden. */
     private static final int VIEW_TILES = 12;
     private static final class Viewed {
@@ -122,26 +125,58 @@ public final class MapStore {
             Region r = cache.get(k);
             if (r != null) return r;
         }
-        Region r = null;
-        Path file = tileFile(dim, rx, rz);
-        if (Files.isRegularFile(file)) {
-            try {
-                r = Region.read(file, rx, rz);
-            } catch (IOException e) {
-                // Damaged file: set it aside and start over so that recording does not fail for good.
-                try { Files.move(file, file.resolveSibling(file.getFileName() + ".broken"), StandardCopyOption.REPLACE_EXISTING); } catch (IOException ignored) { /* nothing to rescue */ }
-                r = null;
-            }
-        }
+        Region r = readForGood(tileFile(dim, rx, rz), rx, rz);
         if (r == null && create) r = new Region(rx, rz);
         if (r == null) return null;
         synchronized (this) {
             Region first = cache.get(k);
             if (first != null) return first;
+            r.track = track(k);
             cache.put(k, r);
-            evict();
         }
+        evict(k);
         return r;
+    }
+
+    private Region.Track track(String key) { return tracks.computeIfAbsent(key, k -> new Region.Track()); }
+
+    /**
+     * Liest eine Kachel, in die danach geschrieben wird; {@code null}: Es gibt keine. Nur eine wirklich kaputte Datei wird beiseitegelegt
+     * und neu begonnen. Kann sie gerade nur nicht gelesen werden (Virenscanner, Cloud-Abgleich, zu viele offene Dateien), wäre das
+     * der Verlust einer guten Karte: dann einige Male neu versuchen und sonst scheitern ({@link UncheckedIOException}).
+     */
+    private static Region readForGood(Path file, int rx, int rz) {
+        for (int attempt = 1; ; attempt++) {
+            if (!Files.exists(file)) return null;
+            try {
+                return Region.read(file, rx, rz);
+            } catch (Region.Damaged e) {
+                setAside(file);
+                return null;
+            } catch (IOException e) {
+                if (attempt >= 4) throw new UncheckedIOException(e);
+                try {
+                    Thread.sleep(50L * attempt);
+                } catch (InterruptedException stop) {
+                    Thread.currentThread().interrupt();
+                    throw new UncheckedIOException(e);
+                }
+            }
+        }
+    }
+
+    /** Eine kaputte Datei bekommt einen freien Namen: Auch eine frühere, vielleicht noch zu rettende bleibt liegen. */
+    private static void setAside(Path file) {
+        for (int n = 1; n < 100; n++) {
+            Path aside = file.resolveSibling(file.getFileName() + ".broken" + (n == 1 ? "" : n));
+            if (Files.exists(aside)) continue;
+            try {
+                Files.move(file, aside);
+            } catch (IOException ignored) {
+                // Nothing to rescue.
+            }
+            return;
+        }
     }
 
     /** Die Kachel, falls sie schon im Speicher ist, ohne Dateizugriff. Damit langsame Erstleser aus dem Spielthread herausbleiben. */
@@ -155,14 +190,21 @@ public final class MapStore {
      * Speicher liegt. Erst schreiben, damit diese Kachel gewinnt, falls inzwischen jemand die alte Datei gelesen hat.
      */
     public void keep(String dim, Region r) throws IOException {
+        String k = key(dim, r.rx, r.rz);
+        Path file = tileFile(dim, r.rx, r.rz);
         try {
-            r.write(tileFile(dim, r.rx, r.rz));
+            // Unverändert und noch die Kachel im Speicher: nichts zu schreiben, abgelegte Bilder gelten weiter.
+            if (r.dirty() || cachedRegion(dim, r.rx, r.rz) != r || !Files.isRegularFile(file)) r.write(file);
         } finally {
             // Auch wenn das Schreiben scheiterte: die Kachel bleibt als geändert markiert, der nächste Durchgang speichert sie.
             synchronized (this) {
-                cache.put(key(dim, r.rx, r.rz), r);
-                evict();
+                Region before = cache.put(k, r);
+                Region.Track track = track(k);
+                r.track = track;
+                // War sie verdrängt, kann inzwischen jemand die alte Datei gezeichnet haben.
+                if (before != r) track.replaced();
             }
+            evict(k);
         }
     }
 
@@ -203,7 +245,7 @@ public final class MapStore {
             if (!v.read || v.stamp != stamp) {
                 v.region = readRegion(dim, rx, rz);
                 v.stamp = stamp;
-                v.read = true;
+                v.read = v.region != null || !tileFileExists(dim, rx, rz); // ein gescheitertes Lesen nicht behalten
             }
             return v.region;
         }
@@ -270,7 +312,7 @@ public final class MapStore {
         Region held = cachedRegion(dim, rx, rz);
         if (held != null) {
             if (memory) return System.identityHashCode(held) * 1_000_003L + held.version + 1;
-            if (held.dirty) return 0;
+            if (held.dirty()) return 0;
         }
         try {
             var file = Files.readAttributes(tileFile(dim, rx, rz), java.nio.file.attribute.BasicFileAttributes.class);
@@ -283,7 +325,7 @@ public final class MapStore {
 
     private boolean dirty(String dim, int rx, int rz) {
         Region held = cachedRegion(dim, rx, rz);
-        return held != null && held.dirty;
+        return held != null && held.dirty();
     }
 
     /** Wo das fertige Bild einer Kachel in einer Vergröberung liegt. */
@@ -307,29 +349,48 @@ public final class MapStore {
         return r == null ? -1 : r.version;
     }
 
-    private void evict() {
-        while (cache.size() > maxTiles) {
-            var it = cache.entrySet().iterator();
-            var oldest = it.next();
-            if (oldest.getValue().dirty) {
-                // Prefer evicting an unmodified tile: writing takes time and would otherwise block the game tick. Never the newest
-                // one: whoever asked for it is about to write into it, and that would be lost once it is out of memory.
-                int older = cache.size() - 1;
-                for (var candidate : cache.entrySet()) {
-                    if (older-- == 0) break;
-                    if (!candidate.getValue().dirty) { oldest = candidate; break; }
+    /**
+     * Zählerstand aller Änderungen in einer Fläche (Blöcke, einschließlich), auch über Kachelgrenzen. Er steigt mit jeder Änderung
+     * dort und bleibt gleich, wenn Kacheln nur verdrängt und wieder gelesen werden. Nur Speicher, keine Datei.
+     */
+    public long changes(String dim, int x0, int z0, int x1, int z1) {
+        if (dim.endsWith(SHARED)) return changes(own(dim), x0, z0, x1, z1) + changes(sharedLayer(own(dim)), x0, z0, x1, z1);
+        long sum = 0;
+        int last = Region.SIZE - 1;
+        for (int rz = Math.floorDiv(z0, Region.SIZE); rz <= Math.floorDiv(z1, Region.SIZE); rz++) {
+            for (int rx = Math.floorDiv(x0, Region.SIZE); rx <= Math.floorDiv(x1, Region.SIZE); rx++) {
+                Region.Track track = tracks.get(key(dim, rx, rz));
+                if (track == null) continue;
+                int left = rx * Region.SIZE, top = rz * Region.SIZE;
+                sum += track.sum(Math.max(0, x0 - left), Math.max(0, z0 - top), Math.min(last, x1 - left), Math.min(last, z1 - top));
+            }
+        }
+        return sum;
+    }
+
+    /**
+     * Hält das Zwischenlager klein: am längsten unbenutzte Kacheln zuerst, unveränderte vor geänderten. Muss eine geänderte weichen,
+     * wird sie ohne die Sperre geschrieben (der Spieltick fragt derweil weiter) und bleibt bis dahin im Speicher. Nie die gerade
+     * angeforderte ({@code newest}): Wer sie geholt hat, schreibt gleich hinein, und das wäre sonst verloren.
+     */
+    private void evict(String newest) {
+        for (int round = 0; round < 8; round++) {
+            Map.Entry<String, Region> oldest = null;
+            synchronized (this) {
+                for (var it = cache.entrySet().iterator(); it.hasNext() && cache.size() > maxTiles; ) {
+                    var candidate = it.next();
+                    if (candidate.getKey().equals(newest)) continue;
+                    if (!candidate.getValue().dirty()) it.remove();
+                    else if (oldest == null) oldest = Map.entry(candidate.getKey(), candidate.getValue());
                 }
+                if (cache.size() <= maxTiles || oldest == null) return;
             }
             Region r = oldest.getValue();
-            if (r.dirty) {
-                try {
-                    r.write(tileFile(dimensionOf(oldest.getKey()), r.rx, r.rz));
-                } catch (IOException e) {
-                    // Cannot be saved: keep it in memory (otherwise the data would be lost) and exceed the limit.
-                    return;
-                }
+            try {
+                r.save(tileFile(dimensionOf(oldest.getKey()), r.rx, r.rz));
+            } catch (IOException e) {
+                return; // Cannot be saved: keep it in memory (otherwise the data would be lost) and exceed the limit.
             }
-            cache.remove(oldest.getKey());
         }
     }
 
@@ -349,9 +410,9 @@ public final class MapStore {
         int written = 0;
         for (var e : snapshot) {
             Region r = e.getValue();
-            if (!r.dirty) continue;
+            if (!r.dirty()) continue;
             try {
-                r.write(tileFile(dimensionOf(e.getKey()), r.rx, r.rz));
+                r.save(tileFile(dimensionOf(e.getKey()), r.rx, r.rz));
                 written++;
             } catch (IOException ignored) {
                 // Stays dirty; the next pass tries again.

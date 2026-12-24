@@ -75,7 +75,12 @@ public final class Textures {
         }
     }
 
-    private Image raw(String texture) {
+    /** So oft scheiterte das Lesen; danach gilt die Textur als fehlend. */
+    private final Map<String, Integer> failures = new ConcurrentHashMap<>();
+    private static final int TRIES = 3;
+
+    /** {@code null}: es gibt sie nicht. Lässt sie sich nur gerade nicht lesen, scheitert der Aufruf: das darf niemand behalten. */
+    private Image raw(String texture) throws IOException {
         Image image = raw.get(texture);
         if (image != null) return image == MISSING ? null : image;
         try {
@@ -85,7 +90,8 @@ public final class Textures {
                 int[] pixels = readSquare(file, size);
                 if (pixels != null) image = new Image(size[0], pixels);
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            if (failures.merge(texture, 1, Integer::sum) < TRIES) throw e;
             image = null;
         }
         raw.putIfAbsent(texture, image == null ? MISSING : image);
@@ -97,16 +103,26 @@ public final class Textures {
         long key = ((long) paletteId << 16) | s;
         int[] existing = scaled.get(key);
         if (existing != null) return existing;
-        int[] fresh = computeScaled(paletteId, s);
+        int[] fresh;
+        try {
+            fresh = computeScaled(paletteId, s, false);
+        } catch (IOException e) {
+            // Gerade nicht lesbar: dieses eine Mal die Durchschnittsfarbe, beim nächsten Bild wird sie wieder gelesen.
+            try {
+                return computeScaled(paletteId, s, true);
+            } catch (IOException never) {
+                throw new java.io.UncheckedIOException(never);
+            }
+        }
         int[] previous = scaled.putIfAbsent(key, fresh);
         return previous != null ? previous : fresh;
     }
 
-    private int[] computeScaled(int paletteId, int s) {
+    private int[] computeScaled(int paletteId, int s, boolean plain) throws IOException {
         Palette.Entry entry = store.palette.get(paletteId);
         int[] result = new int[s * s];
         if (entry == null) return result;
-        Image image = raw(entry.texture());
+        Image image = plain ? null : raw(entry.texture());
         int average = 0xFF000000 | entry.average();
         if (image == null) {
             Arrays.fill(result, average);

@@ -445,6 +445,29 @@ public final class SelfTest {
         check(p.inFlight().equals(List.of(far)), "a chunk that was unloaded still counts as on its way");
         p.drop(far);
         check(p.inFlight().isEmpty(), "unless it cannot be sent");
+
+        Reconciler m = new Reconciler();
+        long v = 1_000_000;
+        m.room(35);
+        for (int i = 0; i < 300; i++) m.seen(Reconciler.key(300 - i, 0), a, v);
+        v += Reconciler.STABLE_MS;
+        var first = json(m.ask("overworld", v, 0, 0)).getAsJsonObject("pruefen").getAsJsonArray("c");
+        check(first.size() == 35 && first.get(0).getAsJsonArray().get(0).getAsInt() == 1 && first.get(34).getAsJsonArray().get(0).getAsInt() == 35
+                && first.get(0).getAsJsonArray().size() == 4, "only as many as can be on their way, the nearest ones in order");
+        StringBuilder all = new StringBuilder();
+        for (int i = 1; i <= 35; i++) all.append(i == 1 ? "" : ",").append('[').append(i).append(",0]");
+        m.answer(json("{\"fehlt\":[" + all + "],\"warte\":[]}"), v);
+        v += 60_000;
+        check(m.ask("overworld", v, 0, 0) == null, "with all of them on their way nothing more is taken");
+        m.finished(m.inFlight());
+        m.ages(true);
+        first = json(m.ask("overworld", v, 300, 0)).getAsJsonObject("pruefen").getAsJsonArray("c");
+        check(first.get(0).getAsJsonArray().get(0).getAsInt() == 300 && first.get(0).getAsJsonArray().get(4).getAsLong() == 63,
+                "then what is near now comes first, with the age of its picture");
+        m.answer(json("{\"fehlt\":[],\"warte\":[]}"), v);
+        v += Reconciler.ASK_EVERY_MS;
+        check(json(m.ask("overworld", v, 0, 0)).getAsJsonObject("pruefen").getAsJsonArray("c").size() == Reconciler.BATCH,
+                "where the map has it all, more is asked about at once");
     }
 
     private static void flownPast() throws IOException {

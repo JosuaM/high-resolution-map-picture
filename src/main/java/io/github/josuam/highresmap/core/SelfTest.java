@@ -29,6 +29,7 @@ public final class SelfTest {
         io.github.josuam.highresmap.trail.TrailSelfTest.run();
         measures();
         savingDoesNotBlock(folder);
+        storeKeepsTrack();
         edgeMarks();
         MapStore store = new MapStore(folder.resolve("world"), 8);
 
@@ -481,7 +482,10 @@ public final class SelfTest {
         Thread writer = new Thread(() -> {
             long from = System.nanoTime();
             try {
-                for (int i = 0; i < 5; i++) store.keep("minecraft_overworld", region);
+                for (int i = 0; i < 5; i++) {
+                    region.set(0, new short[] {0, 0, 1}, new short[] {0, 0, (short) (100 + i)}, new int[3]); // Unverändertes schreibt keep nicht
+                    store.keep("minecraft_overworld", region);
+                }
             } catch (Exception e) {
                 failed[0] = e;
             }
@@ -501,6 +505,59 @@ public final class SelfTest {
         if (worst > writing[0] / 2) throw new IllegalStateException("The game thread waits while a tile is written: " + worst / 1_000_000 + " ms");
         Region loaded = new MapStore(folder.resolve("busy"), 8).region("minecraft_overworld", 0, 0, false);
         if (loaded == null || !Arrays.equals(loaded.paletteId[2], region.paletteId[2])) throw new IllegalStateException("The kept tile was not saved");
+    }
+
+    /** Zähler je Fläche, Sichern und kaputte Dateien des Kachelspeichers. */
+    private static void storeKeepsTrack() throws Exception {
+        Path folder = Files.createTempDirectory("hrmp-store");
+        String dim = "minecraft_overworld";
+        short[] stone = {0, 0, 4}, heights = new short[3];
+        MapStore store = new MapStore(folder, 4);
+        Region region = store.region(dim, 0, 0, true);
+        long near = store.changes(dim, 0, 0, 31, 31), far = store.changes(dim, 64, 64, 95, 95), across = store.changes(dim, -40, 0, 10, 10), all = Region.changes();
+        region.set(Region.index(5, 5), stone, heights, new int[3]);
+        if (store.changes(dim, 0, 0, 31, 31) == near || store.changes(dim, -40, 0, 10, 10) == across || Region.changes() == all) throw new IllegalStateException("A change is not counted");
+        if (store.changes(dim, 64, 64, 95, 95) != far) throw new IllegalStateException("A change counts for the whole tile");
+        if (store.changes(dim + MapStore.SHARED, 0, 0, 511, 511) != store.changes(dim, 0, 0, 511, 511)) throw new IllegalStateException("The shared layer counts differently");
+        // Verdrängen und wieder lesen ist keine Änderung; danach zählt sie weiter.
+        near = store.changes(dim, 0, 0, 31, 31);
+        for (int rx = 1; rx < 6; rx++) store.region(dim, rx, 0, true).set(0, stone, heights, new int[3]);
+        expect("held " + (store.cachedVersion(dim, 0, 0) >= 0), "held false");
+        Region again = store.region(dim, 0, 0, false);
+        if (again == region || !again.isKnown(Region.index(5, 5))) throw new IllegalStateException("The dropped tile was not saved");
+        if (store.changes(dim, 0, 0, 31, 31) != near) throw new IllegalStateException("Reading again counts as a change");
+        again.set(Region.index(6, 5), stone, heights, new int[3]);
+        if (store.changes(dim, 0, 0, 31, 31) == near) throw new IllegalStateException("The counter was lost with the tile");
+        // Geändert, bis die Datei wirklich da ist; ein gescheitertes Schreiben ändert daran nichts.
+        expect("dirty " + again.dirty(), "dirty true");
+        Path blocked = Files.write(folder.resolve("file"), new byte[] {1});
+        try {
+            again.write(blocked.resolve("r.0.0.hrm"));
+            throw new IllegalStateException("Writing below a file worked");
+        } catch (java.io.IOException expected) {
+            expect("dirty " + again.dirty(), "dirty true");
+        }
+        store.saveAll();
+        expect("dirty " + again.dirty(), "dirty false");
+        // Kaputte Dateien bleiben alle liegen, eine zweite überschreibt die erste nicht.
+        for (int n = 0; n < 2; n++) {
+            Files.write(folder.resolve(dim).resolve("r.9.9.hrm"), new byte[] {1, 2, 3});
+            if (new MapStore(folder, 4).region(dim, 9, 9, false) != null) throw new IllegalStateException("A damaged tile was read");
+        }
+        byte[] whole = Files.readAllBytes(folder.resolve(dim).resolve("r.0.0.hrm"));
+        Files.write(folder.resolve(dim).resolve("r.0.0.hrm"), Arrays.copyOf(whole, whole.length / 2));
+        if (new MapStore(folder, 4).region(dim, 0, 0, false) != null) throw new IllegalStateException("A cut off tile was read");
+        for (String name : new String[] {"r.9.9.hrm.broken", "r.9.9.hrm.broken2", "r.0.0.hrm.broken"}) {
+            if (!Files.isRegularFile(folder.resolve(dim).resolve(name))) throw new IllegalStateException("Not set aside: " + name);
+        }
+        // Nur gerade nicht lesbar (hier: ein Ordner an der Stelle der Datei): nie beiseitelegen, nie leer neu beginnen.
+        Path odd = Files.createDirectories(folder.resolve(dim).resolve("r.8.8.hrm"));
+        try {
+            store.region(dim, 8, 8, true);
+            throw new IllegalStateException("An unreadable tile was started over");
+        } catch (java.io.UncheckedIOException expected) {
+            if (!Files.isDirectory(odd)) throw new IllegalStateException("An unreadable tile was moved");
+        }
     }
 
     /** Marken am Kartenrand verdecken sich nie, wo auch immer die Spieler stehen. */

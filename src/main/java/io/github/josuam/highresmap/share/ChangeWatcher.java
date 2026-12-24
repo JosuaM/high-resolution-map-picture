@@ -158,6 +158,16 @@ public final class ChangeWatcher {
         }
     }
 
+    /** Whether this state travels as exactly the same as the usual state of its block. Where the state decides on the tint (redstone) it does not. */
+    static boolean looksUsual(BlockState state) {
+        BlockState usual = state.getBlock().defaultBlockState();
+        if (state == usual) return true;
+        Minecraft mc = Minecraft.getInstance();
+        BlockLooks.Look look = looks.of(mc, state), plain = looks.of(mc, usual);
+        if (look == null || plain == null || !look.texture().equals(plain.texture())) return false;
+        return look.tint() == null && plain.tint() == null || state.is(Blocks.SUGAR_CANE);
+    }
+
     /** The columns of a chunk as they look now, {@code null} where there is nothing or the place is outside the areas. */
     static Column[] readChunk(Minecraft mc, ClientLevel level, LevelChunk chunk, int cx, int cz, String dimension, Worlds.World shared) {
         Column[] columns = new Column[Look.COLUMNS];

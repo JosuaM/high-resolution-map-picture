@@ -85,6 +85,8 @@ public final class Sender implements AutoCloseable {
 
     private static final long ACK_TIMEOUT_MS = 20_000;
     private static final long PING_MS = 50_000;
+    /** The map server answers every ping: this long without a word from it means that the line is dead, even if nobody closed it. */
+    private static final long SILENCE_MS = PING_MS + 25_000;
     private static final long FULL_PAUSE_MS = 600_000;
     /**
      * How long the map server may stay unreachable before it is told: the way there (and the server itself) drops a line
@@ -131,6 +133,8 @@ public final class Sender implements AutoCloseable {
     private volatile boolean busy;
     /** Number of the current connection if its map server compares chunks, otherwise 0. */
     private volatile int syncing;
+    /** Whether the map server of the current connection wants to know how old a compared picture is. */
+    private volatile boolean aging;
     /** Number of the current connection if its map server shows positions, otherwise 0. */
     private volatile int placing;
     /** The newest message about where you are that still has to go out; only the newest one counts. */
@@ -145,6 +149,10 @@ public final class Sender implements AutoCloseable {
     /** The switch "show where I am": part of the sign-in, and told when it changes. */
     private volatile boolean positions = true;
     private volatile Token token;
+    /** The block list of a map server as it was last fetched, with the server's mark for that version of it. */
+    private record KnownBlocks(String address, String tag, Map<String, Integer> numbers) {}
+
+    private static volatile KnownBlocks knownBlocks;
     private long tokenAskedAt;
     /** Messages of protocol 4 on their way, and the object requests the map server still has to answer (by their id). */
     private final LinkedBlockingQueue<String> toSay = new LinkedBlockingQueue<>();
@@ -214,6 +222,11 @@ public final class Sender implements AutoCloseable {
     /** 0 while chunks cannot be compared with the map server, otherwise a number that is new for every connection. */
     public int syncing() {
         return syncing;
+    }
+
+    /** Whether the map server takes the age of a picture along with a question ({@link Reconciler#ages}). */
+    public boolean aging() {
+        return aging;
     }
 
     /** 0 while the map server does not show positions, otherwise a number that is new for every connection. */
@@ -473,6 +486,8 @@ public final class Sender implements AutoCloseable {
             }
             lookForRelease(text(welcome, "mod"));
             toTell.clear();
+            JsonElement ages = welcome.get("abgleichAlter");
+            aging = ages != null && ages.isJsonPrimitive() && ages.getAsBoolean();
             JsonElement compares = welcome.get("abgleich");
             if (compares != null && compares.isJsonPrimitive() && compares.getAsBoolean()) syncing = ++connections;
             JsonElement source = welcome.get("spielerquelle");
@@ -500,6 +515,7 @@ public final class Sender implements AutoCloseable {
     private void send(WebSocket socket, LinkedBlockingQueue<Event> events, Map<String, Integer> known)
             throws Final, IOException, ExecutionException, TimeoutException, InterruptedException {
         List<Outbox.Item> flying = null;
+        long heardAt = System.currentTimeMillis();
         long sentAt = 0, pingAt = System.currentTimeMillis() + PING_MS, notBefore = 0, placeAt = 0;
         String placed = null;
         try {
@@ -519,6 +535,7 @@ public final class Sender implements AutoCloseable {
                     }
                 }
                 if (flying != null && now - sentAt > ACK_TIMEOUT_MS) throw new TimeoutException("no answer to a part");
+                if (now - heardAt > SILENCE_MS) throw new TimeoutException("the map server has gone silent");
                 for (String message; (message = toTell.poll()) != null;) say(socket, message);
                 for (String message; (message = toManage.poll()) != null;) say(socket, message);
                 for (String message; (message = toSay.poll()) != null;) say(socket, message);
@@ -537,6 +554,7 @@ public final class Sender implements AutoCloseable {
                 Event event = events.poll(50, TimeUnit.MILLISECONDS);
                 if (event == null) continue;
                 if (event.closeCode() != 0) throw closed(event);
+                heardAt = System.currentTimeMillis();
                 if (event.text().equals("pong")) continue;
                 JsonObject answer = json(event);
                 if (answer.has("ortTakt")) {
@@ -719,16 +737,20 @@ public final class Sender implements AutoCloseable {
      * The blocks the map already has a picture of, as block name to number, from the address the map server names:
      * {@code {"ab": first number, "bloecke": [[name, flags], ...]}}. Without it (or if it cannot be read) every block is
      * introduced by name and colour and shows as a flat area on the map until the map knows it. Pictures never travel.
+     * The list is kept while the game runs: a new connection only asks whether it has changed, and does without an answer.
      */
     private Map<String, Integer> palette(String address) throws InterruptedException {
+        KnownBlocks kept = knownBlocks;
+        if (kept != null && !kept.address().equals(address)) kept = null;
         Map<String, Integer> known = new HashMap<>();
         // HTTPS only; plain HTTP just on this PC, for trying a map server out.
         if (address == null || !(address.startsWith("https://") || address.startsWith("http://127.0.0.1:") || address.startsWith("http://localhost:"))) return known;
         try {
-            HttpResponse<InputStream> response = http.send(HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(15)).build(),
-                    HttpResponse.BodyHandlers.ofInputStream());
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(15));
+            if (kept != null && !kept.tag().isEmpty()) request.header("If-None-Match", kept.tag());
+            HttpResponse<InputStream> response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
             try (InputStream in = response.body()) {
-                if (response.statusCode() != 200) return known;
+                if (response.statusCode() != 200) return kept == null ? known : kept.numbers();
                 byte[] body = in.readNBytes(8 << 20);
                 NetStats.down(body.length);
                 var file = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
@@ -736,8 +758,10 @@ public final class Sender implements AutoCloseable {
                 var list = file.getAsJsonArray("bloecke");
                 if (from < 1 || from + list.size() > Part.OWN_FROM) return known;
                 for (int i = 0; i < list.size(); i++) known.putIfAbsent(list.get(i).getAsJsonArray().get(0).getAsString(), from + i);
+                knownBlocks = new KnownBlocks(address, response.headers().firstValue("ETag").orElse(""), Map.copyOf(known));
             }
         } catch (IOException | RuntimeException e) {
+            if (kept != null) return kept.numbers();
             known.clear();
         }
         return known;

@@ -35,7 +35,7 @@ public final class ImageRenderer {
     /** The PNG format limits the length of one side (the counter is 31 bit). Below that only memory decides. */
     public static final long MAX_SIDE = Integer.MAX_VALUE - 16L;
     /** How far (in blocks) to the north-west the renderer looks for shadow casters, at most. */
-    private static final int MAX_SHADOW_REACH = 48;
+    public static final int MAX_SHADOW_REACH = 48;
     /** Space (bytes) for the two row buffers together; large images are drawn in narrow bands. */
     static volatile long bufferBytes = 48L << 20;
     /** Memory of one full tile in the renderer (palette ids, heights, tints) plus the height field. */

@@ -4,15 +4,18 @@ import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
+import java.util.zip.ZipException;
 
 /**
  * A map tile of 512 × 512 blocks. Each column (x, z) holds up to three layers from top to bottom: see-through things on top
@@ -32,8 +35,54 @@ public final class Region {
     public final int[][] tint = new int[LAYERS][CELLS];
     /** Counter that increases on every change (the map view reloads its images when it changes). */
     public volatile int version;
-    /** {@code true} while there are changes that have not been written to disk yet. */
-    public volatile boolean dirty;
+    /** The {@link #version} that is on disk; it only moves on once the file is completely written. */
+    private volatile int savedVersion;
+
+    /** Seite eines Zählfelds in Blöcken: so fein weiß die Karte, wo sich etwas geändert hat. */
+    static final int FIELD = 32;
+    private static final int FIELDS = SIZE / FIELD;
+    /** Zählt jede Änderung an irgendeiner Kachel: steht er still, muss die Karte nichts nachsehen. */
+    private static final AtomicLong CHANGES = new AtomicLong();
+
+    /**
+     * Die Änderungszähler einer Kachel je {@link #FIELD} × {@link #FIELD} Blöcke. Sie gehören der Kachel im {@link MapStore},
+     * nicht diesem Objekt: Wird die Kachel aus dem Speicher verdrängt und neu gelesen, zählen sie weiter.
+     */
+    static final class Track {
+        private final int[] fields = new int[FIELDS * FIELDS];
+        private volatile int total;
+
+        private void hit(int i) {
+            fields[(i >> 14) * FIELDS + ((i & (SIZE - 1)) >> 5)]++;
+            total++;
+        }
+
+        /** Der ganze Inhalt kann ein anderer sein. */
+        void replaced() {
+            for (int i = 0; i < fields.length; i++) fields[i]++;
+            total++;
+            CHANGES.incrementAndGet();
+        }
+
+        /** Summe der Felder von/bis (Blöcke innerhalb der Kachel, einschließlich). */
+        long sum(int x0, int z0, int x1, int z1) {
+            long sum = total; // zuerst: damit ist alles zu sehen, was davor gezählt wurde
+            if (x0 == 0 && z0 == 0 && x1 == SIZE - 1 && z1 == SIZE - 1) return sum;
+            sum = 0;
+            for (int z = z0 / FIELD; z <= z1 / FIELD; z++) for (int x = x0 / FIELD; x <= x1 / FIELD; x++) sum += fields[z * FIELDS + x];
+            return sum;
+        }
+    }
+
+    volatile Track track;
+
+    /** Zählt jede Änderung an irgendeiner Kachel. */
+    public static long changes() { return CHANGES.get(); }
+
+    /** The file is there but does not hold this tile; reading it again would not help. */
+    public static final class Damaged extends IOException {
+        Damaged(String message, Throwable cause) { super(message, cause); }
+    }
 
     public Region(int rx, int rz) {
         this.rx = rx;
@@ -77,21 +126,28 @@ public final class Region {
             }
         }
         if (changed) {
-            dirty = true;
             version++;
+            Track counted = track;
+            if (counted != null) counted.hit(i);
+            CHANGES.incrementAndGet();
         }
         return changed;
     }
 
+    /** {@code true} while there are changes that are not completely written to disk yet. */
+    public boolean dirty() { return version != savedVersion; }
+
+    /** Writes the tile if something changed since; waits for a write that is already running. */
+    public synchronized void save(Path target) throws IOException {
+        if (dirty()) write(target);
+    }
+
     public synchronized void write(Path target) throws IOException {
-        // Reset first: changes made while writing set the flag again and are not lost.
-        dirty = false;
-        try {
-            writeFile(target);
-        } catch (IOException | RuntimeException e) {
-            dirty = true;
-            throw e;
-        }
+        // Der Stand vor dem Schreiben: Was währenddessen dazukommt, gilt weiter als ungesichert. Und bis die Datei ganz da ist,
+        // bleibt die Kachel geändert: Sonst verdrängt sie jemand und liest die alte Datei, oder das Spiel endet mitten darin.
+        int written = version;
+        writeFile(target);
+        savedVersion = written;
     }
 
     private void writeFile(Path target) throws IOException {
@@ -138,15 +194,17 @@ public final class Region {
         Inflater inflater = new Inflater();
         try (DataInputStream in = new DataInputStream(new BufferedInputStream(
                 new InflaterInputStream(Files.newInputStream(source), inflater, 1 << 16), 1 << 16))) {
-            if (in.readInt() != MAGIC) throw new IOException("Not a map file: " + source);
+            if (in.readInt() != MAGIC) throw new Damaged("Not a map file: " + source, null);
             int x = in.readInt();
             int z = in.readInt();
-            if (x != rx || z != rz) throw new IOException("Wrong tile in " + source);
+            if (x != rx || z != rz) throw new Damaged("Wrong tile in " + source, null);
             Region r = new Region(rx, rz);
             for (int l = 0; l < LAYERS; l++) readShorts(in, r.paletteId[l]);
             for (int l = 0; l < LAYERS; l++) readShorts(in, r.height[l]);
             for (int l = 0; l < LAYERS; l++) readInts(in, r.tint[l]);
             return r;
+        } catch (EOFException | ZipException e) {
+            throw new Damaged("Cut off or damaged: " + source, e);
         } finally {
             inflater.end();
         }

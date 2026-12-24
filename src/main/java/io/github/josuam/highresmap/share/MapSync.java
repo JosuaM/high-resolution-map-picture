@@ -46,6 +46,7 @@ final class MapSync {
     /** How many columns the background lane holds at most: the rest waits packed. */
     private static final int HAND_OVER = 4000;
     private static final long DELIVERY_CHECK_MS = 1000;
+    private static final int ON_THE_WAY_SECONDS = 15;
     private static final int[][] AROUND = around();
     /** How many entries of AROUND lie within each radius. */
     private static final int[] WITHIN = within();
@@ -164,6 +165,12 @@ final class MapSync {
             askedDimension = null;
             stock.values().forEach(Reconciler::reconnect);
             trouble = sender.refused() + outbox.lost();
+        }
+        // No more on their way than can go out within half the time the map server keeps them for us.
+        int room = outbox.backgroundPerSecond() * ON_THE_WAY_SECONDS / Look.COLUMNS;
+        for (Reconciler chunks : stock.values()) {
+            chunks.room(room);
+            chunks.ages(sender.aging());
         }
         handOver(outbox, time);
         if (time >= deliveryCheckAt) {
@@ -301,8 +308,7 @@ final class MapSync {
                     counted++;
                     boolean leaves = state.is(BlockTags.LEAVES);
                     // Leaves keep a distance to their tree that changes without anything looking different.
-                    int what = leaves ? state.getBlock().toString().hashCode() : stateHashes.computeIfAbsent(state, s -> s.toString().hashCode() ^ (BlockLooks.shownSince071(s) ? SHOWN_SINCE_071 : 0)
-                            ^ (s != s.getBlock().defaultBlockState() ? SHOWN_SINCE_072 : 0));
+                    int what = leaves ? state.getBlock().toString().hashCode() : stateHashes.computeIfAbsent(state, MapSync::hash);
                     hash = (hash ^ ((long) what << 32 | y & 0xFFFFFFFFL)) * 0x100000001b3L;
                     if (leaves || state.canOcclude()) break;
                 }
@@ -310,6 +316,16 @@ final class MapSync {
             }
         }
         return String.format("%016x", hash == 0 ? 1 : hash);
+    }
+
+    /**
+     * A state that looks just like the usual one counts as the usual one: the age of cactus and sugar cane, for example, keeps
+     * changing without anything to see, and every visit would send the whole chunk again.
+     */
+    private static int hash(BlockState state) {
+        BlockState shown = ChangeWatcher.looksUsual(state) ? state.getBlock().defaultBlockState() : state;
+        return shown.toString().hashCode() ^ (BlockLooks.shownSince071(shown) ? SHOWN_SINCE_071 : 0)
+                ^ (shown != shown.getBlock().defaultBlockState() ? SHOWN_SINCE_072 : 0);
     }
 
     /** All chunk offsets within the largest radius, nearest ring first. */

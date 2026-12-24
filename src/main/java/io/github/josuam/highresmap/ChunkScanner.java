@@ -71,6 +71,9 @@ final class ChunkScanner {
     /** Chunks, deren Kachel gerade im Hintergrund gelesen wird; sobald sie im Speicher ist, geht es weiter. */
     private final Map<Long, ChunkPos> waitingForRegion = new HashMap<>();
     private final Set<String> loadingRegions = ConcurrentHashMap.newKeySet();
+    /** Kacheln, die gerade nicht zu lesen waren, und wann es wieder versucht wird ({@link System#nanoTime}). */
+    private final Map<String, Long> unreadable = new ConcurrentHashMap<>();
+    private static final long READ_AGAIN_AFTER = 5_000_000_000L;
     /** Der Chunk, dessen genaues Lesen über mehrere Ticks verteilt ist; höchstens einer, damit nichts doppelt läuft. */
     private ScanWork active;
     private int ticks;
@@ -161,6 +164,7 @@ final class ChunkScanner {
                 }
             }
         }
+        boolean nothingReady = false; // die Wartenden je Tick nur einmal vergeblich durchsehen
         while (System.nanoTime() < end) {
             if (active != null) {
                 try {
@@ -171,7 +175,7 @@ final class ChunkScanner {
                 if (active != null) break;
                 continue;
             }
-            if (!waitingForRegion.isEmpty()) {
+            if (!nothingReady && !waitingForRegion.isEmpty()) {
                 ChunkPos ready = null;
                 var waiting = waitingForRegion.entrySet().iterator();
                 while (waiting.hasNext()) {
@@ -187,6 +191,7 @@ final class ChunkScanner {
                     safeRead(mc, level, ready, false);
                     continue;
                 }
+                nothingReady = true;
             }
             if (!queue.isEmpty()) {
                 ChunkPos p = queue.poll();
@@ -370,11 +375,15 @@ final class ChunkScanner {
     /** Liest eine Kachel einmal auf dem langsamen Thread; danach fragt der Spielthread nur noch den Speicherzwischenlager. */
     private void preloadRegion(String layer, int rx, int rz) {
         String key = layer + "/" + rx + "/" + rz;
+        Long failedAt = unreadable.get(key);
+        if (failedAt != null && System.nanoTime() - failedAt < READ_AGAIN_AFTER) return;
         if (!loadingRegions.add(key)) return;
         REGION_LOADS.submit(() -> {
             try {
                 store.region(layer, rx, rz, true);
+                unreadable.remove(key);
             } catch (RuntimeException e) {
+                if (unreadable.put(key, System.nanoTime()) != null) return; // schon gemeldet
                 HighResMapClient.LOG.warn("Could not read map tile {} {}", layer, rx + "/" + rz, e);
             } finally {
                 loadingRegions.remove(key);
@@ -389,11 +398,13 @@ final class ChunkScanner {
         if (cut != null) fingerprint = fingerprint * 31 + cut[0] * 1000L + cut[1];
         for (int lz = 0; lz < 16; lz++) {
             for (int lx = 0; lx < 16; lx++) {
-                int start = Math.min(upperLimit, Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz)));
-                int top = Math.max(minY, start - 1);
+                int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz); // der oberste Block selbst
+                int start = Math.min(upperLimit, Math.min(maxY, surface));
+                int top = Math.max(minY, start);
                 pos.set(p.x() * 16 + lx, top, p.z() * 16 + lz);
                 BlockState first = chunk.getBlockState(pos);
-                if (cut != null) {
+                if (cut != null || upperLimit < surface) {
+                    // Unter einer Decke oder in einem Ausschnitt liegt dort meist Luft: es zählt der Block, der zu sehen ist.
                     top = firstNonAir(chunk, pos, top, minY);
                     pos.setY(top);
                     first = chunk.getBlockState(pos);
@@ -438,6 +449,7 @@ final class ChunkScanner {
             active = null; // the next load starts the chunk afresh
             return;
         }
+        if (dropped(work)) return;
         while (work.layer < work.regions.length && System.nanoTime() < end) {
             if (!work.scanLayer[work.layer]) {
                 work.layer++;
@@ -453,7 +465,23 @@ final class ChunkScanner {
         long piece = System.nanoTime() - pieceStart;
         work.nanos += piece;
         work.worstPiece = Math.max(work.worstPiece, ticks == work.startedTick ? work.nanos : piece);
-        if (work.layer >= work.regions.length) finishScan(work);
+        if (work.layer >= work.regions.length && !dropped(work)) finishScan(work);
+    }
+
+    /**
+     * Zwischen zwei Ticks kann eine Kachel aus dem Speicher verdrängt worden sein: Was jetzt noch hineingeschrieben würde, käme nie
+     * auf die Platte. Dann beginnt der Chunk von vorn, sobald seine Kacheln wieder da sind.
+     */
+    private boolean dropped(ScanWork work) {
+        int rx = Math.floorDiv(work.pos.x(), 32), rz = Math.floorDiv(work.pos.z(), 32);
+        for (int n = 0; n < work.regions.length; n++) {
+            if (store.cachedRegion(layers.get(n), rx, rz) == work.regions[n]) continue;
+            active = null;
+            state.remove(work.pos.pack());
+            waitingForRegion.put(work.pos.pack(), work.pos);
+            return true;
+        }
+        return false;
     }
 
     private void finishScan(ScanWork work) {
@@ -474,7 +502,7 @@ final class ChunkScanner {
         int lx = work.column & 15, lz = work.column >> 4;
         int wx = work.pos.x() * 16 + lx, wz = work.pos.z() * 16 + lz;
         int idx = Region.index(wx, wz);
-        // WORLD_SURFACE ist die erste freie Höhe über dem obersten Block.
+        // getHeight nennt den obersten Block selbst, nicht die freie Stelle darüber.
         int start = Math.min(work.upperLimits[work.layer], chunk.getHeight(Heightmap.Types.WORLD_SURFACE, lx, lz));
         int minY = work.minLimits[work.layer];
         Region region = work.regions[work.layer];

@@ -65,6 +65,8 @@ public final class SharedMap {
     /** Files fetched at the same time, like a browser does. */
     private static final int MOST_AT_ONCE = 8;
     /** How many map tiles were filled so far: the map screen looks for new ones when this grows. */
+    /** So lange baut ein Schritt höchstens weitere Kacheln. */
+    private static final long STEP_NANOS = 200_000_000L;
     private static volatile int builds;
     private static final long INDEX_MS = 10 * 60_000, IDLE_MS = 10_000, PING_MS = 50_000, FAILED_MS = 30_000;
     private static final int LAUB = 0x59AE30;
@@ -186,16 +188,23 @@ public final class SharedMap {
         String[] sources = line == null || store == null ? null : sources(about);
         Session s = session;
         if (sources == null) {
-            if (s != null) { session = null; MapStore.sharedTag = ""; submit(s::end); }
+            if (s != null) { session = null; showTag(""); submit(s::end); }
             return;
         }
         if (s == null || s.store != store || !s.map.equals(line) || !s.basis.equals(sources[0]) || !s.blockList.equals(sources[1]) || !s.prefix.equals(sources[2])) {
             if (s != null) submit(s::end);
             problem = null;
             session = new Session(store, line, sources[0], sources[1], sources[2]);
-            MapStore.sharedTag = tag(line, sources[2]);
+            showTag(tag(line, sources[2]));
             worker();
         }
+    }
+
+    /** Eine andere Karte oder Welt liegt in anderen Ordnern: Die Bilder der vorigen dürfen nicht stehen bleiben. */
+    private static void showTag(String tag) {
+        if (tag.equals(MapStore.sharedTag)) return;
+        MapStore.sharedTag = tag;
+        MapTextures.discardAll();
     }
 
     /**
@@ -419,6 +428,9 @@ public final class SharedMap {
                 triedAt = System.currentTimeMillis();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } catch (java.io.UncheckedIOException e) {
+                HighResMapClient.LOG.warn("Shared map: could not read a tile: {}", e.getMessage()); // gleich noch einmal
+                triedAt = System.currentTimeMillis();
             } catch (RuntimeException e) {
                 HighResMapClient.LOG.error("Shared map stopped", e);
                 problem = "high_resolution_map_picture.shared.unreachable";
@@ -461,10 +473,15 @@ public final class SharedMap {
             double cx = (v.fromX + v.toX) / 2.0, cz = (v.fromZ + v.toZ) / 2.0;
             wanted.sort(Comparator.comparingDouble(r -> Math.hypot(r[0] - cx, r[1] - cz)));
             for (int[] r : wanted) ensureOverview(dimension, r[0], r[1]);
+            // Mehrere je Schritt, aber nur kurz: was inzwischen ankommt, wartet nicht lange.
+            boolean built = false;
+            long begin = System.nanoTime();
             for (int[] r : wanted) {
-                if (build(v.layer, dimension, r[0], r[1])) return; // one per step, so what arrives meanwhile is not held up
+                if (!build(v.layer, dimension, r[0], r[1])) continue;
+                built = true;
+                if (session != this || System.nanoTime() - begin > STEP_NANOS) return;
             }
-            save();
+            if (!built) save();
         }
 
         /** Fetches what every tile needs: the list of base tiles and the two atlases. */
@@ -609,7 +626,6 @@ public final class SharedMap {
                 return false;
             }
             // All files of the tile are asked for at once; it is built when the last one has arrived.
-            byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][], hiddenFiles = new byte[4][];
             Path[] baseAt = new Path[4], builtAt = new Path[4], hiddenAt = new Path[4];
             boolean complete = true;
             for (int i = 0; i < 4; i++) {
@@ -619,26 +635,30 @@ public final class SharedMap {
                 int secret = members ? hidden.version(dimension, tx, tz) : 0;
                 if (secret > 0) {
                     hiddenAt[i] = kept("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret);
-                    hiddenFiles[i] = cached("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret,
+                    complete &= present("hidden/" + dimension + "/" + tx + "_" + tz, hidden.epoch + "-" + secret,
                             map.worlds().resolve("geschuetzt/kachel/" + dimension + "/" + tx + "_" + tz + "/" + hidden.epoch + "-" + secret).toString(), true, member.token());
-                    complete &= hiddenFiles[i] != null;
                 }
                 if (!base.isEmpty()) {
                     baseAt[i] = kept("base/" + dimension + "/" + tx + "_" + tz, base);
-                    baseFiles[i] = cached("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false, null);
-                    complete &= baseFiles[i] != null;
+                    complete &= present("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false, null);
                 }
                 if (version > 0) {
                     builtAt[i] = kept("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version);
-                    builtFiles[i] = cached("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version,
+                    complete &= present("built/" + dimension + "/" + tx + "_" + tz, open.epoch + "-" + version,
                             map.worlds().resolve("kachel/" + dimension + "/" + tx + "_" + tz + "/" + open.epoch + "-" + version).toString(), true,
                             // Eine Karte nur für Angemeldete gibt ohne Ausweis nichts her. Er geht nur an den eigenen
                             // Kartenserver (map.worlds(), ohne Weiterleitungen), eine offene Karte liest ihn nicht.
                             member == null ? null : member.token());
-                    complete &= builtFiles[i] != null;
                 }
             }
             if (!complete) return false;
+            // Erst jetzt lesen: vorher las jeder Schritt alle schon vorhandenen Dateien erneut, nur um auf die letzte zu warten.
+            byte[][] baseFiles = new byte[4][], builtFiles = new byte[4][], hiddenFiles = new byte[4][];
+            for (int i = 0; i < 4; i++) {
+                if (baseAt[i] != null) baseFiles[i] = Files.readAllBytes(baseAt[i]);
+                if (builtAt[i] != null) builtFiles[i] = Files.readAllBytes(builtAt[i]);
+                if (hiddenAt[i] != null) hiddenFiles[i] = Files.readAllBytes(hiddenAt[i]);
+            }
 
             SharedFormat.Tile[] tiles = new SharedFormat.Tile[4];
             for (int i = 0; i < 4; i++) {
@@ -682,7 +702,6 @@ public final class SharedMap {
                 for (SharedFormat.Part part : each.parts.values()) lay(part, dimension, rx, rz, region);
             }
             store.keep(shared, region);
-            MapTextures.changed(rx, rz);
             builds++;
             done.setProperty(key, now.toString());
             doneChanged = true;
@@ -786,7 +805,9 @@ public final class SharedMap {
             tile.setRGB(0, 0, cell, cell, pixels, 0, cell);
             ByteArrayOutputStream png = new ByteArrayOutputStream();
             ImageIO.write(tile, "png", png);
-            write(file, png.toByteArray());
+            // Nur, wenn sich das Bild geändert hat: die Rechenfäden lesen diese Dateien gleichzeitig.
+            byte[] picture = png.toByteArray();
+            if (!Files.isRegularFile(file) || !java.util.Arrays.equals(Files.readAllBytes(file), picture)) write(file, picture);
             int average = Textures.averageColor(pixels);
             if ((flags & 4) != 0) {
                 int r = average >> 16 & 255, g = average >> 8 & 255, b = average & 255;
@@ -978,10 +999,8 @@ public final class SharedMap {
             }
             for (Object[] t : touched.values()) {
                 Region region = store.region((String) t[0], (Integer) t[2], (Integer) t[3], false);
-                if (region != null) {
-                    lay(part, (String) t[1], (Integer) t[2], (Integer) t[3], region);
-                    MapTextures.changed((Integer) t[2], (Integer) t[3]);
-                } else done.remove(t[0] + "." + t[2] + "." + t[3]); // there was nothing there yet: build it now
+                if (region != null) lay(part, (String) t[1], (Integer) t[2], (Integer) t[3], region);
+                else done.remove(t[0] + "." + t[2] + "." + t[3]); // there was nothing there yet: build it now
             }
         }
 
@@ -992,10 +1011,17 @@ public final class SharedMap {
             return http;
         }
 
+        /** Der Tag, an dem die erlaubte Zahl der Anfragen erreicht ist. */
+        private String usedUp;
+
         /** Counts a request of today; {@code false} once the limit of the day is reached. */
         private boolean count() throws IOException {
             Path file = HighResMapClient.dataRoot().resolve("shared-cache").resolve("today.txt");
             String today = LocalDate.now().toString();
+            if (today.equals(usedUp)) { // schon festgestellt: nicht für jede Kachel erneut nachlesen
+                problem = "high_resolution_map_picture.shared.limit";
+                return false;
+            }
             int used = 0;
             try {
                 String[] line = Files.readString(file).trim().split(" ");
@@ -1004,6 +1030,7 @@ public final class SharedMap {
                 // First request today.
             }
             if (used >= DAILY_REQUESTS) {
+                usedUp = today;
                 problem = "high_resolution_map_picture.shared.limit";
                 return false;
             }
@@ -1028,19 +1055,19 @@ public final class SharedMap {
 
         /**
          * A file with a version: from disk if this version is there. Otherwise it is asked for without waiting (several at
-         * once) and {@code null} until {@link #collect} has put it on disk. {@code counted}: a request to the map server.
+         * once) and {@code false} until {@link #collect} has put it on disk. {@code counted}: a request to the map server.
          */
-        private byte[] cached(String name, String version, String address, boolean counted, String key) throws IOException {
+        private boolean present(String name, String version, String address, boolean counted, String key) throws IOException {
             Path file = kept(name, version);
-            if (Files.isRegularFile(file)) return Files.readAllBytes(file);
-            if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return null;
+            if (Files.isRegularFile(file)) return true;
+            if (fetching.containsKey(file) || fetching.size() >= MOST_AT_ONCE) return false;
             Long wait = failed.get(file);
-            if (wait != null && System.currentTimeMillis() < wait) return null;
-            if (counted && !count()) return null;
+            if (wait != null && System.currentTimeMillis() < wait) return false;
+            if (counted && !count()) return false;
             HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(address)).timeout(Duration.ofSeconds(20));
             if (key != null) request.header("Authorization", "Bearer " + key); // never in the address
             fetching.put(file, client().sendAsync(request.build(), HttpResponse.BodyHandlers.ofByteArray()));
-            return null;
+            return false;
         }
 
         /** Where a file with a version is kept. */

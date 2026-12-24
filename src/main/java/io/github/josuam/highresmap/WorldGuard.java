@@ -10,6 +10,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -116,8 +117,10 @@ final class WorldGuard {
 
     /** Compares the chunks around you with the maps this server already has. */
     private static final class Probe {
-        private final Map<String, MapStore> stores = new HashMap<>();
-        private final Map<String, Region> regions = new HashMap<>();
+        /** Die Karten dieses Servers und ihre Kacheln ringsum, nebenbei von der Platte gelesen: der Spieltick wartet nie darauf. */
+        private CompletableFuture<Map<String, MapStore>> opening;
+        private Map<String, MapStore> stores;
+        private final Map<String, CompletableFuture<Region>> regions = new HashMap<>();
         private final Map<String, int[]> scores = new HashMap<>();
         private final Set<Long> looked = new HashSet<>();
         private List<String> maps;
@@ -126,41 +129,74 @@ final class WorldGuard {
         String look(Minecraft mc, ClientLevel level, String print) {
             if (++ticks < FIRST_LOOK || ticks % 10 != 0) return null;
             if (worlds.pinned(print)) return worlds.mapOf(print);
-            try {
-                if (maps == null) {
-                    List<String> found = worlds.maps();
-                    MapStore open = HighResMapClient.store();
-                    for (String name : found) {
-                        // The map that is open may know more than its files: it is asked itself.
-                        stores.put(name, open != null && open.root().getFileName().toString().equals(name) ? open : new MapStore(HighResMapClient.dataRoot().resolve(name), 4));
-                        scores.put(name, new int[2]);
-                    }
-                    maps = found;
+            if (opening == null) {
+                Worlds here = worlds;
+                MapStore open = HighResMapClient.store();
+                opening = CompletableFuture.supplyAsync(() -> open(here, open));
+            }
+            if (!opening.isDone()) return null;
+            if (maps == null) {
+                try {
+                    stores = opening.join();
+                } catch (RuntimeException e) {
+                    HighResMapClient.LOG.warn("Cannot compare with the maps of {}", server, e);
+                    return server;
                 }
-            } catch (IOException e) {
-                HighResMapClient.LOG.warn("Cannot compare with the maps of {}", server, e);
-                return server;
+                maps = List.copyOf(stores.keySet());
+                for (String name : maps) scores.put(name, new int[2]);
             }
             String dim = level.dimension().identifier().toString();
             String layer = level.dimensionType().hasCeiling() ? HighResMapClient.netherLayer(dim) : MapStore.folderName(dim);
             ChunkPos here = mc.player.chunkPosition();
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            boolean reading = false;
             for (int cz = here.z() - 4; cz <= here.z() + 4; cz++) {
                 for (int cx = here.x() - 4; cx <= here.x() + 4; cx++) {
-                    if (!(level.getChunk(cx, cz, ChunkStatus.FULL, false) instanceof LevelChunk chunk) || !looked.add(new ChunkPos(cx, cz).pack())) continue;
+                    if (!(level.getChunk(cx, cz, ChunkStatus.FULL, false) instanceof LevelChunk chunk) || looked.contains(new ChunkPos(cx, cz).pack())) continue;
+                    if (!loaded(layer, cx, cz)) {
+                        reading = true;
+                        continue;
+                    }
+                    looked.add(new ChunkPos(cx, cz).pack());
                     for (String name : maps) compare(chunk, name, layer, cx, cz, pos);
                 }
             }
+            if (reading && ticks < 2 * UNKNOWN_WORLD) return null; // erst entscheiden, wenn verglichen ist
             List<Worlds.Score> result = maps.stream().map(name -> new Worlds.Score(name, scores.get(name)[0], scores.get(name)[1])).toList();
             return worlds.decide(print, result, ticks >= (worlds.mapOf(print) != null ? KNOWN_WORLD : UNKNOWN_WORLD));
+        }
+
+        /** Off the game thread. */
+        private static Map<String, MapStore> open(Worlds here, MapStore open) {
+            try {
+                Map<String, MapStore> result = new java.util.LinkedHashMap<>();
+                for (String name : here.maps()) {
+                    // The map that is open may know more than its files: it is asked itself.
+                    result.put(name, open != null && open.root().getFileName().toString().equals(name) ? open : new MapStore(HighResMapClient.dataRoot().resolve(name), 4));
+                }
+                return result;
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+
+        private static String key(String name, String layer, int rx, int rz) { return name + "/" + layer + "/" + rx + "/" + rz; }
+
+        /** Ob die Kacheln aller Karten für diesen Chunk gelesen sind; fehlende werden nebenbei geholt. */
+        private boolean loaded(String layer, int cx, int cz) {
+            int rx = Math.floorDiv(cx, 32), rz = Math.floorDiv(cz, 32);
+            boolean all = true;
+            for (String name : maps) {
+                MapStore store = stores.get(name);
+                all &= regions.computeIfAbsent(key(name, layer, rx, rz), k -> CompletableFuture.supplyAsync(() -> store.readRegion(layer, rx, rz))).isDone();
+            }
+            return all;
         }
 
         private void compare(LevelChunk chunk, String name, String layer, int cx, int cz, BlockPos.MutableBlockPos pos) {
             MapStore store = stores.get(name);
             int rx = Math.floorDiv(cx, 32), rz = Math.floorDiv(cz, 32);
-            String key = name + "/" + layer + "/" + rx + "/" + rz;
-            if (!regions.containsKey(key)) regions.put(key, store.readRegion(layer, rx, rz));
-            Region region = regions.get(key);
+            Region region = regions.get(key(name, layer, rx, rz)).exceptionally(e -> null).join();
             if (region == null) return;
             int[] score = scores.get(name);
             int ground = Region.LAYERS - 1;

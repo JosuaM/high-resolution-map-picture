@@ -9,6 +9,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.function.Supplier;
 
 /**
@@ -25,6 +26,10 @@ public final class Reconciler {
     public static final long STABLE_MS = 3000;
     static final long ASK_EVERY_MS = 1200, ANSWER_MS = 30_000, BUSY_MS = 5000, TAKEN_MS = 30_000;
     static final int BATCH = 100;
+    /** With nothing to ask about, the chunks are gone through again only after this long. */
+    static final long LOOK_AGAIN_MS = 250;
+    /** So few chunks are asked about at least, once there is room. */
+    static final int SMALL_BATCH = 16;
     /** How many chunks are remembered at most (about a kilobyte each); beyond that the oldest unloaded ones are given up. */
     static final int LIMIT = 30_000;
     /** A picture older than this is not sent any more: the place has likely changed since. */
@@ -60,6 +65,26 @@ public final class Reconciler {
     private final Map<Long, String> upload = new LinkedHashMap<>();
     private String dimension = "";
     private long askedAt, nextAt;
+    /**
+     * So many chunks may be on their way at once. The map server keeps a chunk for the one it asked for half a minute only:
+     * who takes more than can be sent in that time makes others send the same, and what is near now waits behind what was
+     * flown past long ago.
+     */
+    private int room = Integer.MAX_VALUE;
+    /** How many of the chunks asked about last were missing on the map (0 to 1). */
+    private double missing = 1;
+    /** Whether the map server wants to know how old the picture of a chunk is. */
+    private boolean ages;
+
+    /** How many chunks may be on their way at once. */
+    public void room(int chunks) {
+        room = Math.max(SMALL_BATCH, chunks);
+    }
+
+    /** Whether the map server takes the age of a picture along with the question ({@code abgleichAlter} in its welcome). */
+    public void ages(boolean on) {
+        ages = on;
+    }
 
     public static long key(int cx, int cz) {
         return (long) cx << 32 | cz & 0xFFFFFFFFL;
@@ -223,30 +248,48 @@ public final class Reconciler {
         }
     }
 
+    private record Due(long key, long distance) {}
+
     /** The next question for the map server, or {@code null} if there is nothing to ask right now. The chunks nearest to (cx, cz) come first. */
     public String ask(String dimension, long now, int cx, int cz) {
         if (!asked.isEmpty() && now - askedAt > ANSWER_MS) asked.clear();
         if (!asked.isEmpty() || now < nextAt) return null;
-        List<Long> due = new ArrayList<>();
+        int free = room - upload.size();
+        if (free < Math.min(SMALL_BATCH, room)) return null;
+        // Where most of it is on the map already, more can be asked about at once.
+        int batch = Math.max(SMALL_BATCH, (int) Math.min(BATCH, free / Math.max(0.1, missing)));
+        // The farthest of the chosen ones on top. Not all of them are sorted: there can be tens of thousands.
+        PriorityQueue<Due> due = new PriorityQueue<>(Comparator.comparingLong(Due::distance).reversed());
         for (var it = chunks.entrySet().iterator(); it.hasNext();) {
             var entry = it.next();
             Chunk chunk = entry.getValue();
-            if (upload.containsKey(entry.getKey())) continue;
-            if (!chunk.loaded && now - chunk.lookedAt > MAX_AGE_MS) it.remove();
-            else if (chunk.look != null && !chunk.hash.equals(chunk.known) && now - chunk.since >= STABLE_MS && now >= chunk.notBefore) due.add(entry.getKey());
+            if (chunk.look == null || chunk.hash.equals(chunk.known)) continue;
+            long key = entry.getKey();
+            if (upload.containsKey(key)) continue;
+            if (!chunk.loaded && now - chunk.lookedAt > MAX_AGE_MS) {
+                it.remove();
+                continue;
+            }
+            if (now - chunk.since < STABLE_MS || now < chunk.notBefore) continue;
+            long dx = (int) (key >> 32) - cx, dz = (int) key - cz, distance = dx * dx + dz * dz;
+            if (due.size() == batch) {
+                if (distance >= due.peek().distance()) continue;
+                due.poll();
+            }
+            due.add(new Due(key, distance));
         }
-        due.sort(Comparator.comparingLong(key -> {
-            long dx = (int) (key >> 32) - cx, dz = (int) (long) key - cz;
-            return dx * dx + dz * dz;
-        }));
         JsonArray list = new JsonArray();
-        for (long key : due) {
-            Chunk chunk = chunks.get(key);
-            list.add(row(key, chunk.hash, chunk.known));
-            asked.put(key, chunk.hash);
-            if (asked.size() == BATCH) break;
+        for (Due next : due.stream().sorted(Comparator.comparingLong(Due::distance)).toList()) {
+            Chunk chunk = chunks.get(next.key());
+            JsonArray row = row(next.key(), chunk.hash, chunk.known);
+            if (ages) row.add(Math.max(0, (now - chunk.lookedAt) / 1000));
+            list.add(row);
+            asked.put(next.key(), chunk.hash);
         }
-        if (asked.isEmpty()) return null;
+        if (asked.isEmpty()) {
+            nextAt = now + LOOK_AGAIN_MS;
+            return null;
+        }
         this.dimension = dimension;
         askedAt = now;
         return message("pruefen", list);
@@ -256,13 +299,16 @@ public final class Reconciler {
     public List<Long> answer(JsonObject answer, long now) {
         List<Long> send = new ArrayList<>();
         if (asked.isEmpty()) return send;
+        int questions = asked.size();
         nextAt = now + ASK_EVERY_MS;
         if (answer.has("spaeter")) {
             asked.clear();
             nextAt = now + BUSY_MS;
             return send;
         }
-        for (long key : keys(answer, "fehlt")) {
+        List<Long> lacking = keys(answer, "fehlt");
+        missing = Math.min(1, lacking.size() / (double) questions);
+        for (long key : lacking) {
             String hash = asked.remove(key);
             Chunk chunk = chunks.get(key);
             // Looks different meanwhile: asked about again with the new look.

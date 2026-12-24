@@ -1,5 +1,10 @@
 # Änderungen
 
+## 0.38.3
+**Fehlerbehebung**
+
+- Teilen geht von Anfang an etwa fünfmal so schnell: Das Tempo steht jetzt auf „Schnell“. Wer es ruhiger mag, stellt es unter Teilen zurück.
+
 ## 0.38.2
 **Fehlerbehebung**
 

@@ -38,7 +38,7 @@ public final class ShareConfig {
     /** The map picked in the panel; empty: the world decides (auto). */
     public static String mapPick = "";
     /** How fast the surroundings catch up with the map: 0 balanced, 1 fast, 2 maximum ({@link ShareClient#TEMPO}). */
-    public static int tempo;
+    public static int tempo = 1;
     /** The last world of the map you were in, for joining a server straight into the Nether or the End ({@code Worlds#remembered}). */
     public static String lastWorld = "";
     /**
@@ -137,10 +137,13 @@ public final class ShareConfig {
         }
         mapPick = p.getProperty("mapPick", "");
         try {
-            tempo = Integer.parseInt(p.getProperty("tempo", "0"));
+            tempo = Integer.parseInt(p.getProperty("tempo", "1"));
         } catch (NumberFormatException e) {
-            tempo = 0;
+            tempo = 1;
         }
+        // Bis Mod 0.38 war „Ausgewogen“ die Vorgabe und stand bei jedem in der Datei: einmal auf „Schnell“ heben.
+        // Wer danach „Ausgewogen“ wählt, behält es.
+        if (tempo == 0 && !p.containsKey("tempoStand")) tempo = 1;
         tempo = Math.max(0, Math.min(ShareClient.TEMPO.length - 1, tempo));
         lastWorld = p.getProperty("lastWorld", "");
         String remembered = p.getProperty("rights", "");
@@ -167,6 +170,7 @@ public final class ShareConfig {
         p.setProperty("mapsAt", String.valueOf(mapsAt));
         p.setProperty("mapPick", mapPick);
         p.setProperty("tempo", String.valueOf(tempo));
+        p.setProperty("tempoStand", "1");
         p.setProperty("lastWorld", lastWorld);
         p.setProperty("rights", rights);
         p.setProperty("rightsMap", rightsMap);

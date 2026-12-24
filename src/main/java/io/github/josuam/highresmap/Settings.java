@@ -98,6 +98,8 @@ public final class Settings {
     public static volatile boolean messung;
     /** The map screen colours chunks by how long ago you saw them. */
     public static volatile boolean ageView;
+    /** Todespunkte auch im Spiel selbst markieren (an Ort und Stelle). */
+    public static volatile boolean deathsInWorld = true;
     public static final List<Preset> presets = new ArrayList<>();
 
     private Settings() {}
@@ -156,6 +158,7 @@ public final class Settings {
         network = Boolean.parseBoolean(p.getProperty("network"));
         messung = Boolean.parseBoolean(p.getProperty("messung"));
         ageView = Boolean.parseBoolean(p.getProperty("ageView"));
+        deathsInWorld = Boolean.parseBoolean(p.getProperty("deathsInWorld", "true"));
         lighting = Boolean.parseBoolean(p.getProperty("lighting", "true"));
         mini = Boolean.parseBoolean(p.getProperty("mini"));
         autojoin = p.getProperty("autojoin", "").trim();
@@ -220,6 +223,7 @@ public final class Settings {
         p.setProperty("target", target);
         p.setProperty("hud", Boolean.toString(hud));
         p.setProperty("ageView", Boolean.toString(ageView));
+        p.setProperty("deathsInWorld", Boolean.toString(deathsInWorld));
         p.setProperty("lighting", Boolean.toString(lighting));
         p.setProperty("mini", Boolean.toString(mini));
         p.setProperty("autojoin", autojoin);

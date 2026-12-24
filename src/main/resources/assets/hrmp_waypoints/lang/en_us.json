@@ -57,5 +57,9 @@
   "hrmp_waypoints.help": "/map waypoints [set] – get waypoints into Xaero, /map coords [set] – show them",
   "hrmp_waypoints.default_name": "Waypoint",
   "hrmp_waypoints.default_set": "Waypoints",
-  "hrmp_waypoints.error.numbers": "X, Y and Z must be whole numbers."
+  "hrmp_waypoints.error.numbers": "X, Y and Z must be whole numbers.",
+  "hrmp_waypoints.in_world": "Show waypoints in the world",
+  "hrmp_waypoints.in_world_tip": "A mark with name and distance in the world",
+  "hrmp_waypoints.deaths_world": "Show death points in the world",
+  "hrmp_waypoints.active_tip": "Show only this set in the world"
 }

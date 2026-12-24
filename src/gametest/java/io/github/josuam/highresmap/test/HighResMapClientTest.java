@@ -5,6 +5,7 @@ import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.EnableScreen;
 import io.github.josuam.highresmap.XaeroTables;
 import io.github.josuam.highresmap.MapScreen;
+import io.github.josuam.highresmap.biome.Biomes;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SharedMap;
 import io.github.josuam.highresmap.KeyMemory;
@@ -27,6 +28,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
         if (System.getProperty("hrmp.mapOnly") != null || System.getProperty("hrmp.e2e") != null) return;
         if (System.getProperty("hrmp.optik") != null) {
             OptikScene.run(ctx);
+            return;
+        }
+        if (System.getProperty("hrmp.bedienung") != null) {
+            BedienungScene.run(ctx);
             return;
         }
         if (System.getProperty("hrmp.funktionen") != null) {
@@ -134,6 +139,24 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.runOnClient(mc -> MapScreen.lookAt(pos[0], pos[1], 8));
             ctx.waitTicks(50);
             ctx.takeScreenshot("map-detail");
+
+            // Biome: Grenzen und Namen eingeschaltet. Die Testwelt ist flach, darum dazu ein Stück Wüste neben dem Spieler.
+            ctx.runOnClient(mc -> {
+                Settings.setOption("biome_names", "on");
+                Settings.setOption("biome_borders", "on");
+                String[] desert = new String[16];
+                java.util.Arrays.fill(desert, "minecraft:desert");
+                for (int cx = 1; cx < 6; cx++) for (int cz = -3; cz < 3; cz++) Biomes.record("overworld", (pos[0] >> 4) + cx, (pos[1] >> 4) + cz, desert);
+                MapScreen.lookAt(pos[0], pos[1], 2);
+            });
+            ctx.waitTicks(40);
+            ctx.takeScreenshot("map-biomes");
+            ctx.runOnClient(mc -> {
+                if (Biomes.find("overworld", "minecraft:desert"::equals, pos[0], pos[1], 3).isEmpty()) throw new AssertionError("Biomsuche findet die Wüste nicht");
+                Settings.setOption("biome_names", null);
+                Settings.setOption("biome_borders", null);
+                MapScreen.lookAt(pos[0], pos[1], 8);
+            });
             // Ein schneller Sprung aus einer frisch geöffneten Detailansicht: nicht mehr sichtbare Stücke müssen
             // gestrichen werden statt erst zu Ende gerechnet zu werden. Der Sprung ist weit genug für disjunkte Stücke.
             long cancelledBefore = ctx.computeOnClient(mc -> io.github.josuam.highresmap.Messung.bericht().get("auftraege_gestrichen").getAsLong());
@@ -311,6 +334,8 @@ public class HighResMapClientTest implements FabricClientGameTest {
         checkRobustness(ctx);
         GeruestScene.run(ctx);
         MeldungScene.run(ctx);
+        MinimapScene.run(ctx);
+        StatsScene.run(ctx);
     }
 
     /** Fälle, die einmal schiefgingen, in einer eigenen Welt. */
@@ -671,9 +696,10 @@ public class HighResMapClientTest implements FabricClientGameTest {
         int width = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int height = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
         ctx.takeScreenshot("click-0-fullscreen");
-        // The picture icon at the top right opens and closes its window; the gear opens the settings.
-        double[][] spots = {{width - 64, 16}, {width - 64, 16}, {width - 40, 16}};
-        String[] sections = {"picture", "none", "settings"};
+        // Unten rechts der kleine Knopf: er zeigt Teilen, Einstellungen, Hilfe und Galerie; die Einstellungen öffnen und schließen.
+        double cx = width - 16, cy = height - 16;
+        double[][] spots = {{cx, cy}, {cx - 48, cy}, {cx, cy}, {cx - 48, cy}};
+        String[] sections = {"none", "settings", "settings", "none"};
         for (int i = 0; i < spots.length; i++) {
             ctx.getInput().setCursorPos(spots[i][0] * scale, spots[i][1] * scale);
             ctx.waitTicks(2);
@@ -681,7 +707,7 @@ public class HighResMapClientTest implements FabricClientGameTest {
             ctx.waitTicks(5);
             ctx.takeScreenshot("click-" + (i + 1));
             String shown = ctx.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).section());
-            if (!sections[i].equals(shown)) throw new AssertionError("Left click " + (i + 1) + " in the icon bar: " + shown + " instead of " + sections[i]);
+            if (!sections[i].equals(shown)) throw new AssertionError("Left click " + (i + 1) + " in the corner: " + shown + " instead of " + sections[i]);
         }
         // The layer dropdown is the dark menu at the top left.
         ctx.getInput().setCursorPos(30 * scale, 16 * scale);

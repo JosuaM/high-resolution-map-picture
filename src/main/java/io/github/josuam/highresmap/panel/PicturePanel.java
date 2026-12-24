@@ -18,6 +18,7 @@ import io.github.josuam.highresmap.core.ImageRenderer;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.XaeroUpload;
 import io.github.josuam.highresmap.feature.PanelTab;
 import java.nio.file.Path;
 import java.util.List;
@@ -25,7 +26,10 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
-/** Der Reiter „Bild“: ein Bild rendern und die eigenen Bereiche. */
+/**
+ * Zwei Dinge in einem Fenster: nach „Rausrendern“ aus dem Rechtsklick die Einstellungen des Bildes (mit Beispielen zur
+ * Dauer), aus den Einstellungen nur die eigenen Bereiche.
+ */
 public final class PicturePanel extends PanelTab {
     private static final int WHITE = GuiStyle.WHITE, MUTED = GuiStyle.MUTED, BAD = GuiStyle.BAD;
 
@@ -36,6 +40,17 @@ public final class PicturePanel extends PanelTab {
     private Component problem;
     /** Looking this up reads folders, so not on every rebuild: Xaero's maps once per visit. */
     private List<XaeroImport.XaeroMap> xaeroMaps;
+
+    /** Gemessen auf einem Mac (M-Reihe): Bildpunkte je Sekunde, bis du selbst einmal gerendert hast. */
+    private static final double MEASURED_RATE = 50_000_000;
+    /** Seiten der Beispiele, in Blöcken. */
+    private static final int[] EXAMPLES = {100, 500, 1000, 5000};
+    private static boolean renderAsked;
+
+    /** Beim nächsten Aufbau stehen die Einstellungen des Bildes da. */
+    public static void askRender() { renderAsked = true; }
+
+    public static void askAreas() { renderAsked = false; }
 
     public PicturePanel() {
         super("picture", "high_resolution_map_picture.panel.picture", "image");
@@ -58,6 +73,47 @@ public final class PicturePanel extends PanelTab {
     @Override
     public void build(SidePanel panel) {
         this.panel = panel;
+        if (renderAsked && (Settings.selection != null || HighResMapClient.rendering)) renderSettings();
+        else panel.note(SidePanel.text("high_resolution_map_picture.panel.screen().hint"));
+        panel.actionIcon("visible", "visible", "high_resolution_map_picture.button.visible_area", panel.screen()::selectVisibleArea, 0, 4);
+        panel.actionIcon("clear", "clear", "high_resolution_map_picture.button.clear", () -> { Settings.selection = null; Settings.save(); }, 1, 4);
+        panel.actionIcon("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(panel.screen())), 2, 4);
+        panel.actionIcon("folder", "folder", "high_resolution_map_picture.button.folder", HighResMapClient::openExportFolder, 3, 4);
+        panel.gap(ROW + GAP + 4);
+        panel.divider();
+        panel.heading("high_resolution_map_picture.panel.areas");
+        areas();
+    }
+
+    /** Wie lange das Rendern etwa dauert, für die gewählte Auflösung. */
+    private void durations() {
+        panel.heading("high_resolution_map_picture.panel.duration");
+        for (int side : EXAMPLES) {
+            ImageRenderer.Request r = new ImageRenderer.Request(0, 0, side - 1, side - 1, Settings.pixelsPerBlock, Settings.shadowStrength,
+                    Settings.shadowLength, Settings.lightingOn());
+            String time = ImageRenderer.check(r) != null ? SidePanel.text("high_resolution_map_picture.panel.duration_too_large")
+                    : "≈ " + time(r.pixelWidth() * (double) r.pixelHeight() / rate());
+            panel.note(side + " × " + side + " " + SidePanel.text("high_resolution_map_picture.panel.duration_blocks") + "  " + time, MUTED);
+        }
+    }
+
+    public static double rate() {
+        try {
+            double own = Double.parseDouble(Settings.option("render.rate", "0"));
+            if (own > 0 && Double.isFinite(own)) return own;
+        } catch (NumberFormatException e) {
+            // Unlesbar: der gemessene Wert.
+        }
+        return MEASURED_RATE;
+    }
+
+    private static String time(double seconds) {
+        if (seconds < 90) return Math.max(1, Math.round(seconds)) + " s";
+        if (seconds < 5400) return Math.round(seconds / 60) + " min";
+        return String.format(Locale.ROOT, "%.1f h", seconds / 3600);
+    }
+
+    private void renderSettings() {
         panel.textBox("high_resolution_map_picture.name", Settings.name, 60, text -> { Settings.name = text; Settings.save(); });
         stepper();
         panel.slider("shadow_strength", () -> SidePanel.text("high_resolution_map_picture.settings.shadow_strength", Settings.shadowStrength == 0 ? SidePanel.text("high_resolution_map_picture.settings.off") : Settings.shadowStrength + " %"),
@@ -75,14 +131,8 @@ public final class PicturePanel extends PanelTab {
             else if (Settings.selection != null) HighResMapClient.startRender(panel.screen().request());
         }, null);
         panel.gap(ROW + GAP);
-        panel.actionIcon("visible", "visible", "high_resolution_map_picture.button.visible_area", panel.screen()::selectVisibleArea, 0, 4);
-        panel.actionIcon("clear", "clear", "high_resolution_map_picture.button.clear", () -> { Settings.selection = null; Settings.save(); }, 1, 4);
-        panel.actionIcon("gallery", "gallery", "high_resolution_map_picture.button.gallery", () -> Minecraft.getInstance().setScreenAndShow(new GalleryScreen(panel.screen())), 2, 4);
-        panel.actionIcon("folder", "folder", "high_resolution_map_picture.button.folder", HighResMapClient::openExportFolder, 3, 4);
-        panel.gap(ROW + GAP + 4);
-        panel.divider();
-        panel.heading("high_resolution_map_picture.panel.areas");
-        areas();
+        durations();
+        panel.gap(4);
     }
 
     private String selectionText() {
@@ -129,7 +179,8 @@ public final class PicturePanel extends PanelTab {
             panel.paragraph(() -> words, () -> BAD, Math.max(1, panel.wrap(words, INNER).size()));
         }
         panel.gap(4);
-        panel.button("import", "import", "high_resolution_map_picture.xaero.button", HighResMapClient::startXaeroImport, null);
+        panel.button("import", "import", XaeroUpload.possible() ? "high_resolution_map_picture.xaero.sync" : "high_resolution_map_picture.xaero.button",
+                HighResMapClient::startXaeroImport, null);
         if (xaeroMaps == null) xaeroMaps = HighResMapClient.xaeroMaps();
         List<XaeroImport.XaeroMap> maps = xaeroMaps;
         if (!maps.isEmpty()) {

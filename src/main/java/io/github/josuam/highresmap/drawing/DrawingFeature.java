@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.drawing;
 
+import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.Cached;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -26,8 +27,8 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /**
- * Zeichnen auf der Karte: freie Striche, Linien und Rechtecke in Farben, für alle mit derselben Karte. Die Werkzeuge stehen
- * links unter der Ebenenwahl; ein Strich wächst schon während des Ziehens bei allen ({@link Live}). Löschen: eigene, das Team alle.
+ * Zeichnen auf der Karte (sichtbar nur, wenn die Werkzeuge offen sind oder das Auge an ist): freie Striche, Linien und Rechtecke in Farben, für alle mit derselben Karte. Der Knopf steht in der
+ * Spalte rechts, die Werkzeuge klappen nach links aus; ein Strich wächst schon während des Ziehens bei allen ({@link Live}). Löschen: eigene, das Team alle.
  */
 public final class DrawingFeature implements Feature {
     private enum Tool { NONE, PEN, LINE, RECT, ERASER }
@@ -35,9 +36,9 @@ public final class DrawingFeature implements Feature {
     /** Ein fertiger Strich: Blöcke {x, z}. */
     record Stroke(String id, String form, int color, int width, List<int[]> points, JsonObject object) {}
 
-    private static final String HIDDEN = "drawingHidden";
+    private static final String SHOWN = "drawingShown", COLOR = "drawingColor", TOOL = "drawingTool";
     private static final String[] COLORS = {"#ff5555", "#ffaa00", "#ffff55", "#55ff55", "#55ffff", "#5599ff", "#ff55ff", "#ffffff"};
-    private static final int BUTTON = 20, STEP = 22, LEFT = 6, TOP = 32, WIDTH = 2, MOST_POINTS = 600, REACH = 6;
+    private static final int BUTTON = 20, STEP = 22, WIDTH = 2, MOST_POINTS = 600, REACH = 6;
 
     /** So oft geht ein Strich während des Ziehens an den Server, und erst, wenn länger als {@link #LIVE_AFTER} gezogen wird. */
     private static final long LIVE_MS = 500, LIVE_AFTER = 300;
@@ -62,7 +63,8 @@ public final class DrawingFeature implements Feature {
 
     private boolean open, palette;
     private Tool tool = Tool.NONE;
-    private int color;
+    private int color = saved(COLOR, COLORS.length);
+    private static boolean closeWanted;
     private MapView shownIn;
     /** Was gerade gezogen wird, in Blöcken. */
     private final List<double[]> current = new ArrayList<>();
@@ -71,17 +73,36 @@ public final class DrawingFeature implements Feature {
     private final List<Stroke> pending = new ArrayList<>();
     private final Set<String> deleting = new HashSet<>();
 
-    private static boolean allowed() {
+    private static int saved(String key, int most) {
+        try {
+            return Math.max(0, Math.min(most - 1, Integer.parseInt(Settings.option(key, "0"))));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Schließt die Werkzeuge (ein Fenster der Karte geht auf). */
+    public static void closeTools() {
+        closeWanted = true;
+    }
+
+    public static boolean allowed() {
         String role = Members.role();
         return "besitzer".equals(role) || "team".equals(role) || "mitglied".equals(role);
     }
 
     private static boolean hidden() {
-        return "on".equals(Settings.option(HIDDEN, "off"));
+        return !"on".equals(Settings.option(SHOWN, "off"));
     }
 
     /** Wer eine neue Karte öffnet, beginnt ohne Werkzeug. */
     private void look(MapView view) {
+        if (closeWanted) {
+            closeWanted = false;
+            open = palette = drawing = erasing = false;
+            tool = Tool.NONE;
+            current.clear();
+        }
         if (view == shownIn) return;
         shownIn = view;
         open = palette = drawing = erasing = false;
@@ -205,31 +226,46 @@ public final class DrawingFeature implements Feature {
         return open ? NAMES.length : 1;
     }
 
-    /** Welcher Knopf unter dem Zeiger liegt, {@code -1} keiner. */
-    private int button(double x, double y) {
-        if (!allowed() || x < LEFT || x >= LEFT + BUTTON || y < TOP) return -1;
-        int index = (int) ((y - TOP) / STEP);
-        return index < buttons() && (y - TOP) % STEP < BUTTON ? index : -1;
+    /** Die linke obere Ecke von Knopf {@code i}: die Spalte rechts, die Werkzeuge links daneben. */
+    private static int[] place(MapView view, int i) {
+        int[] rail = view.rail("draw");
+        return rail == null ? null : new int[] {rail[0] - i * STEP, rail[1]};
     }
 
-    private int swatch(double x, double y) {
+    /** Welcher Knopf unter dem Zeiger liegt, {@code -1} keiner. */
+    private int button(MapView view, double x, double y) {
+        if (!allowed()) return -1;
+        for (int i = 0; i < buttons(); i++) {
+            int[] at = place(view, i);
+            if (at != null && x >= at[0] && x < at[0] + BUTTON && y >= at[1] && y < at[1] + BUTTON) return i;
+        }
+        return -1;
+    }
+
+    /** Die Farben stehen über dem Farbknopf, ganz im Bild. */
+    private int[] palette(MapView view) {
+        int[] at = place(view, 5);
+        return at == null ? null : new int[] {Math.min(at[0], view.width() - SidePanel.RAIL - COLORS.length * 16 - 4), at[1] - 18};
+    }
+
+    private int swatch(MapView view, double x, double y) {
         if (!palette) return -1;
-        int top = TOP + 5 * STEP, from = LEFT + BUTTON + 4;
-        if (y < top || y >= top + BUTTON || x < from) return -1;
-        int index = (int) ((x - from) / 16);
-        return index < COLORS.length && (x - from) % 16 < 14 ? index : -1;
+        int[] at = palette(view);
+        if (at == null || y < at[1] || y >= at[1] + 16 || x < at[0]) return -1;
+        int index = (int) ((x - at[0]) / 16);
+        return index < COLORS.length && (x - at[0]) % 16 < 14 ? index : -1;
     }
 
     @Override
     public void drawOver(GuiGraphicsExtractor g, MapView view, int mouseX, int mouseY) {
         look(view);
         if (!allowed()) return;
-        int over = button(mouseX, mouseY);
+        int over = button(view, mouseX, mouseY);
         for (int i = 0; i < buttons(); i++) {
-            int y = TOP + i * STEP;
-            boolean chosen = open && i >= 1 && i <= 4 && tool.ordinal() == i;
-            String symbol = !open ? "edit" : switch (i) {
-                case 0 -> "clear";
+            int[] at = place(view, i);
+            if (at == null) continue;
+            boolean chosen = open && (i == 0 || i >= 1 && i <= 4 && tool.ordinal() == i);
+            String symbol = i == 0 ? "edit" : switch (i) {
                 case 1 -> "edit";
                 case 2 -> "line";
                 case 3 -> "rect";
@@ -238,28 +274,32 @@ public final class DrawingFeature implements Feature {
                 default -> hidden() ? "hide" : "view";
             };
             if (symbol.isEmpty()) {
-                GuiStyle.button(g, LEFT, y, BUTTON, BUTTON, over == i || palette, true);
-                g.fill(LEFT + 5, y + 5, LEFT + 15, y + 15, argb(color));
-            } else GuiStyle.iconButton(g, LEFT, y, symbol, over == i, chosen);
+                GuiStyle.button(g, at[0], at[1], BUTTON, BUTTON, over == i || palette, true);
+                g.fill(at[0] + 5, at[1] + 5, at[0] + 15, at[1] + 15, argb(color));
+            } else GuiStyle.iconButton(g, at[0], at[1], symbol, over == i, chosen);
         }
-        if (palette) {
+        int[] colours = palette ? palette(view) : null;
+        if (colours != null) {
             for (int i = 0; i < COLORS.length; i++) {
-                int x = LEFT + BUTTON + 4 + i * 16, y = TOP + 5 * STEP + 3;
+                int x = colours[0] + i * 16, y = colours[1] + 1;
                 g.fill(x - 1, y - 1, x + 15, y + 15, i == color ? 0xFFFFFFFF : 0xFF000000);
                 g.fill(x + 1, y + 1, x + 13, y + 13, argb(i));
             }
         }
         if (over >= 0 && !(palette && over == 5)) {
-            String name = !open ? "start" : over == 6 ? hidden() ? "show" : "hide" : NAMES[over];
-            GuiStyle.tooltip(g, view.font(), Component.translatable("hrmp_drawing." + name).getString(),
-                    mouseX + 10, mouseY - 6, view.width(), view.height());
+            String name = over == 0 ? open ? "close" : "start" : over == 6 ? hidden() ? "show" : "hide" : NAMES[over];
+            String words = Component.translatable("hrmp_drawing." + name).getString();
+            GuiStyle.tooltip(g, view.font(), words, mouseX - view.font().width(words) - 12, mouseY + 16, view.width(), view.height());
         }
     }
 
-    private void press(int index) {
+    private void press(MapView view, int index) {
         if (!open) {
+            view.closePanel();
+            closeWanted = false;
             open = true;
-            tool = Tool.PEN;
+            Tool last = Tool.values()[saved(TOOL, Tool.values().length)];
+            tool = last == Tool.NONE ? Tool.PEN : last;
             return;
         }
         boolean was = palette;
@@ -274,8 +314,9 @@ public final class DrawingFeature implements Feature {
             case 3 -> tool = Tool.RECT;
             case 4 -> tool = Tool.ERASER;
             case 5 -> palette = !was;
-            default -> Settings.setOption(HIDDEN, hidden() ? null : "on");
+            default -> Settings.setOption(SHOWN, hidden() ? "on" : null);
         }
+        if (tool != Tool.NONE) Settings.setOption(TOOL, Integer.toString(tool.ordinal()));
     }
 
     // ----- Maus und Tasten ---------------------------------------------------------------------------------------------------
@@ -284,18 +325,19 @@ public final class DrawingFeature implements Feature {
     public boolean mousePressed(MapView view, MouseButtonEvent event) {
         look(view);
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
-        int swatch = swatch(event.x(), event.y());
+        int swatch = swatch(view, event.x(), event.y());
         if (swatch >= 0) {
             GuiStyle.clickSound();
             color = swatch;
+            Settings.setOption(COLOR, Integer.toString(color));
             palette = false;
             if (tool == Tool.ERASER) tool = Tool.PEN;
             return true;
         }
-        int button = button(event.x(), event.y());
+        int button = button(view, event.x(), event.y());
         if (button >= 0) {
             GuiStyle.clickSound();
-            press(button);
+            press(view, button);
             return true;
         }
         if (tool == Tool.NONE || Points.dimensionOf(view.layer()) == null) return false;

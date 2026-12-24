@@ -10,6 +10,7 @@ import io.github.josuam.highresmap.AutoJoin;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.core.Changelog;
+import io.github.josuam.highresmap.update.Updater;
 import io.github.josuam.highresmap.share.ShareClient;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +30,7 @@ final class GeneralCommands {
                 .then(leaf("status", ctx -> { HighResMapClient.chat(HighResMapClient.prefixed(ShareClient.status())); return 1; }))
                 .then(leaf("version", ctx -> { ShareClient.versionCommand(); return 1; }))
                 .then(leaf("changelog", ctx -> changelog()))
+                .then(leaf("update", ctx -> { Updater.install(); return 1; }))
                 .then(leaf("reset", ctx -> { HighResMapClient.reset(); return 1; }))
                 .then(literal("mini")
                         .executes(ctx -> mini(!Settings.mini))

@@ -17,7 +17,7 @@ import io.github.josuam.highresmap.feature.MapMenu;
 import io.github.josuam.highresmap.feature.MapPoint;
 import io.github.josuam.highresmap.feature.MapView;
 import io.github.josuam.highresmap.panel.AdminPanel;
-import io.github.josuam.highresmap.panel.SearchPanel;
+import io.github.josuam.highresmap.search.MapSearch;
 import io.github.josuam.highresmap.share.Diagnostics;
 import io.github.josuam.highresmap.share.Manage;
 import io.github.josuam.highresmap.share.ShareClient;
@@ -86,7 +86,7 @@ public final class TeamCommands implements Feature {
             return 1;
         }));
         map.then(player("player", "all", name -> {
-            SearchPanel.ask(name);
+            MapSearch.ask(name);
             HighResMapClient.requestMap("search");
         }));
         map.then(hidden("team", TeamCommands::team)

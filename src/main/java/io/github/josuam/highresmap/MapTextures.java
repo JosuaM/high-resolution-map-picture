@@ -124,6 +124,8 @@ final class MapTextures {
     private static long thisFrame, previousFrame;
     /** Ob gerade Kartenbilder gezeichnet werden; ohne sie sind nur die zuletzt genutzten wenigen geschützt. */
     private static boolean viewOpen;
+    /** Zählerstand, ab dem Genutztes zur Minimap gehört; ohne Minimap ohne Wirkung. */
+    private static long miniShown = Long.MAX_VALUE;
     /** Bei geschlossener Karte werden so viele zuletzt genutzte Texturen nie verworfen (die Kacheln ringsum und ein paar). */
     private static final int KEPT_CLOSED = 16;
     private static volatile int generation;
@@ -285,10 +287,24 @@ final class MapTextures {
      * (a large map zoomed out) would throw out the tiles it has just drawn, and every frame would compute them again.
      */
     static void newFrame() {
+        nextFrame();
+        viewOpen = true;
+    }
+
+    /**
+     * Ein Bild der Minimap: die Karte selbst ist zu, es gilt also das kleine Budget; nur was die Minimap gerade zeigt,
+     * wird nie verworfen.
+     */
+    static void miniFrame() {
+        nextFrame();
+        viewOpen = false;
+        miniShown = previousFrame;
+    }
+
+    private static void nextFrame() {
         previousFrame = thisFrame;
         thisFrame = clock;
         viewFrame++;
-        viewOpen = true;
         if ((viewFrame & 255) == 0) VISIBLE.values().removeIf(frame -> frame < viewFrame - 2);
     }
 
@@ -299,6 +315,7 @@ final class MapTextures {
     /** Die Karte ist zu: nichts davon ist noch sichtbar, auch wenn keine neue Bildnummer mehr kommt. */
     static void closeView() {
         viewOpen = false;
+        miniShown = Long.MAX_VALUE;
         VISIBLE.clear();
     }
 
@@ -848,7 +865,7 @@ final class MapTextures {
         if (pixels <= most && ENTRIES.size() <= 2048) return;
         // Solange die Karte gezeichnet wird, bleibt, was die letzten Bilder nutzten. Geschlossen rückt kein Bild diese Marke
         // weiter: sie schützte dann jede unterwegs vorbereitete Kachel und die Texturen wüchsen endlos.
-        long kept = viewOpen ? previousFrame : clock - KEPT_CLOSED;
+        long kept = viewOpen ? previousFrame : Math.min(clock - KEPT_CLOSED, miniShown);
         List<Map.Entry<Key, Entry>> list = new ArrayList<>(ENTRIES.entrySet());
         list.sort((a, b) -> Long.compare(a.getValue().lastUsed, b.getValue().lastUsed));
         for (var entry : list) {

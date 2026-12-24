@@ -6,7 +6,7 @@ import io.github.josuam.highresmap.Messung;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Region;
-import io.github.josuam.highresmap.panel.SearchPanel;
+import io.github.josuam.highresmap.search.MapSearch;
 import io.github.josuam.highresmap.share.Members;
 import io.github.josuam.highresmap.share.ShareConfig;
 import com.sun.net.httpserver.HttpServer;
@@ -112,7 +112,7 @@ final class ZoomScene {
                 } catch (ReflectiveOperationException e) {
                     throw new AssertionError(e);
                 }
-                SearchPanel.ask("josua");
+                MapSearch.ask("josua");
                 ((MapScreen) mc.gui.screen()).open("search");
             });
             ctx.waitTicks(60);

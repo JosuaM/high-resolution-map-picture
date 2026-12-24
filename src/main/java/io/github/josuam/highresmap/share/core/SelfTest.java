@@ -51,6 +51,7 @@ public final class SelfTest {
         identity();
         pictures();
         release();
+        swap();
         reconciler();
         flownPast();
         lanes();
@@ -282,6 +283,33 @@ public final class SelfTest {
                 && Sender.refusal("Ausweis ungueltig: unterschrift") == Sender.State.CERTIFICATE_SIGNATURE
                 && Sender.refusal("Ausweis ungueltig: gesperrt") == Sender.State.BANNED
                 && Sender.refusal("Ausweis ungueltig") == Sender.State.CERTIFICATE_REFUSED, "the server's reasons are told apart");
+    }
+
+    /** Die JAR der Mod wird ausgetauscht: nie zwei Fassungen im Ordner, und bei Fehlern bleibt die alte. */
+    private static void swap() throws Exception {
+        System.out.println("exchanging the jar of the mod");
+        java.nio.file.Path mods = java.nio.file.Files.createTempDirectory("hrmp-swap");
+        java.nio.file.Path old = mods.resolve("map-1.0.jar"), download = mods.resolve(".hrmp-update.tmp"), next = mods.resolve("map-1.1.jar");
+        java.nio.file.Files.writeString(old, "old");
+        java.nio.file.Files.writeString(download, "new");
+        String sum = io.github.josuam.highresmap.update.Swap.sha256(download);
+        check(!io.github.josuam.highresmap.update.Swap.replace(old, download, next, "0".repeat(64), 1), "a wrong checksum is refused");
+        check(java.nio.file.Files.exists(old) && !java.nio.file.Files.exists(next) && !java.nio.file.Files.exists(download), "the old jar stays");
+        java.nio.file.Files.writeString(download, "new");
+        java.nio.file.Files.writeString(next, "someone else");
+        check(!io.github.josuam.highresmap.update.Swap.replace(old, download, next, sum, 1), "a file in the way");
+        check(java.nio.file.Files.readString(old).equals("old") && !java.nio.file.Files.exists(download), "the old jar comes back");
+        java.nio.file.Files.delete(next);
+        java.nio.file.Files.writeString(download, "new");
+        check(io.github.josuam.highresmap.update.Swap.replace(old, download, next, sum, 1), "exchanged");
+        try (var files = java.nio.file.Files.list(mods)) {
+            check(files.map(f -> f.getFileName().toString()).toList().equals(java.util.List.of("map-1.1.jar")), "only the new jar is left");
+        }
+        java.nio.file.Files.writeString(download, "new");
+        check(io.github.josuam.highresmap.update.Swap.replace(next, download, next, sum, 1), "exchanged under the same name");
+        check(java.nio.file.Files.readString(next).equals("new"), "same name, new content");
+        java.nio.file.Files.delete(next);
+        java.nio.file.Files.delete(mods);
     }
 
     private static void release() {

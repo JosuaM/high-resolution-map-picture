@@ -35,4 +35,10 @@ public interface MapView {
     void rebuild();
 
     Font font();
+
+    /** Linke obere Ecke des Knopfs dieser Kennung in der Spalte rechts, oder {@code null}. */
+    default int[] rail(String id) { return null; }
+
+    /** Schließt das Seitenfeld. */
+    default void closePanel() {}
 }

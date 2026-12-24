@@ -1,0 +1,21 @@
+{
+  "hrmp_minimap.settings": "Minimap",
+  "hrmp_minimap.title": "Minimap – ziehen zum Verschieben",
+  "hrmp_minimap.on": "Minimap: %s",
+  "hrmp_minimap.size": "Größe: %s",
+  "hrmp_minimap.round": "Rundheit: %s %%",
+  "hrmp_minimap.zoom": "Zoom: %s",
+  "hrmp_minimap.border": "Umrandung: %s",
+  "hrmp_minimap.thickness": "Dicke: %s",
+  "hrmp_minimap.players": "Spieler: %s",
+  "hrmp_minimap.points": "Wegpunkte: %s",
+  "hrmp_minimap.marks.off": "aus",
+  "hrmp_minimap.marks.inside": "im Ausschnitt",
+  "hrmp_minimap.marks.edge": "auch am Rand",
+  "hrmp_minimap.coords": "Koordinaten: %s",
+  "hrmp_minimap.reset": "Zurücksetzen",
+  "hrmp_minimap.help": "/map minimap – Minimap einstellen (N an/aus, Pfeil hoch/runter Zoom)",
+  "key.hrmp_minimap.toggle": "Minimap an/aus",
+  "key.hrmp_minimap.zoom_in": "Minimap näher",
+  "key.hrmp_minimap.zoom_out": "Minimap weiter"
+}

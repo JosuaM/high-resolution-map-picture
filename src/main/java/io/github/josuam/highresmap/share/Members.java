@@ -132,6 +132,11 @@ public final class Members {
         return welcome != null;
     }
 
+    static boolean everywhere() {
+        Sender.Welcome now = welcome;
+        return now != null && now.everywhere();
+    }
+
     /** The world as it is looked at: wider where the map server keeps that for members, never inside a lock zone. */
     static Worlds.World scope(Worlds.World here) {
         Sender.Welcome now = welcome;

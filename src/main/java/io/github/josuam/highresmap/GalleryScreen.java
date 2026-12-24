@@ -45,7 +45,7 @@ public final class GalleryScreen extends CompatScreen {
         });
     }
 
-    private static boolean showInfo = true;
+    private static boolean showInfo = !"off".equals(Settings.option("gallery.info", "on"));
 
     private final Screen parent;
     /** Only one picture: the current state of an area. */
@@ -119,7 +119,7 @@ public final class GalleryScreen extends CompatScreen {
         x -= 70;
         button(Component.translatable("high_resolution_map_picture.gallery.full"), x, 68, b -> setFull(true));
         x -= 54;
-        button(Component.translatable("high_resolution_map_picture.gallery.info"), x, 52, b -> { showInfo = !showInfo; fitted = false; });
+        button(Component.translatable("high_resolution_map_picture.gallery.info"), x, 52, b -> { toggleInfo(); });
         x -= 76;
         button(Component.translatable("high_resolution_map_picture.button.folder"), x, 74, b -> HighResMapClient.openExportFolder());
     }
@@ -192,6 +192,12 @@ public final class GalleryScreen extends CompatScreen {
         picture = null;
         detail = null;
         detailArea = null;
+    }
+
+    private void toggleInfo() {
+        showInfo = !showInfo;
+        Settings.setOption("gallery.info", showInfo ? "on" : "off");
+        fitted = false;
     }
 
     private int viewLeft() { return full || single ? 0 : LIST_WIDTH; }
@@ -413,7 +419,7 @@ public final class GalleryScreen extends CompatScreen {
     public boolean keyPressed(KeyEvent e) {
         if (e.isEscape() && full) { setFull(false); return true; }
         if (e.key() == InputConstants.KEY_F) { setFull(!full); return true; }
-        if (e.key() == InputConstants.KEY_I) { showInfo = !showInfo; fitted = false; return true; }
+        if (e.key() == InputConstants.KEY_I) { toggleInfo(); return true; }
         return super.keyPressed(e);
     }
 

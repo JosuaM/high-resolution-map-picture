@@ -122,6 +122,10 @@ if (hasProperty('notizen')) {
 if (hasProperty('zoom')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.zoom', 'true' }
 }
+// -Pbedienung: statt des normalen Tests Spalte, Suche, Post, Tode, Zeichnen und Rausrendern (test/BedienungScene).
+if (hasProperty('bedienung')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.bedienung', 'true' }
+}
 // -Pfunktionen: statt des normalen Tests Live-Zeichnen, Aufgabenbilder, Bearbeiten und Listeverschieben (test/FunktionenScene).
 if (hasProperty('funktionen')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'hrmp.funktionen', 'true' }

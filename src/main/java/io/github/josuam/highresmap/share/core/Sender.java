@@ -83,6 +83,27 @@ public final class Sender implements AutoCloseable {
         default void object(JsonObject event) {}
     }
 
+    /**
+     * Columns of an old map that go out when nothing else is waiting. All methods are called on the thread of the sender.
+     */
+    public interface Bulk {
+        /** The next part, whole chunks that fit into one part; empty if there is none right now. */
+        List<Outbox.Item> next(Map<String, Integer> known);
+
+        /** The map server has answered this part. */
+        void done(List<Outbox.Item> items);
+
+        /** It could not be sent: it is the next one again. */
+        void back(List<Outbox.Item> items);
+    }
+
+    private volatile Bulk bulk;
+
+    /** {@code null} ends it. */
+    public void bulk(Bulk source) {
+        bulk = source;
+    }
+
     private static final long ACK_TIMEOUT_MS = 20_000;
     private static final long PING_MS = 50_000;
     /** The map server answers every ping: this long without a word from it means that the line is dead, even if nobody closed it. */
@@ -135,6 +156,8 @@ public final class Sender implements AutoCloseable {
     private volatile int syncing;
     /** Whether the map server of the current connection wants to know how old a compared picture is. */
     private volatile boolean aging;
+    /** Number of the current connection if its map server keeps biomes, otherwise 0. */
+    private volatile int biomes;
     /** Number of the current connection if its map server shows positions, otherwise 0. */
     private volatile int placing;
     /** The newest message about where you are that still has to go out; only the newest one counts. */
@@ -222,6 +245,16 @@ public final class Sender implements AutoCloseable {
     /** 0 while chunks cannot be compared with the map server, otherwise a number that is new for every connection. */
     public int syncing() {
         return syncing;
+    }
+
+    /** 0 while the map server keeps no biomes, otherwise a number that is new for every connection. */
+    public int biomes() {
+        return biomes;
+    }
+
+    /** Sends a message as it is. */
+    public void say(String message) {
+        if (biomes != 0) toSay.add(message);
     }
 
     /** Whether the map server takes the age of a picture along with a question ({@link Reconciler#ages}). */
@@ -488,6 +521,8 @@ public final class Sender implements AutoCloseable {
             toTell.clear();
             JsonElement ages = welcome.get("abgleichAlter");
             aging = ages != null && ages.isJsonPrimitive() && ages.getAsBoolean();
+            JsonElement keeps = welcome.get("biome");
+            if (keeps != null && keeps.isJsonPrimitive() && keeps.getAsBoolean()) biomes = ++connections;
             JsonElement compares = welcome.get("abgleich");
             if (compares != null && compares.isJsonPrimitive() && compares.getAsBoolean()) syncing = ++connections;
             JsonElement source = welcome.get("spielerquelle");
@@ -498,6 +533,7 @@ public final class Sender implements AutoCloseable {
             send(socket, events, known);
         } finally {
             syncing = 0;
+            biomes = 0;
             placing = 0;
             extended = 0;
             token = null;
@@ -515,6 +551,7 @@ public final class Sender implements AutoCloseable {
     private void send(WebSocket socket, LinkedBlockingQueue<Event> events, Map<String, Integer> known)
             throws Final, IOException, ExecutionException, TimeoutException, InterruptedException {
         List<Outbox.Item> flying = null;
+        Bulk from = null; // where the flying part came from, if not from the outbox
         long heardAt = System.currentTimeMillis();
         long sentAt = 0, pingAt = System.currentTimeMillis() + PING_MS, notBefore = 0, placeAt = 0;
         String placed = null;
@@ -523,12 +560,18 @@ public final class Sender implements AutoCloseable {
                 long now = System.currentTimeMillis();
                 if (flying == null && now >= notBefore && pace.ready(now)) {
                     List<Outbox.Item> ready = outbox.ready(now, Part.MAX_COLUMNS, pace.background(now));
+                    Bulk source = bulk;
+                    from = null;
+                    if (ready.isEmpty() && source != null && extended != 0 && pace.background(now)) {
+                        ready = source.next(known);
+                        from = source;
+                    }
                     if (!ready.isEmpty()) {
                         flying = List.copyOf(ready.subList(0, Part.fits(ready, known)));
                         busy = true;
-                        outbox.take(flying, now);
+                        if (from == null) outbox.take(flying, now);
                         pace.used(now, flying.stream().anyMatch(Outbox.Item::background));
-                        byte[] part = Part.encode(flying, known);
+                        byte[] part = Part.encode(flying, known, from != null);
                         socket.sendBinary(ByteBuffer.wrap(part), true).get(20, TimeUnit.SECONDS);
                         NetStats.up(part.length);
                         sentAt = System.currentTimeMillis();
@@ -600,7 +643,9 @@ public final class Sender implements AutoCloseable {
                     continue;
                 }
                 if (flying == null) continue;
-                if (answer.has("nr")) {
+                if (answer.has("nr") && from != null) {
+                    from.done(flying);
+                } else if (answer.has("nr")) {
                     // Only what the player did counts for the delay: the surroundings are caught up in the background.
                     long noticed = Long.MAX_VALUE;
                     for (Outbox.Item item : flying) if (!item.background()) noticed = Math.min(noticed, item.noticedAt());
@@ -610,18 +655,21 @@ public final class Sender implements AutoCloseable {
                     String error = text(answer, "fehler");
                     switch (error == null ? "" : error) {
                         case "zu oft" -> {
-                            outbox.putBack(flying);
+                            if (from != null) from.back(flying);
+                            else outbox.putBack(flying);
                             pace.refused(System.currentTimeMillis());
                             notBefore = System.currentTimeMillis() + 2000;
                         }
                         case "voll" -> {
-                            outbox.putBack(flying);
+                            if (from != null) from.back(flying);
+                            else outbox.putBack(flying);
                             report(State.MAP_FULL, "voll");
                             notBefore = System.currentTimeMillis() + FULL_PAUSE_MS;
                         }
                         // Sending the same again would be refused again: these columns are dropped.
                         default -> {
-                            refused++;
+                            if (from != null) from.done(flying);
+                            else refused++;
                             report(State.REFUSED_DATA, String.valueOf(error));
                         }
                     }
@@ -632,7 +680,8 @@ public final class Sender implements AutoCloseable {
             String last = farewell;
             if (last != null && extended != 0) say(socket, last);
         } finally {
-            if (flying != null) outbox.putBack(flying);
+            if (flying != null && from != null) from.back(flying);
+            else if (flying != null) outbox.putBack(flying);
             busy = false;
         }
     }

@@ -37,5 +37,6 @@
   "hrmp_inbox.error.nicht_gefunden": "No longer there.",
   "hrmp_inbox.error.nicht_verbunden": "Not connected to the map server.",
   "hrmp_inbox.error.ungueltig": "The server does not accept this.",
-  "hrmp_inbox.error.other": "Failed (%s)."
+  "hrmp_inbox.error.other": "Failed (%s).",
+  "hrmp_inbox.choose": "Choose a message"
 }

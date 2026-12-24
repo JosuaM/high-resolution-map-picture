@@ -49,7 +49,7 @@ public final class XaeroImport {
     public static final String LOCK = "in-use.lock";
 
     /** One column as Xaero saved it. Block names look like {@code minecraft:oak_log[axis=y]}. */
-    record Column(String block, int height, int top, List<String> overlays, String biome) {}
+    public record Column(String block, int height, int top, List<String> overlays, String biome) {}
 
     interface Sink {
         void column(int x, int z, Column column);
@@ -94,6 +94,53 @@ public final class XaeroImport {
             }
         }
         return new Result(chunks, unknown.size());
+    }
+
+    // ---- for the upload to the shared map ----------------------------------------------------------------------------
+
+    /** Xaero's files of this world, per region ({@code "rx_rz"}), the newest first. */
+    public static Map<String, List<Path>> regionFiles(MapStore store, String worldKey, Path profiles, String chosen) throws IOException {
+        TreeMap<String, List<Path>> regions = new TreeMap<>();
+        for (Path folder : sources(store, worldKey, profiles, chosen)) {
+            try (Stream<Path> files = Files.list(folder)) {
+                for (Path file : (Iterable<Path>) files::iterator) {
+                    String name = file.getFileName().toString();
+                    if (name.matches("-?\\d+_-?\\d+\\.zip")) regions.computeIfAbsent(name.substring(0, name.length() - 4), n -> new ArrayList<>()).add(file);
+                }
+            }
+        }
+        for (List<Path> files : regions.values()) files.sort((a, b) -> Long.compare(modified(b), modified(a)));
+        return regions;
+    }
+
+    /** When the newest of these files was written (seconds). */
+    public static long newest(List<Path> files) {
+        return files.stream().mapToLong(XaeroImport::modified).max().orElse(0);
+    }
+
+    /**
+     * The chunks of one region as Xaero saved them: chunk ({@code cx << 32 | cz}) to its 256 columns ({@code x << 4 | z}),
+     * each chunk from the newest file that has it. Unreadable files are left out.
+     */
+    public static Map<Long, Column[]> chunks(List<Path> files, int rx, int rz) {
+        Map<Long, Column[]> result = new LinkedHashMap<>();
+        for (Path file : files) {
+            Map<Long, Column[]> here = new LinkedHashMap<>();
+            try {
+                read(file, rx, rz, (x, z, c) -> here.computeIfAbsent((long) (x >> 4) << 32 | (z >> 4) & 0xFFFFFFFFL, k -> new Column[256])
+                        [(x & 15) << 4 | (z & 15)] = c);
+            } catch (IOException | RuntimeException e) {
+                System.err.println("Skipped " + file + ": " + e);
+                continue;
+            }
+            here.forEach(result::putIfAbsent);
+        }
+        return result;
+    }
+
+    /** The colour of a tinted block per biome, key {@code "block biome"}. */
+    public static Map<String, Integer> tintColors(MapStore store) throws IOException {
+        return tints(store.root().resolve(TINTS));
     }
 
     // ---- import ------------------------------------------------------------------------------------------------------

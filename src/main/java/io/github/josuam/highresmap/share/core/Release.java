@@ -8,8 +8,8 @@ import java.net.URISyntaxException;
 
 /**
  * The newest version of the mod, as the owner of a map announces it: {@code {"version": "1.2.3", "link": "https://..."}}. The
- * link is optional. The mod only tells the player about it and never downloads or installs anything by itself, because the
- * announcement comes from whoever runs the map server.
+ * link is optional. Nothing is ever downloaded from an address announced here, because the announcement comes from whoever
+ * runs the map server; updates come only from the mod's own public repository ({@code update.Updater}).
  */
 public record Release(String version, URI link) {
     private static final String NUMBERS = "[0-9]{1,6}(\\.[0-9]{1,6}){0,3}";

@@ -12,6 +12,7 @@ import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.Settings;
+import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.Feature;
 import io.github.josuam.highresmap.feature.MapMenu;
 import io.github.josuam.highresmap.feature.MapPoint;
@@ -70,6 +71,21 @@ public final class Waypoints implements Feature {
 
     static boolean shown() {
         return !"off".equals(Settings.option("waypoints", "on"));
+    }
+
+    /** Wegpunkte auch im Spiel selbst markieren; von Haus aus an. */
+    static boolean inWorld() {
+        return !"off".equals(Settings.option("waypoints.world", "on"));
+    }
+
+    /** Das Set, dessen Punkte in der Welt stehen; {@code null}: alle. Ein gelöschtes Set gilt wie keines. */
+    public static String activeSet() {
+        String id = Settings.option("waypoints.active", null);
+        return id != null && group(id) != null ? id : null;
+    }
+
+    public static void setActiveSet(String id) {
+        Settings.setOption("waypoints.active", id);
     }
 
     private static final Cached<List<Points.Group>> GROUPS = new Cached<>();
@@ -227,6 +243,21 @@ public final class Waypoints implements Feature {
         XaeroSync.Result result = new XaeroSync(state(), minimap).update(scope, groups(), points(), dimension(), complete);
         keep();
         if (result.changed() + result.removed() > 0) say(Component.translatable("hrmp_waypoints.updated", result.changed() + result.removed()));
+    }
+
+    @Override
+    public void hud(GuiGraphicsExtractor g) {
+        WorldMarkers.draw(g);
+    }
+
+    @Override
+    public void settings(SidePanel panel) {
+        panel.toggle("wp_world", "hrmp_waypoints.in_world", Waypoints::inWorld,
+                () -> Settings.setOption("waypoints.world", inWorld() ? "off" : null), "hrmp_waypoints.in_world_tip");
+        panel.toggle("deaths_world", "hrmp_waypoints.deaths_world", () -> Settings.deathsInWorld, () -> {
+            Settings.deathsInWorld = !Settings.deathsInWorld;
+            Settings.save();
+        });
     }
 
     @Override

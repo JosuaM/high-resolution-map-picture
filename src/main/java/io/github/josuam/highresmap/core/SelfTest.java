@@ -28,6 +28,8 @@ public final class SelfTest {
         io.github.josuam.highresmap.inbox.InboxSelfTest.run();
         io.github.josuam.highresmap.tasks.TasksSelfTest.run();
         io.github.josuam.highresmap.trail.TrailSelfTest.run();
+        io.github.josuam.highresmap.minimap.MinimapSelfTest.run();
+        io.github.josuam.highresmap.stats.StatsSelfTest.run();
         measures();
         savingDoesNotBlock(folder);
         storeKeepsTrack();

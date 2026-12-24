@@ -62,8 +62,10 @@ public final class SharedMap {
     static final int DAILY_REQUESTS = 1500;
     /** With more map tiles than this in view, nothing new is fetched: only what is there is shown. */
     static final int MOST_TILES_IN_VIEW = 192;
+    /** Weiter draußen zeigt die Karte die Übersichtsbilder der Webseite: so viele Kartenstücke davon höchstens. */
+    static final int MOST_OVERVIEWS_IN_VIEW = 700;
     /** Files fetched at the same time, like a browser does. */
-    private static final int MOST_AT_ONCE = 8;
+    private static final int MOST_AT_ONCE = 16;
     /** How many map tiles were filled so far: the map screen looks for new ones when this grows. */
     /** So lange baut ein Schritt höchstens weitere Kacheln. */
     private static final long STEP_NANOS = 200_000_000L;
@@ -217,6 +219,11 @@ public final class SharedMap {
         return standard ? "" : MapStore.folderName(line.map()) + "_" + MapStore.folderName(prefix) + "_";
     }
 
+    /** The base map of the website and the world prefix of the map shown here: {@code {basis, blocks, prefix}} or {@code null}. */
+    public static String[] webSources() {
+        return sources(ShareClient.mapAbout());
+    }
+
     /** Where the website of the map keeps its data, from the answer of the map server; only encrypted addresses. */
     private static String[] sources(String about) {
         if (about == null || about.isEmpty()) return null;
@@ -346,7 +353,7 @@ public final class SharedMap {
         /** Overview images of the website (one per map tile of 512 blocks): "dimension/rx_rz" → file on disk. */
         private final Map<String, Path> overviews = new java.util.concurrent.ConcurrentHashMap<>();
         private final Map<String, String> overviewSeen = new HashMap<>();
-        private final Map<String, Long> overviewTried = new HashMap<>();
+        private final Map<Path, String> overviewFetching = new HashMap<>();
 
         Session(MapStore store, Line map, String basis, String blockList, String prefix) {
             this.store = store;
@@ -466,22 +473,58 @@ public final class SharedMap {
             }
             String dimension = serverDim(v.layer);
             if (dimension == null) return;
-            int wide = v.toX - v.fromX + 1, high = v.toZ - v.fromZ + 1;
-            if ((long) wide * high > MOST_TILES_IN_VIEW) return;
-            List<int[]> wanted = new ArrayList<>();
-            for (int rz = v.fromZ; rz <= v.toZ; rz++) for (int rx = v.fromX; rx <= v.toX; rx++) wanted.add(new int[] {rx, rz});
+            // Weit herausgezoomt (ein ganzes Gebiet) sind es mehr Kacheln, als gebaut werden sollen: dann werden die nächsten
+            // gebaut und der Rest zeigt das Übersichtsbild der Webseite. Früher wurde dann gar nichts geholt.
             double cx = (v.fromX + v.toX) / 2.0, cz = (v.fromZ + v.toZ) / 2.0;
+            List<int[]> wanted = new ArrayList<>();
+            int reach = 32;
+            for (int rz = (int) Math.max(v.fromZ, cz - reach); rz <= Math.min(v.toZ, cz + reach); rz++) {
+                for (int rx = (int) Math.max(v.fromX, cx - reach); rx <= Math.min(v.toX, cx + reach); rx++) wanted.add(new int[] {rx, rz});
+            }
             wanted.sort(Comparator.comparingDouble(r -> Math.hypot(r[0] - cx, r[1] - cz)));
+            if (wanted.size() > MOST_OVERVIEWS_IN_VIEW) wanted = wanted.subList(0, MOST_OVERVIEWS_IN_VIEW);
             for (int[] r : wanted) ensureOverview(dimension, r[0], r[1]);
             // Mehrere je Schritt, aber nur kurz: was inzwischen ankommt, wartet nicht lange.
             boolean built = false;
             long begin = System.nanoTime();
-            for (int[] r : wanted) {
+            for (int[] r : wanted.subList(0, Math.min(wanted.size(), MOST_TILES_IN_VIEW))) {
                 if (!build(v.layer, dimension, r[0], r[1])) continue;
                 built = true;
                 if (session != this || System.nanoTime() - begin > STEP_NANOS) return;
             }
-            if (!built) save();
+            if (!built) {
+                save();
+                ahead(dimension, wanted);
+            }
+        }
+
+        /**
+         * Vorab von der Webseite, sobald das Sichtbare da ist: die eingebauten Kacheln im Blick und die Übersichtsbilder der
+         * Gebiete dieser Welt. Das zählt nicht zu den Anfragen an den Kartenserver und liegt danach auf der Platte.
+         */
+        private void ahead(String dimension, List<int[]> wanted) throws IOException {
+            for (int[] r : wanted) {
+                for (int i = 0; i < 4; i++) {
+                    if (fetching.size() >= MOST_AT_ONCE) return;
+                    int tx = r[0] * 2 + (i & 1), tz = r[1] * 2 + (i >> 1);
+                    String base = baseVersion(dimension, tx, tz);
+                    if (!base.isEmpty()) present("base/" + dimension + "/" + tx + "_" + tz, base, basis + "/" + dimension + "/" + tx + "_" + tz + ".bin?v=" + base, false, null);
+                }
+            }
+            io.github.josuam.highresmap.share.core.Worlds.World world = ShareClient.currentMapWorld();
+            if (world == null) return;
+            for (var area : world.areas()) {
+                if (!dimension.endsWith(area.dimension())) continue;
+                int fromX = Math.floorDiv(Math.min(area.x1(), area.x2()), Region.SIZE), toX = Math.floorDiv(Math.max(area.x1(), area.x2()), Region.SIZE);
+                int fromZ = Math.floorDiv(Math.min(area.z1(), area.z2()), Region.SIZE), toZ = Math.floorDiv(Math.max(area.z1(), area.z2()), Region.SIZE);
+                if ((long) (toX - fromX + 1) * (toZ - fromZ + 1) > MOST_OVERVIEWS_IN_VIEW) continue;
+                for (int rz = fromZ; rz <= toZ; rz++) {
+                    for (int rx = fromX; rx <= toX; rx++) {
+                        if (fetching.size() >= MOST_AT_ONCE) return;
+                        ensureOverview(dimension, rx, rz);
+                    }
+                }
+            }
         }
 
         /** Fetches what every tile needs: the list of base tiles and the two atlases. */
@@ -575,9 +618,6 @@ public final class SharedMap {
                 return;
             }
             long now = System.currentTimeMillis();
-            Long tried = overviewTried.get(key);
-            if (tried != null && now - tried < 2000) return;
-            overviewTried.put(key, now);
             Path file = cache.resolve("overview/" + dimension + "/" + rx + "_" + rz + "." + hash + ".bin");
             if (Files.isRegularFile(file)) {
                 overviews.put(key, file);
@@ -589,6 +629,7 @@ public final class SharedMap {
             HttpRequest request = HttpRequest.newBuilder(URI.create(basis + "/" + dimension + "/u/" + rx + "_" + rz + ".webp?v=" + hash))
                     .timeout(Duration.ofSeconds(20)).build();
             fetching.put(file, client().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray()));
+            overviewFetching.put(file, key);
         }
 
         /** Builds one tile if something about it changed. Returns whether it did any work. */
@@ -1094,6 +1135,7 @@ public final class SharedMap {
                 if (!entry.getValue().isDone()) continue;
                 it.remove();
                 Path file = entry.getKey();
+                String overview = overviewFetching.remove(file);
                 HttpResponse<byte[]> response = entry.getValue().exceptionally(failure -> null).join();
                 if (response == null || response.statusCode() != 200 || response.body().length > 8 << 20) {
                     problem = "high_resolution_map_picture.shared.unreachable";
@@ -1109,6 +1151,7 @@ public final class SharedMap {
                     }
                 }
                 write(file, response.body());
+                if (overview != null) overviews.put(overview, file);
             }
         }
 

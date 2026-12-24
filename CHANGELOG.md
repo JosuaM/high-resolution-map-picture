@@ -1,5 +1,20 @@
 # Änderungen
 
+## 0.39.0
+**Großes Update**
+
+- Neuer Kartenschirm: Ebenenwahl oben links, Suche unten links, Knöpfe rechts am Rand.
+- Die Suche findet Spieler, Orte, Wegpunkte und Biome, zeigt „zuletzt online“ und springt zur Base. Taste J öffnet sie.
+- Neue Minimap: frei verschiebbar, eckig bis rund, mit Rahmen, Zoom und Randmarken.
+- Wegpunkte und Tode siehst du auf Wunsch auch in der Welt.
+- Biome auf der Karte: Grenzen und Namen, einzeln einschaltbar.
+- Clan-Stats mit /mapstats: Ranglisten, Profile, Events und Meldungen, wenn dich jemand überholt. Hochgeladen wird erst, wenn du zustimmst.
+- Die Post sieht aus wie ein E-Mail-Programm.
+- Bilder renderst du per Rechtsklick auf einen markierten Bereich.
+- Die Karte lädt auch weit herausgezoomt sofort; „Mit Xaero synchronisieren“ lädt fehlende Gebiete hoch.
+- Neue Versionen meldet die Karte im Spiel; ein Klick lädt sie, beim nächsten Start sind sie aktiv.
+- Behoben: Beim Verschieben zittert nichts mehr, eine Auswahl wirst du leicht wieder los.
+
 ## 0.38.4
 **Fehlerbehebung**
 

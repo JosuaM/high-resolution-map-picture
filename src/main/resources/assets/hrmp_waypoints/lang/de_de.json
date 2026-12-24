@@ -57,5 +57,9 @@
   "hrmp_waypoints.help": "/map waypoints [Set] – Wegpunkte in Xaero holen, /map coords [Set] – anzeigen",
   "hrmp_waypoints.default_name": "Wegpunkt",
   "hrmp_waypoints.default_set": "Wegpunkte",
-  "hrmp_waypoints.error.numbers": "X, Y und Z müssen ganze Zahlen sein."
+  "hrmp_waypoints.error.numbers": "X, Y und Z müssen ganze Zahlen sein.",
+  "hrmp_waypoints.in_world": "Wegpunkte im Spiel zeigen",
+  "hrmp_waypoints.in_world_tip": "Markierung mit Name und Entfernung in der Welt",
+  "hrmp_waypoints.deaths_world": "Todespunkte im Spiel zeigen",
+  "hrmp_waypoints.active_tip": "Nur dieses Set im Spiel zeigen"
 }

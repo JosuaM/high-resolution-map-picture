@@ -126,7 +126,7 @@ public final class TaskFeature implements Feature {
     }
 
     /** Die Todespunkte sammeln sich an; die Karte fragt sie in jedem Bild. */
-    private static List<Tasks.Death> deaths() {
+    static List<Tasks.Death> deaths() {
         return DEATHS.get(() -> Members.objects().of("death").stream().map(Tasks::death).filter(Objects::nonNull).toList(),
                 Members.objects().revision());
     }
@@ -325,7 +325,7 @@ public final class TaskFeature implements Feature {
         if (member() && option("deathLayer", true)) {
             for (Tasks.Death d : deaths()) {
                 if (shownHere(d.dimension(), d.world(), view)) {
-                    marker(g, view, d.x(), d.z(), "skull", death != null && death.id().equals(d.id()), 0xFFB03030);
+                    marker(g, view, d.x(), d.z(), "grave", death != null && death.id().equals(d.id()), 0xFFB03030);
                 }
             }
         }

@@ -88,7 +88,8 @@
   "hrmp_admin.done.helper_removed": "Ist kein Helfer mehr.",
   "hrmp_admin.help.player": "/map player <Name> – Spieler suchen",
   "hrmp_admin.help.team": "/map admin – Verwaltung · /map team member|helper add|remove <Spieler>",
-  "hrmp_admin.search.hint": "Spieler oder Wegpunkt",
+  "hrmp_admin.search.hint": "Suchen …",
+  "hrmp_admin.search.biomes": "Biome",
   "hrmp_admin.search.players": "Spieler",
   "hrmp_admin.search.points": "Wegpunkte",
   "hrmp_admin.search.nothing": "Kein Treffer",
@@ -98,5 +99,8 @@
   "hrmp_admin.search.further": "„%s“ bei NameMC suchen",
   "hrmp_admin.search.lookup": "„%s“ bei Mojang suchen",
   "hrmp_admin.search.no_account": "Kein Konto „%s“",
-  "hrmp_admin.search.profile_at": "%s: Profil bei %s"
+  "hrmp_admin.search.profile_at": "%s: Profil bei %s",
+  "hrmp_admin.search.online": "online",
+  "hrmp_admin.search.yesterday": "gestern",
+  "hrmp_admin.search.seen": "zuletzt %s"
 }

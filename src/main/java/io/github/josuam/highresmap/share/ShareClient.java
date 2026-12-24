@@ -2,6 +2,7 @@ package io.github.josuam.highresmap.share;
 
 import io.github.josuam.highresmap.SharedMap;
 import io.github.josuam.highresmap.HighResMapClient;
+import io.github.josuam.highresmap.biome.Biomes;
 import io.github.josuam.highresmap.share.core.Backlog;
 import io.github.josuam.highresmap.share.core.Identity;
 import io.github.josuam.highresmap.share.core.Line;
@@ -229,6 +230,7 @@ public final class ShareClient {
             Discovery.reset();
             if (joined == handler.getConnection()) return;
             joined = handler.getConnection();
+            io.github.josuam.highresmap.update.Updater.joined();
             release = null;
             freshWorlds.clear();
             askAt = 0;
@@ -500,6 +502,7 @@ public final class ShareClient {
             place(mc, scope);
             // Also while the map server cannot be reached: what is seen now is sent later.
             if (comparing && !Settings.mini) MapSync.tick(mc, sender, outbox, scope, syncing);
+            if (!Settings.mini && mc.level != null) Biomes.share(sender, ChangeWatcher.dimension(mc.level));
             if (System.currentTimeMillis() >= keepAt) {
                 keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
                 keep(true);
@@ -600,6 +603,11 @@ public final class ShareClient {
         if (line == null || worldsByMap.isEmpty() || address == null) return null;
         String id = shownMap(address);
         return id == null ? null : line.forMap(id);
+    }
+
+    /** The connection that could take an old map now: protocol 4 and a map server that keeps what is outside the areas. */
+    static Sender oldMapSender() {
+        return sender != null && state == Sender.State.CONNECTED && Members.everywhere() ? sender : null;
     }
 
     /** What the map server last said about the map that is shown here, as it came. */
@@ -1059,6 +1067,8 @@ public final class ShareClient {
             MutableComponent update = Component.translatable("high_resolution_map_picture.share.chat.version_update", release.version());
             if (release.link() != null) {
                 update.withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.OpenUrl(release.link())));
+            } else {
+                update.withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true).withClickEvent(new ClickEvent.RunCommand("/map update")));
             }
             version.append(" · ").append(update);
         }
@@ -1124,7 +1134,7 @@ public final class ShareClient {
     }
 
     /** Called on a background thread when a connection or the automatic join asks who you are. */
-    static Identity identity() {
+    public static Identity identity() {
         Minecraft mc = Minecraft.getInstance();
         Identity.Certificate certificate = null;
         try {

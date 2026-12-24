@@ -112,7 +112,7 @@ public final class WaypointPanel extends PanelTab {
         for (Points.Group group : groups) {
             List<Points.Point> own = points.stream().filter(p -> p.group().equals(group.id())).toList();
             boolean expanded = open.contains(group.id());
-            int width = xaero ? INNER - 23 : INNER;
+            int width = xaero ? INNER - 46 : INNER - 23;
             String words = group.name() + " (" + own.size() + ")";
             panel.row("wp_set_" + group.name(), PAD, width, ROW, (g, x, y, w, hovered) -> {
                 GuiStyle.button(g, x, y, w, ROW, hovered || expanded, true);
@@ -121,6 +121,13 @@ public final class WaypointPanel extends PanelTab {
                 if (!open.remove(group.id())) open.add(group.id());
                 panel.rebuild();
             }, null);
+            // Nur dieses Set in der Welt zeigen (ein zweiter Klick: wieder alle).
+            boolean active = group.id().equals(Waypoints.activeSet());
+            panel.row("wp_active_" + group.name(), PAD + width + 3, 20, ROW, (g, x, y, w, hovered) ->
+                    GuiStyle.iconButton(g, x, y, "visible", hovered, active), at -> {
+                Waypoints.setActiveSet(active ? null : group.id());
+                panel.rebuild();
+            }, "hrmp_waypoints.active_tip");
             if (xaero) {
                 panel.icon("wp_fetch_" + group.name(), PAD + INNER - 20, "import", "hrmp_waypoints.fetch", () -> {
                     Waypoints.fetch(group, false);

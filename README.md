@@ -14,7 +14,8 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 - **History, death points, game time** (maps that offer it): the mod reports your own placed and broken blocks, coarse movement (at most one point every 15 seconds, only while your position is shown), where you died, and the time of day of the world. You and the team of the map can read your history; death points are on the map for members. The mod says this in chat when it connects.
 - **Only if you choose to report an issue:** `/map report` first shows everything that would be sent, and nothing is sent until you press Send: versions and status, your player name, your mod list, system and graphics information, the settings of this mod, your note and the end of your game log. Chat lines, keys, tokens, IP addresses, e-mail addresses and user folders are removed beforehand. What your game wrote into the log besides that (for example server names or other player names) can still be in it. The Insel map server keeps reports for seven days; only the owner and team of the map and the developer read them.
 - **While the map in the game is enabled** and a line is set, it loads the map's data like a browser would (from the map server and its website), also in the background so that the area around you is current when you open the map. There is a fixed limit of requests per day.
-- The mod never downloads or runs updates. A map server may say that a newer version exists; you then see a link that you can open yourself.
+- **Updates:** once per game start the mod asks this repository (`download/fassung.json` on GitHub, nowhere else) whether there is a newer version. It only downloads it when you click the button in chat or run `/map update`, checks the SHA-256 sum, and swaps the jar after the game has closed. A map server cannot make the mod download anything.
+- **Biomes:** the map remembers the biomes your client already knows. While you share, they go to your map server, which shows them outside the areas of the map only to members.
 - The mod is observational only: it never moves the player, clicks, changes the inventory or otherwise plays for you, and it sends no gameplay packets to the Minecraft server.
 - The line contains a key. Do not pass it on.
 
@@ -56,6 +57,7 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 | `/map position on`/`off` | whether others see where you are (members see it everywhere) |
 | `/map world` | the world ID the map owner needs; `main`/`own` corrects rare lobby detection mistakes |
 | `/map version` | show the installed mod version and an available update |
+| `/map update` | download the newest version; it replaces this one when the game has closed |
 | `/map mail` | open your inbox (members of a map) |
 | `/map tasks` | open the tasks of the map |
 | `/map history` | your history: routes, blocks and chests |

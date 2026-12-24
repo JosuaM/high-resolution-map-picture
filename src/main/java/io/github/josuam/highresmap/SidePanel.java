@@ -23,6 +23,8 @@ import net.minecraft.network.chat.Component;
 public final class SidePanel {
     public static final int WIDTH = 220, ROW = 20, GAP = 3, PAD = 7, INNER = WIDTH - 2 * PAD;
     private static final int MARGIN = 8, TOP = 34, HEADER = 24;
+    /** Platz für die Knopfspalte am rechten Rand ({@code MapScreen}). */
+    public static final int RAIL = 28;
     private static final int WHITE = GuiStyle.WHITE, MUTED = GuiStyle.MUTED;
 
     @FunctionalInterface
@@ -92,8 +94,21 @@ public final class SidePanel {
         if (section != null) section.leave(this);
     }
 
+    private boolean wide() {
+        return section != null && section.wide();
+    }
+
+    /** Breite des Fensters: schmal, oder fast der ganze Schirm. */
+    public int width() {
+        return wide() ? Math.max(WIDTH, screen.width - 2 * MARGIN - RAIL) : WIDTH;
+    }
+
+    private int top() {
+        return wide() ? 6 : TOP;
+    }
+
     private int left() {
-        return Math.max(4, screen.width - WIDTH - MARGIN);
+        return wide() ? MARGIN : Math.max(4, screen.width - WIDTH - MARGIN - RAIL);
     }
 
     /** The screen position of a place {@code offset} pixels from the left edge of the window. */
@@ -101,19 +116,23 @@ public final class SidePanel {
         return left() + offset;
     }
 
+    /** Setzt die nächste Zeile (für Spalten nebeneinander). */
+    public void moveTo(int line) { y = line; }
+
     /** Where the next building block goes. */
     public int y() { return y; }
 
     /** Leaves room, after building blocks that do not do it themselves. */
     public void gap(int pixels) { y += pixels; }
 
-    private int viewHeight() {
+    /** So hoch ist das Fenster ohne Überschrift: was hier passt, muss nicht gescrollt werden. */
+    public int viewHeight() {
         return height - HEADER;
     }
 
     /** Builds what belongs to the current section; called whenever the screen is (re)built. */
     void build(int screenHeight) {
-        height = Math.max(120, screenHeight - TOP - MARGIN);
+        height = Math.max(120, screenHeight - top() - MARGIN);
         content.clear();
         fixed.clear();
         fields.clear();
@@ -121,13 +140,14 @@ public final class SidePanel {
         y = 0;
         // A tab may disappear while it is open (a right that was taken away, a world that was left).
         if (section != null && !section.available()) section = null;
+        height = Math.max(120, screenHeight - top() - MARGIN);
         if (section == null) return;
         try {
             section.build(this);
         } catch (RuntimeException e) {
             Features.failed(section, e);
         }
-        fixed.add(iconElement("panel_close", x(WIDTH - PAD - 20), TOP + 2, "clear", "high_resolution_map_picture.panel.close", this::close));
+        fixed.add(iconElement("panel_close", x(width() - PAD - 20), top() + 2, "clear", "high_resolution_map_picture.panel.close", this::close));
         scroll = Math.max(0, Math.min(scroll, y - viewHeight()));
         placeFields();
     }
@@ -142,6 +162,24 @@ public final class SidePanel {
     public void heading(String key) {
         content.add(new Element(key, x(PAD), y, INNER, 10, (g, left, top, w, hovered) -> g.text(font, text(key), left, top + 1, MUTED), null, false, null));
         y += 12;
+    }
+
+    /** Ein Knopf an beliebiger Stelle der Zeile; die Zeile bleibt. */
+    public void buttonAt(String id, String symbol, String key, int offset, int w, Runnable action, BooleanSupplier active, boolean chosen) {
+        boolean translated = translated(key);
+        content.add(new Element(id, x(offset), y, w, ROW, (g, left, top, ww, hovered) -> {
+            boolean on = active == null || active.getAsBoolean();
+            GuiStyle.button(g, left, top, ww, ROW, hovered || chosen, on);
+            label(g, symbol, translated ? text(key) : key, left, top, ww, !on ? 0xFF606060 : chosen ? GuiStyle.ACCENT : WHITE);
+        }, at -> { if (active == null || active.getAsBoolean()) action.run(); }, false, null));
+    }
+
+    /** Veränderlicher Text an beliebiger Stelle; die Zeile bleibt. */
+    public void textAt(Supplier<String> words, IntSupplier color, int offset, int w, int lines) {
+        content.add(new Element("text", x(offset), y, w, lines * 10, (g, left, top, ww, hovered) -> {
+            List<String> rows = wrap(words.get(), ww);
+            for (int i = 0; i < Math.min(lines, rows.size()); i++) g.text(font, rows.get(i), left, top + 1 + i * 10, color.getAsInt());
+        }, null, false, null));
     }
 
     /** A thin line between the groups. */
@@ -355,9 +393,9 @@ public final class SidePanel {
 
     private void placeFields() {
         for (Field f : fields) {
-            int top = TOP + HEADER + f.y() - scroll;
+            int top = top() + HEADER + f.y() - scroll;
             f.box().setY(top);
-            f.box().setVisible(section != null && top >= TOP + HEADER - 2 && top + ROW <= TOP + HEADER + viewHeight() + 2);
+            f.box().setVisible(section != null && top >= top() + HEADER - 2 && top + ROW <= top() + HEADER + viewHeight() + 2);
         }
     }
 
@@ -374,15 +412,15 @@ public final class SidePanel {
     void draw(GuiGraphicsExtractor g, int mouseX, int mouseY) {
         if (section == null) return;
         int left = left();
-        GuiStyle.panel(g, left, TOP, WIDTH, height);
+        GuiStyle.panel(g, left, top(), width(), height);
         String title = text(section.titleKey());
-        g.text(font, title, left + PAD + 2, TOP + 7, WHITE);
-        g.fill(left + PAD, TOP + HEADER - 3, left + WIDTH - PAD, TOP + HEADER - 2, 0xFF707070);
+        g.text(font, title, left + PAD + 2, top() + 7, WHITE);
+        g.fill(left + PAD, top() + HEADER - 3, left + width() - PAD, top() + HEADER - 2, 0xFF707070);
         String tip = null;
-        int topBound = TOP + HEADER, bottom = TOP + HEADER + viewHeight();
-        g.enableScissor(left + 1, topBound, left + WIDTH - 1, bottom);
+        int topBound = top() + HEADER, bottom = top() + HEADER + viewHeight();
+        g.enableScissor(left + 1, topBound, left + width() - 1, bottom);
         for (Element e : content) {
-            int top = TOP + HEADER + e.y() - scroll;
+            int top = top() + HEADER + e.y() - scroll;
             if (top + e.h() < topBound || top > bottom) continue;
             boolean hovered = inside(e, mouseX, mouseY, top) && mouseY >= topBound && mouseY < bottom;
             e.painter().paint(g, e.x(), top, e.w(), hovered);
@@ -399,7 +437,7 @@ public final class SidePanel {
             int trackTop = topBound + 2, trackHeight = viewHeight() - 4;
             int knobHeight = Math.max(12, trackHeight * viewHeight() / y);
             int knobY = trackTop + (trackHeight - knobHeight) * scroll / Math.max(1, y - viewHeight());
-            int sx = left + WIDTH - 5;
+            int sx = left + width() - 5;
             g.fill(sx, trackTop, sx + 2, trackTop + trackHeight, 0xFF303030);
             g.fill(sx, knobY, sx + 2, knobY + knobHeight, 0xFFA0A0A0);
         }
@@ -412,7 +450,7 @@ public final class SidePanel {
 
     /** Whether the mouse is inside the floating window (so the map must not move). */
     boolean contains(double mouseX, double mouseY) {
-        return section != null && mouseX >= left() && mouseX < left() + WIDTH && mouseY >= TOP && mouseY < TOP + height;
+        return section != null && mouseX >= left() && mouseX < left() + width() && mouseY >= top() && mouseY < top() + height;
     }
 
     /** A click in the panel. Later elements lie on top of earlier ones (the arrows on the resolution). */
@@ -421,9 +459,9 @@ public final class SidePanel {
             boolean scrolls = list == content;
             for (int i = list.size() - 1; i >= 0; i--) {
                 Element e = list.get(i);
-                int top = scrolls ? TOP + HEADER + e.y() - scroll : e.y();
+                int top = scrolls ? top() + HEADER + e.y() - scroll : e.y();
                 if (e.press() == null || !inside(e, mouseX, mouseY, top)
-                        || scrolls && (mouseY < TOP + HEADER || mouseY >= TOP + HEADER + viewHeight())) continue;
+                        || scrolls && (mouseY < top() + HEADER || mouseY >= top() + HEADER + viewHeight())) continue;
                 if (e.drag()) dragged = e;
                 // In the game log, so that "nothing happens when I click" can be looked up.
                 HighResMapClient.LOG.info("Map menu: {}", e.id());

@@ -55,6 +55,14 @@ public final class Part {
 
     /** @param known block name to the number the map already has for it */
     public static byte[] encode(List<Outbox.Item> items, Map<String, Integer> known) {
+        return encode(items, known, false);
+    }
+
+    /**
+     * @param old the columns come from an old map (Xaero): the map server takes them only for chunks nobody has seen. Such a
+     *            part must carry whole chunks, the next one for the same chunk would be refused.
+     */
+    public static byte[] encode(List<Outbox.Item> items, Map<String, Integer> known, boolean old) {
         Map<String, List<Outbox.Item>> dimensions = new LinkedHashMap<>();
         for (Outbox.Item item : items) dimensions.computeIfAbsent(item.dimension(), d -> new ArrayList<>()).add(item);
         Map<String, Integer> own = new LinkedHashMap<>();
@@ -97,6 +105,7 @@ public final class Part {
         JsonObject head = new JsonObject();
         head.add("tex", tex);
         head.add("n", counts);
+        if (old) head.addProperty("alt", true);
         byte[] text = head.toString().getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {

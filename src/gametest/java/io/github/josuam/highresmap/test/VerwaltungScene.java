@@ -65,7 +65,7 @@ final class VerwaltungScene {
             // ----- Reiter, Übersicht, Spieler
             ctx.setScreen(MapScreen::new);
             ctx.waitTicks(10);
-            expect(ctx.computeOnClient(mc -> screen(mc).tabs()).containsAll(java.util.List.of("search", "admin")), "Both tabs in the bar");
+            expect(ctx.computeOnClient(mc -> screen(mc).tabs()).contains("admin"), "The admin tab");
             ctx.runOnClient(mc -> screen(mc).open("admin"));
             press(ctx, "admin_players");
             ctx.takeScreenshot("verwaltung-1-spieler");

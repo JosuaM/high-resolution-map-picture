@@ -5,6 +5,7 @@ import io.github.josuam.highresmap.share.core.NetStats;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -19,7 +20,8 @@ final class Hud {
 
     static void draw(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (!Settings.enabled || mc.player == null || mc.gui.screen() != null) return;
+        // Beim Tippen im Chat bleibt alles stehen (die Minimap soll dabei nicht verschwinden).
+        if (!Settings.enabled || mc.player == null || mc.gui.screen() != null && !(mc.gui.screen() instanceof ChatScreen)) return;
         Features.each(feature -> feature.hud(g));
         if (Settings.network) network(g, mc.font, g.guiWidth());
         Font font = mc.font;

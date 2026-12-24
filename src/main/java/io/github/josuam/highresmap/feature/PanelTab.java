@@ -26,6 +26,9 @@ public abstract class PanelTab {
     /** Ob es den Reiter gibt. Wer ein Recht nicht hat, sieht ihn gar nicht (nie ausgegraut). */
     public boolean available() { return true; }
 
+    /** Ob der Reiter fast den ganzen Schirm braucht (die Post); sonst ist sein Fenster schmal. */
+    public boolean wide() { return false; }
+
     /** Baut den Inhalt mit den Bausteinen von {@link SidePanel}; bei jeder Änderung neu. */
     public abstract void build(SidePanel panel);
 

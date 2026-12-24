@@ -45,5 +45,9 @@
   "hrmp_tasks.set.pinned.left": "Pinned: left",
   "hrmp_tasks.set.pinned.right": "Pinned: right",
   "hrmp_tasks.set.pinned.free": "Pinned: free",
-  "hrmp_tasks.set.deaths": "Show death points"
+  "hrmp_tasks.set.deaths": "Show death points",
+  "hrmp_tasks.deaths.title": "Deaths",
+  "hrmp_tasks.deaths.map": "On the map",
+  "hrmp_tasks.deaths.world": "In the world",
+  "hrmp_tasks.deaths.none": "No deaths yet"
 }

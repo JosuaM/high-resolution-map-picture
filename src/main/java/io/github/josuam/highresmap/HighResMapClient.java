@@ -7,7 +7,9 @@ import io.github.josuam.highresmap.core.MapStore;
 import io.github.josuam.highresmap.core.Names;
 import io.github.josuam.highresmap.core.Region;
 import io.github.josuam.highresmap.core.Worlds;
+import io.github.josuam.highresmap.biome.Biomes;
 import io.github.josuam.highresmap.core.XaeroImport;
+import io.github.josuam.highresmap.share.XaeroUpload;
 import io.github.josuam.highresmap.commands.Commands;
 import io.github.josuam.highresmap.feature.Feature;
 import io.github.josuam.highresmap.feature.Features;
@@ -53,6 +55,10 @@ public final class HighResMapClient implements ClientModInitializer {
     public static final String MOD_ID = "high_resolution_map_picture";
     public static final Logger LOG = LoggerFactory.getLogger(MOD_ID);
     static KeyMapping openKey;
+    /** Die Gruppe in der Tastenbelegung, für alle Tasten der Mod. */
+    public static KeyMapping.Category keyCategory;
+    /** Öffnet die Karte mit fokussiertem Suchfeld; von Haus aus J. */
+    static KeyMapping searchKey;
     /** Set by a command: the map opens on the next tick with this section of the panel ({@code gallery}: the gallery). */
     private static String openRequested;
     /** Just switched on in the question screen: the map opens as soon as the world is recognised. */
@@ -89,19 +95,22 @@ public final class HighResMapClient implements ClientModInitializer {
         Settings.load();
         MapTextures.registerImageReaders();
         ShareClient.init();
-        KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "map"));
+        KeyMapping.Category category = keyCategory = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(MOD_ID, "map"));
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.high_resolution_map_picture.open", InputConstants.KEY_K, category));
+        searchKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.high_resolution_map_picture.search", InputConstants.KEY_J, category));
 
         ClientChunkEvents.CHUNK_LOAD.register((level, chunk) -> {
             if (!prepare(Minecraft.getInstance(), level) || Settings.mini) return;
             scanner.chunkLoaded(chunk.getPos());
         });
+        Biomes.init();
         ClientLifecycleEvents.CLIENT_STARTED.register(mc -> KeyMemory.restore(mc, openKey));
         ClientTickEvents.END_CLIENT_TICK.register(HighResMapClient::tick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> { leaveWorld(); WorldGuard.reset(); });
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             if (store != null) store.saveAll();
             if (times != null) times.save();
+            Biomes.save();
             awaitPendingSave(); // die gerade verlassene Welt schreibt vielleicht noch
         }, "hrmp-save"));
 
@@ -336,6 +345,9 @@ public final class HighResMapClient implements ClientModInitializer {
         while (openKey.consumeClick()) {
             if (mc.level != null && mc.gui.screen() == null) openMap("menu");
         }
+        while (searchKey.consumeClick()) {
+            if (mc.level != null && mc.gui.screen() == null) openMap("search");
+        }
         // The chat closes itself after sending a command and would close a screen opened right away.
         if (openRequested != null) {
             String section = openRequested;
@@ -353,6 +365,7 @@ public final class HighResMapClient implements ClientModInitializer {
             pickedLayer = null;
         }
         boolean shared = level != null && mc.player != null && Settings.enabled && Settings.view && !Settings.mini;
+        Biomes.tick(level, Settings.enabled && level != null ? store(level) : null);
         SharedMap.tick(shared ? store : null, shared ? ShareClient.mapHere() : null, ShareClient.mapAbout());
         if (shared && !(mc.gui.screen() instanceof MapScreen)) {
             // The shared map keeps itself up to date around you while the map is closed: the line stays open, changes
@@ -578,6 +591,8 @@ public final class HighResMapClient implements ClientModInitializer {
                 });
                 renderStatus = Component.translatable("high_resolution_map_picture.xaero.done", result.chunks());
                 MapTextures.discardAll();
+                // Verbunden: was aus Xaero stammt und auf der gemeinsamen Karte fehlt, geht auch dorthin.
+                if (!renderCancelled && store == s) Minecraft.getInstance().execute(() -> XaeroUpload.start(s, profiles));
             } catch (Exception | OutOfMemoryError ex) {
                 renderFailed = true;
                 renderStatus = Component.translatable("high_resolution_map_picture.status.failed", String.valueOf(ex.getMessage()));
@@ -624,6 +639,9 @@ public final class HighResMapClient implements ClientModInitializer {
                     @Override public boolean cancelled() { return renderCancelled; }
                 }, label, world);
                 Previews.write(s, layer, request, result.image());
+                long took = System.currentTimeMillis() - renderStarted;
+                // Für die Beispiele zur Dauer: so schnell ist dieser Rechner.
+                if (took > 1500) Settings.setOption("render.rate", Long.toString(result.pixelWidth() * result.pixelHeight() * 1000L / took));
                 lastExport = result.image();
                 renderStatus = Component.translatable("high_resolution_map_picture.status.done", result.image().getFileName().toString(),
                         result.pixelWidth(), result.pixelHeight(), megabytes(result.bytes()));

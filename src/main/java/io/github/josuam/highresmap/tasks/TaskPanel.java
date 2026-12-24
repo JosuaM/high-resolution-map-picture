@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.tasks;
 
+import io.github.josuam.highresmap.Settings;
 import static io.github.josuam.highresmap.SidePanel.GAP;
 import static io.github.josuam.highresmap.SidePanel.INNER;
 import static io.github.josuam.highresmap.SidePanel.PAD;
@@ -23,7 +24,7 @@ public final class TaskPanel extends PanelTab {
     private static final String T = "hrmp_tasks.";
     private static final int PAGE = 6, LINE = 24;
 
-    private String filter = Tasks.OPEN, title = "", description = "";
+    private String filter = Settings.option("tasks.filter", Tasks.OPEN), title = "", description = "";
     private boolean form, open, sending;
     /** Die Aufgabe, die gerade bearbeitet wird, und ihre Materialzeilen. */
     private Tasks.Task editing;
@@ -118,6 +119,7 @@ public final class TaskPanel extends PanelTab {
 
     private void show(SidePanel panel, String which) {
         filter = which;
+        Settings.setOption("tasks.filter", which);
         page = 0;
         status = null;
         TaskFeature.selected = "";

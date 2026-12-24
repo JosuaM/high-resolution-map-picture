@@ -10,6 +10,7 @@ import io.github.josuam.highresmap.GuiStyle;
 import io.github.josuam.highresmap.HighResMapClient;
 import io.github.josuam.highresmap.ModLanguage;
 import io.github.josuam.highresmap.help.HelpFeature;
+import io.github.josuam.highresmap.BiomeLayer;
 import io.github.josuam.highresmap.Settings;
 import io.github.josuam.highresmap.SidePanel;
 import io.github.josuam.highresmap.feature.Features;
@@ -75,6 +76,10 @@ public final class SettingsPanel extends PanelTab {
         }
         panel.toggle("light", "high_resolution_map_picture.panel.light", () -> Settings.lighting, () -> { Settings.lighting = !Settings.lighting; Settings.save(); },
                 "high_resolution_map_picture.panel.light_tip");
+        panel.toggle("biome_names", "high_resolution_map_picture.panel.biome_names", BiomeLayer::names,
+                () -> Settings.setOption("biome_names", BiomeLayer.names() ? null : "on"));
+        panel.toggle("biome_borders", "high_resolution_map_picture.panel.biome_borders", BiomeLayer::borders,
+                () -> Settings.setOption("biome_borders", BiomeLayer.borders() ? null : "on"));
         panel.toggle("hud", "high_resolution_map_picture.panel.hud", () -> Settings.hud, () -> { Settings.hud = !Settings.hud; Settings.save(); },
                 "high_resolution_map_picture.panel.hud_tip");
         panel.toggle("network", "high_resolution_map_picture.panel.network", () -> Settings.network, () -> { Settings.network = !Settings.network; Settings.save(); },
@@ -92,6 +97,14 @@ public final class SettingsPanel extends PanelTab {
             panel.rebuild();
         }, null);
         autoJoin(panel);
+        if (HighResMapClient.store() != null) {
+            // Was sonst keinen eigenen Knopf mehr hat: der Verlauf und die Bereiche.
+            panel.button("history", "age", "hrmp_trail.title", () -> panel.screen().open("trail"), null);
+            panel.button("areas", "area", "high_resolution_map_picture.panel.areas", () -> {
+                PicturePanel.askAreas();
+                panel.screen().open("picture");
+            }, null);
+        }
         Features.each(feature -> feature.settings(panel));
         if (Minecraft.getInstance().level != null) layers(panel);
         panel.gap(4);

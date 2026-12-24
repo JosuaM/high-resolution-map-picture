@@ -11,8 +11,8 @@ import java.util.Map;
 
 /** Die Sprache der Mod-Texte: von Haus aus die des Spiels, in den Einstellungen auch fest Deutsch oder Englisch. */
 public final class ModLanguage {
-    private static final String[] NAMESPACES = {MOD(), "hrmp_admin", "hrmp_daynight", "hrmp_drawing", "hrmp_friends", "hrmp_inbox",
-            "hrmp_report", "hrmp_tasks", "hrmp_trail", "hrmp_waypoints"};
+    private static final String[] NAMESPACES = {MOD(), "hrmp_admin", "hrmp_daynight", "hrmp_drawing", "hrmp_friends", "hrmp_inbox", "hrmp_minimap",
+            "hrmp_report", "hrmp_stats", "hrmp_tasks", "hrmp_trail", "hrmp_waypoints"};
     /** "" wie das Spiel. */
     public static final List<String> CHOICES = List.of("", "de_de", "en_us");
     private static volatile Map<String, String> texts = Map.of();

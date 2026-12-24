@@ -1,5 +1,6 @@
 package io.github.josuam.highresmap.panel;
 
+import io.github.josuam.highresmap.Settings;
 import static io.github.josuam.highresmap.SidePanel.GAP;
 import static io.github.josuam.highresmap.SidePanel.INNER;
 import static io.github.josuam.highresmap.SidePanel.PAD;
@@ -46,8 +47,15 @@ public final class AdminPanel extends PanelTab {
     private static AdminPanel drawing;
 
     private SidePanel panel;
-    private Section section = Section.OVERVIEW;
-    private Kind kind = Kind.LOCK;
+    private Section section = saved(Section.class, "admin.section", Section.OVERVIEW);
+    private Kind kind = saved(Kind.class, "admin.kind", Kind.LOCK);
+
+    /** Die zuletzt gewählte Seite bleibt über den Neustart. */
+    private static <E extends Enum<E>> E saved(Class<E> type, String key, E fallback) {
+        String name = Settings.option(key, fallback.name());
+        for (E value : type.getEnumConstants()) if (value.name().equals(name)) return value;
+        return fallback;
+    }
     private JsonObject stand;
     private boolean loading, tried;
     private String status = "";
@@ -105,6 +113,7 @@ public final class AdminPanel extends PanelTab {
             String id = s.name().toLowerCase(Locale.ROOT);
             panel.choice("admin_" + id, T + "section." + id, s == section, () -> {
                 section = s;
+                Settings.setOption("admin.section", s.name());
                 editing = null;
                 panel.unask();
                 panel.rebuild();
@@ -337,6 +346,7 @@ public final class AdminPanel extends PanelTab {
         String id = k.name().toLowerCase(Locale.ROOT);
         panel.choice("admin_kind_" + id, T + "kind." + id, k == kind, () -> {
             kind = k;
+            Settings.setOption("admin.kind", k.name());
             editing = null;
             panel.unask();
             panel.rebuild();

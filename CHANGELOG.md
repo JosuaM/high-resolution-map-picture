@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.40.0
+**Großes Update**
+
+- Neuer Name: Die Mod heißt jetzt Milo’s Map. Karte, Einstellungen, Verbindung und eigene Tasten ziehen beim ersten Start mit um; die alte Datei „High Resolution Map Picture“ darf nicht daneben liegen.
+- Sets vom Kartenserver heißen in Xaero „[Online] …“. Im Reiter Wegpunkte zeigt ein Haken, was in Xaero ist, und ein Kreispfeil, was live mitläuft.
+- /playtime wird richtig gelesen: Gesamtzeit und alle Server einzeln, auch auf der Stats-Seite. Die bisher falschen Werte sind weg; einmal /playtime eingeben.
+- Fehler melden geht jetzt auch ohne Kartenverbindung.
+- Kreaturen auf Karte und Minimap: Monster, Tiere, Dorfbewohner und auf Wunsch Gegenstände, mit ihrem Gesicht, kleiner als Spielerköpfe. Alles einstellbar unter /map creatures.
+- Server können Funktionen verbieten (Karte, Minimap, Kreaturen, Höhlenansicht, Wegpunkte, Spieler). Xaeros Verbote gelten auch hier.
+
 ## 0.39.1
 **Fehlerbehebung**
 

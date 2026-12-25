@@ -1,7 +1,0 @@
-{
-  "required": true,
-  "package": "io.github.josuam.highresmap.tasks.mixin",
-  "compatibilityLevel": "JAVA_25",
-  "client": ["ContainerAccessor"],
-  "injectors": { "defaultRequire": 1 }
-}

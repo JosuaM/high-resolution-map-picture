@@ -1,0 +1,7 @@
+{
+  "milosmap_report.title": "Bug report",
+  "milosmap_report.intro": "This will be sent. Kept 7 days, only team and owner can read it.",
+  "milosmap_report.note": "Your message (optional): what happened?",
+  "milosmap_report.send": "Send",
+  "milosmap_report.collecting": "Collecting …"
+}

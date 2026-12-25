@@ -1,0 +1,12 @@
+{
+  "milosmap_drawing.title": "Zeichnen",
+  "milosmap_drawing.start": "Zeichnen",
+  "milosmap_drawing.close": "Fertig",
+  "milosmap_drawing.pen": "Stift",
+  "milosmap_drawing.line": "Linie",
+  "milosmap_drawing.rect": "Rechteck",
+  "milosmap_drawing.eraser": "Radierer",
+  "milosmap_drawing.color": "Farbe",
+  "milosmap_drawing.show": "Zeichnungen zeigen",
+  "milosmap_drawing.hide": "Zeichnungen ausblenden"
+}

@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.github.josuam.milosmap.tasks.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["ContainerAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -1,0 +1,21 @@
+{
+  "milosmap_minimap.settings": "Minimap",
+  "milosmap_minimap.title": "Minimap – ziehen zum Verschieben",
+  "milosmap_minimap.on": "Minimap: %s",
+  "milosmap_minimap.size": "Größe: %s",
+  "milosmap_minimap.round": "Rundheit: %s %%",
+  "milosmap_minimap.zoom": "Zoom: %s",
+  "milosmap_minimap.border": "Umrandung: %s",
+  "milosmap_minimap.thickness": "Dicke: %s",
+  "milosmap_minimap.players": "Spieler: %s",
+  "milosmap_minimap.points": "Wegpunkte: %s",
+  "milosmap_minimap.marks.off": "aus",
+  "milosmap_minimap.marks.inside": "im Ausschnitt",
+  "milosmap_minimap.marks.edge": "auch am Rand",
+  "milosmap_minimap.coords": "Koordinaten: %s",
+  "milosmap_minimap.reset": "Zurücksetzen",
+  "milosmap_minimap.help": "/map minimap – Minimap einstellen (N an/aus, Pfeil hoch/runter Zoom)",
+  "key.milosmap_minimap.toggle": "Minimap an/aus",
+  "key.milosmap_minimap.zoom_in": "Minimap näher",
+  "key.milosmap_minimap.zoom_out": "Minimap weiter"
+}

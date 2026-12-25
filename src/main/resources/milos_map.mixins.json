@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "io.github.josuam.milosmap.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["LevelChunkMixin", "KeyboardHandlerMixin", "MouseHandlerMixin", "SpriteContentsAccessor", "ClientLanguageMixin", "WindowMixin", "GuiGraphicsAccessor", "AgeableMobRendererAccessor"],
+  "injectors": { "defaultRequire": 1 }
+}

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "high_resolution_map_picture_test",
+  "id": "milos_map_test",
   "version": "1.0.0",
-  "name": "High Resolution Map Picture Test",
+  "name": "Milo’s Map Test",
   "environment": "client",
-  "entrypoints": { "fabric-client-gametest": ["io.github.josuam.highresmap.test.HighResMapClientTest", "io.github.josuam.highresmap.test.ShareClientTest"] },
-  "depends": { "high_resolution_map_picture": "*" }
+  "entrypoints": { "fabric-client-gametest": ["io.github.josuam.milosmap.test.MilosMapClientTest", "io.github.josuam.milosmap.test.ShareClientTest"] },
+  "depends": { "milos_map": "*" }
 }

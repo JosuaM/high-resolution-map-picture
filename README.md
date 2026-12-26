@@ -84,6 +84,10 @@ On maps that offer it, members build a cave map together in three levels (Y 40, 
 
 Monsters, animals, villagers and (optionally) items around you appear on the map and minimap with their faces, always smaller than player heads. `/map creatures` turns kinds on or off, switches between heads and dots and sets size and height range. Players are not part of this: they only appear if they share their location.
 
+## Your own web map
+
+Want the live web map for your own server? [**milos-map-server**](https://github.com/JosuaM/milos-map-server) sets up the website and the map server in your own free Cloudflare account (instructions in German).
+
 ## For server owners: switching features off
 
 Send players a **system message** (a plugin, function, command block or console `tellraw`) that contains a code. A code is a word with `§` in front of every letter, so the message looks empty. It lasts until the player joins a world again; send it on every join. Player chat is never read.

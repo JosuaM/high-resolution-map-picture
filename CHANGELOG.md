@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.43.0
+**Großes Update**
+
+- Höhlenkarte stufenlos: Der Regler wählt jede Höhe von Y -60 bis 99 und zeigt an jeder Stelle den höchsten Höhlenboden darunter, im Spiel und auf der Webseite.
+- Auf der großen Karte sitzt der Regler unter der Ebenenauswahl; die Minimap folgt unter der Erde deiner Höhe.
+- Höhlen übereinander bleiben erhalten, auch Höhlen in Bergen bis Y 99.
+
 ## 0.42.0
 **Großes Update**
 

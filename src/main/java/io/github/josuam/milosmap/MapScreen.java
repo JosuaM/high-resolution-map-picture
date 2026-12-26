@@ -24,7 +24,9 @@ import io.github.josuam.milosmap.feature.MapView;
 import io.github.josuam.milosmap.feature.PanelTab;
 import io.github.josuam.milosmap.inbox.InboxPanel;
 import io.github.josuam.milosmap.panel.Tabs;
+import io.github.josuam.milosmap.share.CaveWatcher;
 import io.github.josuam.milosmap.share.ShareClient;
+import io.github.josuam.milosmap.share.core.Caves;
 import io.github.josuam.milosmap.share.core.Worlds;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -390,6 +392,9 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             sharedRegions = Set.of();
         }
         MilosMapClient.pickedLayer = layer.equals(MilosMapClient.currentLayer()) ? null : layer;
+        // Unter der Erde beginnt der Regler auf deiner Höhe.
+        Minecraft mc = Minecraft.getInstance();
+        if (Names.isCave(layer) && CaveWatcher.underground(mc)) SharedMap.caveY(mc.player.getBlockY() + SharedMap.ABOVE_FEET);
         lastListing = 0;
         rebuildWidgets();
     }
@@ -1300,7 +1305,10 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         String shown = font.plainSubstrByWidth(layerName(MilosMapClient.viewedLayer()), wide - 26);
         g.text(font, shown, DROP_X + 7, UI_TOP + 6, GuiStyle.WHITE);
         g.text(font, layerOpen ? "▴" : "▾", DROP_X + wide - 13, UI_TOP + 6, GuiStyle.WHITE);
-        if (!layerOpen) return;
+        if (!layerOpen) {
+            drawCaveSlider(g, mx, my);
+            return;
+        }
         List<String> layers = dropdownLayers();
         layerScroll = Math.max(0, Math.min(layerScroll, Math.max(0, layers.size() - DROP_ROWS)));
         int rows = Math.min(DROP_ROWS, layers.size());
@@ -1325,9 +1333,42 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         }
     }
 
+    // ----- The height of the cave map, below the dropdown ------------------------------------------------------------------
+
+    private static final int SLIDER_TOP = UI_TOP + ICON + 2, SLIDER_PAD = 6;
+    private boolean draggingCave;
+
+    private boolean caveShown() {
+        return Names.isCave(MilosMapClient.viewedLayer());
+    }
+
+    private void drawCaveSlider(GuiGraphicsExtractor g, int mx, int my) {
+        if (!caveShown()) return;
+        boolean active = draggingCave || inside(mx, my, DROP_X, SLIDER_TOP, DROP_W, ICON);
+        g.fill(DROP_X, SLIDER_TOP, DROP_X + DROP_W, SLIDER_TOP + ICON, active ? 0xF4101010 : 0x90101010);
+        g.outline(DROP_X, SLIDER_TOP, DROP_W, ICON, active ? 0xFFA0A0A0 : 0x80808080);
+        int height = SharedMap.caveY(), track = DROP_W - 2 * SLIDER_PAD;
+        int knob = DROP_X + SLIDER_PAD + (height - Caves.LOWEST) * track / (Caves.HIGHEST - Caves.LOWEST);
+        g.fill(DROP_X + SLIDER_PAD, SLIDER_TOP + ICON - 6, DROP_X + SLIDER_PAD + track, SLIDER_TOP + ICON - 4, 0xFF505050);
+        g.fill(knob - 2, SLIDER_TOP + ICON - 9, knob + 2, SLIDER_TOP + ICON - 2, GuiStyle.WHITE);
+        g.text(font, "Y " + height, DROP_X + 7, SLIDER_TOP + 4, GuiStyle.WHITE);
+    }
+
+    private void dragCave(double x) {
+        double part = (x - DROP_X - SLIDER_PAD) / (DROP_W - 2 * SLIDER_PAD);
+        SharedMap.caveY((int) Math.round(Caves.LOWEST + part * (Caves.HIGHEST - Caves.LOWEST)));
+    }
+
+    private boolean clickCaveSlider(double x, double y) {
+        if (layerOpen || !caveShown() || MilosMapClient.store() == null || panel.section() != null && panel.section().wide()) return false;
+        if (!inside(x, y, DROP_X, SLIDER_TOP, DROP_W, ICON)) return false;
+        draggingCave = true;
+        dragCave(x);
+        return true;
+    }
+
     private static String layerName(String layer) {
-        Integer cave = Names.caveHeight(layer);
-        if (cave != null) return Component.translatable("milos_map.screen.cave", cave).getString();
+        if (Names.isCave(layer)) return text("milos_map.screen.cave");
         return Names.isRoof(layer) && Names.dimensionOf(layer).equals("minecraft_the_nether") ? text("milos_map.screen.nether_roof") : Names.label(layer);
     }
 
@@ -1494,7 +1535,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
             setFocused(null);
             return true;
         }
-        if (e.button() == LEFT && clickDropdown(e.x(), e.y())) {
+        if (e.button() == LEFT && (clickDropdown(e.x(), e.y()) || clickCaveSlider(e.x(), e.y()))) {
             setFocused(null);
             return true;
         }
@@ -1550,6 +1591,10 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
+        if (e.button() == LEFT && draggingCave) {
+            dragCave(e.x());
+            return true;
+        }
         if (e.button() == LEFT && panel.drag(e.x())) return true;
         if (held != null) {
             held.mouseDragged(this, e);
@@ -1579,6 +1624,10 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
 
     @Override
     public boolean mouseReleased(MouseButtonEvent e) {
+        if (draggingCave && e.button() == LEFT) {
+            draggingCave = false;
+            return true;
+        }
         if (held != null) {
             held.mouseReleased(this, e);
             held = null;

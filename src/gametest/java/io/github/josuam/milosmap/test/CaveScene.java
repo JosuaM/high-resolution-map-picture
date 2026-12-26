@@ -48,11 +48,14 @@ final class CaveScene {
             server.runCommand("tp @a " + X + " 80 " + Z);
             ctx.waitTicks(100);
             // Ein Felsblock und darin eine Halle, ein Gang, ein See und etwas Erz.
-            for (int y = -4; y <= 30; y++) server.runCommand("fill " + (X - 40) + " " + y + " " + (Z - 40) + " " + (X + 39) + " " + y + " " + (Z + 39) + " minecraft:stone");
+            for (int y = -10; y <= 30; y++) server.runCommand("fill " + (X - 40) + " " + y + " " + (Z - 40) + " " + (X + 39) + " " + y + " " + (Z + 39) + " minecraft:stone");
             server.runCommand(fill(-10, 0, -8, 10, 5, 8, "air"));
             server.runCommand(fill(11, 0, -1, 34, 3, 2, "air"));
             server.runCommand(fill(-34, 0, 3, -11, 3, 6, "air"));
             server.runCommand(fill(20, 0, -24, 23, 3, -2, "air"));
+            // Darunter, nur 6 Bloecke tiefer, ein Kreuzgang: Ihn sieht man erst, wenn der Regler unter die Halle geht.
+            server.runCommand(fill(-20, -6, -14, 20, -4, -12, "air"));
+            server.runCommand(fill(-2, -6, -28, 1, -4, 20, "air"));
             server.runCommand(fill(-8, -1, -6, -3, -1, -1, "water"));
             server.runCommand(fill(4, -1, 2, 8, -1, 6, "lava"));
             server.runCommand(fill(6, -1, -6, 8, -1, -4, "diamond_ore"));
@@ -73,11 +76,11 @@ final class CaveScene {
             ctx.waitTicks(20);
             ctx.runOnClient(mc -> ShareClient.share(true, line));
             ctx.waitFor(mc -> CaveWatcher.available(), 1200);
-            ctx.waitFor(mc -> CaveWatcher.level(mc) == 1, 200);
+            ctx.waitFor(mc -> CaveWatcher.underground(mc), 200);
             // 25 Chunks, einer alle 5 Ticks, dazu Senden und Zurückkommen.
             ctx.waitTicks(600);
             ctx.takeScreenshot("hoehlen-1-minimap");
-            String layer = Names.caveLayer(0);
+            String layer = Names.CAVE;
             ctx.runOnClient(mc -> {
                 MilosMapClient.pickLayer(layer);
                 MapScreen.lookAt(X, Z, 5);
@@ -86,6 +89,9 @@ final class CaveScene {
             ctx.waitFor(mc -> SharedMap.live(), 900);
             ctx.waitTicks(300);
             ctx.takeScreenshot("hoehlen-2-karte");
+            ctx.runOnClient(mc -> SharedMap.caveY(-4));
+            ctx.waitTicks(150);
+            ctx.takeScreenshot("hoehlen-2b-tiefer");
             ctx.setScreen(() -> null);
             ctx.runOnClient(mc -> MinimapSettings.caves(false));
             ctx.waitTicks(100);

@@ -490,5 +490,11 @@
   "minecraft": "26.4.1",
   "datum": "2026-12-26",
   "sha256": "3bbf578fac869ffe0b21db6164097811336c7263cc1b476f586ee657f46f358a"
+ },
+ {
+  "version": "0.43.0",
+  "minecraft": "26.4.1",
+  "datum": "2026-12-26",
+  "sha256": "7ac0a56009f78bdf2631d9db27a9bc5e5f97e09af93e6b2d91850332855c0591"
  }
 ]

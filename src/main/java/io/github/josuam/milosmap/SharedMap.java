@@ -1,5 +1,8 @@
 package io.github.josuam.milosmap;
 
+import java.util.function.IntPredicate;
+import io.github.josuam.milosmap.share.core.Caves;
+import io.github.josuam.milosmap.core.Names;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -101,16 +104,34 @@ public final class SharedMap {
 
     private SharedMap() {}
 
+    // ----- The heights of the cave map -------------------------------------------------------------------------------------
+
+    /** Not a dimension of the map server: the cave map, put together from its bands. */
+    private static final String CAVES = "overworld_h";
+    /** A floor this far above the feet still counts: steps and slopes around you. */
+    static final int ABOVE_FEET = 3;
+    /** The picked height (map screen) and the one around you (minimap). */
+    private static volatile int caveY = 40, nearCaveY = 40;
+
+    public static int caveY() {
+        return caveY;
+    }
+
+    public static void caveY(int y) {
+        caveY = Math.max(Caves.LOWEST, Math.min(Caves.HIGHEST, y));
+    }
+
+    /** The minimap is not rebuilt for every single step up or down. */
+    static void nearCaveY(int y) {
+        if (Math.abs(y - nearCaveY) >= 3) nearCaveY = y;
+    }
+
     // ----- What the game asks ----------------------------------------------------------------------------------------------
 
     /** The server dimension that belongs on top of a layer, or {@code null} (a height under the nether ceiling has none). */
     private static String dimensionFor(String layer) {
         if (layer.equals("minecraft_overworld")) return "overworld";
-        Integer cave = io.github.josuam.milosmap.core.Names.caveHeight(layer);
-        if (cave != null) {
-            int level = io.github.josuam.milosmap.share.core.Caves.ofHeight(cave);
-            return level < 0 ? null : io.github.josuam.milosmap.share.core.Caves.dimension(level);
-        }
+        if (io.github.josuam.milosmap.core.Names.isCave(layer)) return CAVES;
         if (layer.equals("minecraft_the_nether_roof")) return "nether";
         if (layer.equals("minecraft_the_end")) return "end";
         return null;
@@ -657,6 +678,7 @@ public final class SharedMap {
 
         /** Builds one tile if something about it changed. Returns whether it did any work. */
         private boolean build(String layer, String dimension, int rx, int rz) throws IOException, InterruptedException {
+            if (dimension.endsWith(CAVES)) return buildCave(layer, dimension, rx, rz);
             boolean heard = greeted && open.greeted, members = heard && hidden.greeted;
             String shared = MapStore.sharedLayer(layer), key = shared + "." + rx + "." + rz;
             StringBuilder now = new StringBuilder().append(heard ? open.epoch + "." + open.removed : "?");
@@ -773,6 +795,109 @@ public final class SharedMap {
             return true;
         }
 
+        /** The server dimensions of the bands of the cave map, the topmost first. */
+        private List<String> bands() {
+            List<String> all = new ArrayList<>(Caves.BANDS);
+            for (int band = 0; band < Caves.BANDS; band++) all.add(prefix.isEmpty() ? Caves.dimension(band) : prefix + "_" + Caves.dimension(band));
+            return all;
+        }
+
+        /** One tile of the cave map: only from the members' layer, every column seen from the chosen height. */
+        private boolean buildCave(String layer, String dimension, int rx, int rz) throws IOException, InterruptedException {
+            if (!greeted || !hidden.greeted) return false;
+            int y = layer.equals(Names.CAVE_NEAR) ? nearCaveY : caveY;
+            String shared = MapStore.sharedLayer(layer), key = shared + "." + rx + "." + rz;
+            List<String> bands = bands();
+            StringBuilder now = new StringBuilder("h").append(y).append('|').append(hidden.epoch).append('.').append(hidden.removed);
+            boolean anything = false;
+            for (String band : bands) {
+                for (int i = 0; i < 4; i++) {
+                    int version = hidden.version(band, rx * 2 + (i & 1), rz * 2 + (i >> 1));
+                    anything |= version > 0;
+                    now.append(',').append(version);
+                }
+                anything |= changesIn(band, rx, rz) > 0;
+            }
+            if (now.toString().equals(done.getProperty(key))) return false;
+            boolean exists = store.tileFileExists(shared, rx, rz) || store.cachedVersion(shared, rx, rz) >= 0;
+            if (!anything && !exists) {
+                done.setProperty(key, now.toString());
+                return false;
+            }
+            Path[][] at = new Path[Caves.BANDS][4];
+            boolean complete = true;
+            for (int b = 0; b < Caves.BANDS; b++) {
+                for (int i = 0; i < 4; i++) {
+                    int tx = rx * 2 + (i & 1), tz = rz * 2 + (i >> 1);
+                    int version = hidden.version(bands.get(b), tx, tz);
+                    if (version == 0) continue;
+                    String name = "hidden/" + bands.get(b) + "/" + tx + "_" + tz, mark = hidden.epoch + "-" + version;
+                    at[b][i] = kept(name, mark);
+                    complete &= present(name, mark, map.worlds().resolve("geschuetzt/kachel/" + bands.get(b) + "/" + tx + "_" + tz + "/" + mark).toString(),
+                            true, member.token());
+                }
+            }
+            if (!complete) return false;
+            SharedFormat.Tile[][] tiles = new SharedFormat.Tile[4][Caves.BANDS];
+            for (int b = 0; b < Caves.BANDS; b++) {
+                for (int i = 0; i < 4; i++) {
+                    if (at[b][i] == null) continue;
+                    tiles[i][b] = SharedFormat.Tile.empty();
+                    try {
+                        for (SharedFormat.Named n : SharedFormat.built(null, tiles[i][b], Files.readAllBytes(at[b][i]))) named.putIfAbsent(n.number(), n);
+                    } catch (IOException e) {
+                        return damaged(at[b][i]);
+                    }
+                }
+            }
+            for (SharedFormat.Part part : hidden.parts.values()) {
+                for (SharedFormat.Changes c : part.changes()) {
+                    int b = bands.indexOf(c.dimension()), k = c.x().length;
+                    if (b < 0) continue;
+                    for (int j = 0; j < k; j++) {
+                        int x = c.x()[j], z = c.z()[j];
+                        if (x >> 9 != rx || z >> 9 != rz) continue;
+                        int i = (x >> 8 & 1) + 2 * (z >> 8 & 1), to = (z & 255) * SharedFormat.SIDE + (x & 255);
+                        if (tiles[i][b] == null) tiles[i][b] = SharedFormat.Tile.empty();
+                        for (int l = 0; l < 3; l++) {
+                            tiles[i][b].id()[l * SharedFormat.CELLS + to] = c.id()[l * k + j];
+                            tiles[i][b].height()[l * SharedFormat.CELLS + to] = c.height()[l * k + j];
+                            tiles[i][b].colour()[l * SharedFormat.CELLS + to] = c.colour()[l * k + j];
+                        }
+                    }
+                }
+            }
+            Region region = store.region(shared, rx, rz, true);
+            short[] id = new short[3], height = new short[3], tall = new short[3];
+            int[] colour = new int[3], tint = new int[3];
+            char[] number = new char[3];
+            IntPredicate opaque = n -> (flagsOf(n) & 1) != 0;
+            for (int i = 0; i < 4; i++) {
+                char[][] ids = new char[Caves.BANDS][];
+                short[][] heights = new short[Caves.BANDS][];
+                int[][] colours = new int[Caves.BANDS][];
+                for (int b = 0; b < Caves.BANDS; b++) {
+                    if (tiles[i][b] == null) continue;
+                    ids[b] = tiles[i][b].id();
+                    heights[b] = tiles[i][b].height();
+                    colours[b] = tiles[i][b].colour();
+                }
+                for (int z = 0; z < SharedFormat.SIDE; z++) {
+                    for (int x = 0; x < SharedFormat.SIDE; x++) {
+                        Caves.compose(ids, heights, colours, SharedFormat.CELLS, z * SharedFormat.SIDE + x, y, opaque, number, tall, tint);
+                        column(number, tall, tint, 0, 1, false, id, height, colour);
+                        region.set(Region.index((i & 1) * SharedFormat.SIDE + x, (i >> 1) * SharedFormat.SIDE + z), id, height, colour);
+                    }
+                }
+            }
+            store.keep(shared, region);
+            builds++;
+            done.setProperty(key, now.toString());
+            doneChanged = true;
+            problem = null;
+            return true;
+        }
+
         private int changesIn(String dimension, int rx, int rz) {
             int n = 0;
             List<SharedFormat.Part> waiting = new ArrayList<>(open.parts.values());
@@ -825,12 +950,34 @@ public final class SharedMap {
             }
         }
 
+        /** The place of a block number in the block list of the website, {@code -1} if it is not in it. */
+        private int listed(int number) {
+            SharedFormat.Named own = named.get(number);
+            Integer byName = own == null || own.name().isEmpty() ? null : blockPlaces.get(own.name());
+            int place = -1;
+            if (byName != null) place = byName;
+            else if (own == null && number < SharedFormat.BLOCKS_TO) place = number - blocks.get("ab").getAsInt();
+            return place >= blocks.getAsJsonArray("bloecke").size() ? -1 : place;
+        }
+
+        /** 1 = opaque, 2 = water, 4 = leaves. */
+        private int flagsOf(int number) {
+            if (number < SharedFormat.BLOCKS_FROM) {
+                JsonArray f = index.getAsJsonArray("flags");
+                return number < f.size() ? f.get(number).getAsInt() : 1;
+            }
+            int place = listed(number);
+            if (place >= 0) return blocks.getAsJsonArray("bloecke").get(place).getAsJsonArray().get(1).getAsInt();
+            SharedFormat.Named own = named.get(number);
+            return own != null ? own.flags() : 1;
+        }
+
         /** The palette entry for a number of the website: its picture is cut out of the atlas once. */
         private short paletteId(int number) throws IOException {
             Short known = ids.get(number);
             if (known != null) return known;
             SharedFormat.Named own = named.get(number);
-            int cell, cols, place = -1, flags = 1;
+            int cell, cols, place = -1, flags = flagsOf(number);
             BufferedImage atlas = blockAtlas;
             cell = blocks.get("cell").getAsInt();
             cols = blocks.get("cols").getAsInt();
@@ -839,16 +986,8 @@ public final class SharedMap {
                 cell = index.get("cell").getAsInt();
                 cols = index.get("cols").getAsInt();
                 place = number;
-                JsonArray f = index.getAsJsonArray("flags");
-                if (number < f.size()) flags = f.get(number).getAsInt();
             } else {
-                Integer byName = own == null || own.name().isEmpty() ? null : blockPlaces.get(own.name());
-                JsonArray list = blocks.getAsJsonArray("bloecke");
-                if (byName != null) place = byName;
-                else if (own == null && number < SharedFormat.BLOCKS_TO) place = number - blocks.get("ab").getAsInt();
-                if (place >= list.size()) place = -1;
-                if (place >= 0) flags = list.get(place).getAsJsonArray().get(1).getAsInt();
-                else if (own != null) flags = own.flags();
+                place = listed(number);
             }
             int[] pixels;
             String texture;
@@ -1059,6 +1198,13 @@ public final class SharedMap {
                         int rx = c.x()[j] >> 9, rz = c.z()[j] >> 9;
                         if (done.containsKey(shared + "." + rx + "." + rz)) touched.put(shared + "." + rx + "." + rz, new Object[] {shared, c.dimension(), rx, rz});
                     }
+                }
+            }
+            // The cave map is put together from several bands: its tiles are built again, with the change in it.
+            for (SharedFormat.Changes c : part.changes()) {
+                if (!bands().contains(c.dimension())) continue;
+                for (String layer : new String[] {Names.CAVE, Names.CAVE_NEAR}) {
+                    for (int j = 0; j < c.x().length; j++) done.remove(MapStore.sharedLayer(layer) + "." + (c.x()[j] >> 9) + "." + (c.z()[j] >> 9));
                 }
             }
             for (Object[] t : touched.values()) {

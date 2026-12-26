@@ -32,15 +32,12 @@ public final class Names {
 
     public static boolean isRoof(String layer) { return plain(layer).endsWith(ROOF); }
 
-    private static final Pattern CAVE = Pattern.compile("_hoehle(-?\\d{1,3})$");
+    /** The shared cave map at the height picked on the map screen, and at your own height (minimap). */
+    public static final String CAVE = "minecraft_overworld_hoehle0", CAVE_NEAR = "minecraft_overworld_hoehle1";
 
-    /** A level of the shared cave map. */
-    public static String caveLayer(int height) { return "minecraft_overworld_hoehle" + height; }
-
-    /** The height of a level of the shared cave map, {@code null} for every other layer. */
-    public static Integer caveHeight(String layer) {
-        Matcher m = CAVE.matcher(plain(layer));
-        return m.find() ? Integer.valueOf(m.group(1)) : null;
+    public static boolean isCave(String layer) {
+        String id = plain(layer);
+        return id.endsWith(CAVE.substring("minecraft_overworld".length())) || id.endsWith(CAVE_NEAR.substring("minecraft_overworld".length()));
     }
 
     /** A layer that only looks between two heights; {@code from == null}: everything below {@code to}. */
@@ -66,7 +63,7 @@ public final class Names {
     public static String dimensionOf(String layer) {
         String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return id.substring(0, id.length() - ROOF.length());
-        if (caveHeight(id) != null) return id.substring(0, id.lastIndexOf("_hoehle"));
+        if (isCave(id)) return id.substring(0, id.lastIndexOf("_hoehle"));
         return belowY(id) == null ? id : id.substring(0, id.lastIndexOf("_y"));
     }
 
@@ -85,7 +82,7 @@ public final class Names {
     public static String label(String layer) {
         String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return dimensionLabel(id) + "-roof";
-        if (caveHeight(layer) != null) return dimensionLabel(id) + "-cave" + caveHeight(layer);
+        if (isCave(layer)) return dimensionLabel(id) + "-cave";
         Integer y = belowY(id);
         if (y == null) return dimensionLabel(id);
         Integer from = fromY(id);

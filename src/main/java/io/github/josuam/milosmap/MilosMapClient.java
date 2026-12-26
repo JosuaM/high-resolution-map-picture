@@ -3,7 +3,6 @@ package io.github.josuam.milosmap;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.josuam.milosmap.minimap.MinimapSettings;
 import io.github.josuam.milosmap.share.CaveWatcher;
-import io.github.josuam.milosmap.share.core.Caves;
 import io.github.josuam.milosmap.core.ChunkTimes;
 import io.github.josuam.milosmap.core.ImageRenderer;
 import io.github.josuam.milosmap.core.MapStore;
@@ -255,13 +254,16 @@ public final class MilosMapClient implements ClientModInitializer {
     }
 
     /**
-     * Die Ebene um dich herum (Minimap, Vorbereitung): unter der Erde die Höhlenstufe der gemeinsamen Karte, sonst die, auf der
+     * Die Ebene um dich herum (Minimap, Vorbereitung): unter der Erde die gemeinsame Höhlenkarte auf deiner Höhe, sonst die, auf der
      * du stehst.
      */
     static String nearLayer() {
         if (MinimapSettings.on() && MinimapSettings.caves() && CaveWatcher.available() && SharedMap.active()) {
-            int level = CaveWatcher.level(Minecraft.getInstance());
-            if (level >= 0) return Names.caveLayer(Caves.LEVELS[level]);
+            Minecraft mc = Minecraft.getInstance();
+            if (CaveWatcher.underground(mc)) {
+                SharedMap.nearCaveY(mc.player.getBlockY() + SharedMap.ABOVE_FEET);
+                return Names.CAVE_NEAR;
+            }
         }
         return currentLayer();
     }
@@ -272,7 +274,7 @@ public final class MilosMapClient implements ClientModInitializer {
         all.removeIf(layer -> layer.startsWith("shared_")); // the shared map lies on top of the own layers, it is none of its own
         all.add(currentLayer());
         if (CaveWatcher.available() && Names.dimensionOf(currentLayer()).equals("minecraft_overworld")) {
-            for (int height : Caves.LEVELS) all.add(Names.caveLayer(height));
+            all.add(Names.CAVE);
         }
         ClientLevel level = Minecraft.getInstance().level;
         if (scanner != null && level != null && level.dimensionType().hasCeiling()) {

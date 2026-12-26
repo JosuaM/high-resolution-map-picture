@@ -280,7 +280,7 @@
   "milos_map.screen.following": "Folgt %s · ziehen zum Beenden",
   "milos_map.screen.current": "(Aktuell)",
   "milos_map.screen.nether_roof": "Netherdecke",
-  "milos_map.screen.cave": "Höhlen Y %s",
+  "milos_map.screen.cave": "Höhlen",
   "milos_map.menu.share": "Koordinaten teilen …",
   "milos_map.menu.share_text": "Koordinaten: X %s Z %s (%s)",
   "milos_map.panel.seen": "„Zuletzt gesehen“ zeigen",

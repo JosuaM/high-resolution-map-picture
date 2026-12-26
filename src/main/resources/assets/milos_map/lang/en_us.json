@@ -280,7 +280,7 @@
   "milos_map.screen.following": "Following %s · drag to stop",
   "milos_map.screen.current": "(Current)",
   "milos_map.screen.nether_roof": "Nether roof",
-  "milos_map.screen.cave": "Caves Y %s",
+  "milos_map.screen.cave": "Caves",
   "milos_map.menu.share": "Share coordinates …",
   "milos_map.menu.share_text": "Coordinates: X %s Z %s (%s)",
   "milos_map.panel.seen": "Show “last seen”",

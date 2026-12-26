@@ -72,15 +72,32 @@ public final class SelfTest {
     }
 
     private static void caves() {
-        check(Caves.level(59) == 0 && Caves.level(20) == 0 && Caves.level(19) == 1 && Caves.level(-21) == 2, "a height belongs to one cave level");
-        check(Caves.level(60) == -1 && Caves.level(-64) == 2, "above the levels there is none, below them the lowest");
+        check(Caves.band(99) == 0 && Caves.band(59) == 1 && Caves.band(19) == 2 && Caves.band(-21) == 3, "a floor belongs to one band");
+        check(Caves.band(100) == -1 && Caves.band(-70) == 3, "above the bands there is none, below them the lowest");
+        check(Caves.around(1).equals(List.of(2)) && Caves.around(21).equals(List.of(2, 1)) && Caves.around(120).isEmpty(), "next to a border both bands are recorded");
+        // Two bands: water (number 9, see-through) over ground 1 at height 30, ground 2 at 25; ground 3 at 10.
+        char[][] ids = {{9, 1, 2}, {3, 0, 0}};
+        short[][] heights = {{31, 30, 25}, {10, 0, 0}};
+        int[][] colours = new int[2][3];
+        char[] id = new char[3];
+        short[] height = new short[3];
+        int[] colour = new int[3];
+        java.util.function.IntPredicate opaque = n -> n != 9;
+        Caves.compose(ids, heights, colours, 1, 0, 40, opaque, id, height, colour);
+        check(id[0] == 9 && id[2] == 1 && height[2] == 30, "from above the highest floor shows, with the water on it");
+        Caves.compose(ids, heights, colours, 1, 0, 29, opaque, id, height, colour);
+        check(id[0] == 0 && id[2] == 2 && height[2] == 25, "below it the next floor shows");
+        Caves.compose(ids, heights, colours, 1, 0, 24, opaque, id, height, colour);
+        check(id[2] == 3 && height[2] == 10, "a lower band follows");
+        Caves.compose(ids, heights, colours, 1, 0, 5, opaque, id, height, colour);
+        check(id[2] == 0, "below the deepest floor there is nothing");
         Worlds.Area area = new Worlds.Area("A", "overworld", 0, 0, 255, 255);
         Worlds.World world = new Worlds.World("T", "", List.of(), List.of(area), List.of(new Worlds.Area("Z", "overworld", 0, 0, 15, 15)));
-        check(world.areaAt(Caves.dimension(1), 100, 100) == area && world.touchesChunk(Caves.dimension(1), 5, 5), "areas count below ground too");
-        check(world.areaAt(Caves.dimension(1), 5, 5) == null && !world.touchesChunk(Caves.dimension(1), 0, 0), "lock zones count below ground too");
+        check(world.areaAt(Caves.dimension(2), 100, 100) == area && world.touchesChunk(Caves.dimension(2), 5, 5), "areas count below ground too");
+        check(world.areaAt(Caves.dimension(2), 5, 5) == null && !world.touchesChunk(Caves.dimension(2), 0, 0), "lock zones count below ground too");
         Outbox outbox = new Outbox();
         outbox.offer(new Outbox.Item("overworld", 1, 1, Column.empty(), 1, true));
-        outbox.offer(new Outbox.Item(Caves.dimension(2), 1, 1, Column.empty(), 1, true));
+        outbox.offer(new Outbox.Item(Caves.dimension(3), 1, 1, Column.empty(), 1, true));
         outbox.removeCaves();
         check(outbox.size() == 1, "a forbidden cave view takes the waiting caves out");
         List<Outbox.Item> many = new java.util.ArrayList<>();

@@ -16,14 +16,15 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
- * The shared cave map: only while you are underground yourself, only the level you are in and only the few chunks around you
- * are looked at, one chunk at a time, and a chunk goes out again only when something in it has changed. Game thread only.
+ * The shared cave map: only while you are underground yourself, only the band of height you are in (two next to a border) and
+ * only the few chunks around you are looked at, one chunk at a time, and a chunk goes out again only when something in it has
+ * changed. Game thread only.
  */
 public final class CaveWatcher {
     private static final int RADIUS = 2, EVERY_TICKS = 5, KEPT = 4096;
     private static final long AGAIN_MS = 30_000;
 
-    private record Key(int x, int z, int level) {}
+    private record Key(int x, int z, int band) {}
 
     private record Sent(long hash, long at) {}
 
@@ -42,13 +43,12 @@ public final class CaveWatcher {
         return Members.caves() && !ServerRules.caveBlocked(false);
     }
 
-    /** The level you are underground in, {@code -1} in daylight, outside the overworld or above the highest level. */
-    public static int level(Minecraft mc) {
+    /** Whether you are under rock without sky light, in the overworld and not above the highest band. */
+    public static boolean underground(Minecraft mc) {
         ClientLevel level = mc.level;
-        if (level == null || mc.player == null || !ChangeWatcher.dimension(level).equals("overworld")) return -1;
+        if (level == null || mc.player == null || !ChangeWatcher.dimension(level).equals("overworld")) return false;
         BlockPos head = mc.player.blockPosition().above();
-        if (level.getBrightness(LightLayer.SKY, head) > 0) return -1;
-        return Caves.level(mc.player.getBlockY());
+        return level.getBrightness(LightLayer.SKY, head) == 0 && !Caves.around(mc.player.getBlockY()).isEmpty();
     }
 
     static void reset() {
@@ -63,15 +63,18 @@ public final class CaveWatcher {
             return;
         }
         if (++ticks % EVERY_TICKS != 0 || !ShareConfig.caves || !available() || !ChangeWatcher.watching()) return;
-        int level = level(mc);
-        if (level < 0 || outbox.size() > Outbox.LIMIT / 2) return;
+        if (!underground(mc) || outbox.size() > Outbox.LIMIT / 2) return;
         int side = 2 * RADIUS + 1;
         next = (next + 1) % (side * side);
         int cx = (mc.player.getBlockX() >> 4) + next % side - RADIUS, cz = (mc.player.getBlockZ() >> 4) + next / side - RADIUS;
-        String dimension = Caves.dimension(level);
+        for (int band : Caves.around(mc.player.getBlockY())) record(mc, outbox, where, cx, cz, band);
+    }
+
+    private static void record(Minecraft mc, Outbox outbox, Worlds.World where, int cx, int cz, int band) {
+        String dimension = Caves.dimension(band);
         if (!where.touchesChunk(dimension, cx, cz)) return;
         if (!(mc.level.getChunk(cx, cz, ChunkStatus.FULL, false) instanceof LevelChunk chunk)) return;
-        Key key = new Key(cx, cz, level);
+        Key key = new Key(cx, cz, band);
         long now = System.currentTimeMillis();
         Sent before = sent.get(key);
         if (before != null && now - before.at < AGAIN_MS) return;
@@ -81,7 +84,7 @@ public final class CaveWatcher {
         for (int i = 0; i < 256; i++) {
             int x = cx << 4 | i >> 4, z = cz << 4 | i & 15;
             if (where.areaAt(dimension, x, z) == null) continue;
-            Column column = read(mc, mc.level, chunk, x, z, level);
+            Column column = read(mc, mc.level, chunk, x, z, band);
             boolean empty = true;
             for (int layer = 0; layer < Column.LAYERS; layer++) {
                 var texture = column.textures()[layer];
@@ -90,34 +93,58 @@ public final class CaveWatcher {
             }
             if (!empty) items[n++] = new Outbox.Item(dimension, x, z, column, now, true);
         }
-        if (before != null && before.hash == hash) {
-            sent.put(key, new Sent(hash, now));
-            return;
-        }
         sent.put(key, new Sent(hash, now));
+        if (before != null && before.hash == hash) return;
         for (int i = 0; i < n; i++) outbox.offer(items[i]);
     }
 
     /**
-     * One column of a level: the floor of the highest cave that reaches into it. Only what lies under rock counts, so nothing
-     * of the surface shows; solid rock stays empty.
+     * One column of a band: the floors of the caves in it, the highest first, each as seen from above (water and plants with
+     * what lies under them), as many as fit into the three places. Only what lies under rock counts, so nothing of the surface
+     * shows; solid rock stays empty.
      */
-    private static Column read(Minecraft mc, ClientLevel level, LevelChunk chunk, int x, int z, int caveLevel) {
-        int low = Math.max(level.getMinY(), Caves.low(caveLevel)), high = Caves.high(caveLevel);
+    private static Column read(Minecraft mc, ClientLevel level, LevelChunk chunk, int x, int z, int band) {
+        int low = Math.max(level.getMinY(), Caves.low(band)), high = Caves.high(band);
         int surface = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15);
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        boolean covered = false;
-        int open = 0, start = 0;
-        for (int y = surface; y >= low; y--) {
+        Column out = Column.empty();
+        boolean covered = false, inFluid = false;
+        int open = 0, start = 0, filled = 0;
+        for (int y = surface; y >= low && filled < Column.LAYERS; y--) {
             var state = chunk.getBlockState(pos.set(x, y, z));
             if (state.isAir() || !state.getFluidState().isEmpty()) {
+                if (inFluid) continue;
                 if (open == 0) start = y;
-                if (++open >= 2 && covered && y <= high) return ChangeWatcher.column(mc, level, chunk, x, z, true, Math.min(start, high), low);
+                if (++open < 2 || !covered) continue;
+                Column floor = ChangeWatcher.column(mc, level, chunk, x, z, true, start, low);
+                if (floor.textures()[Column.LAYERS - 1] == null) break; // the ground lies in a lower band
+                int ground = floor.heights()[Column.LAYERS - 1];
+                if (ground <= high) filled = append(out, filled, floor);
+                // A lake of lava is a floor itself: nothing more is looked for before its bottom.
+                inFluid = !chunk.getBlockState(pos.set(x, ground, z)).getFluidState().isEmpty();
+                y = ground;
+                open = 0;
             } else {
                 open = 0;
+                inFluid = false;
                 if (ChangeWatcher.rock(state)) covered = true;
             }
         }
-        return Column.empty();
+        return out;
+    }
+
+    /** Puts a floor behind those already there, if all of it fits. */
+    private static int append(Column out, int filled, Column floor) {
+        int need = 0;
+        for (var texture : floor.textures()) if (texture != null) need++;
+        if (filled + need > Column.LAYERS) return filled;
+        for (int l = 0; l < Column.LAYERS; l++) {
+            if (floor.textures()[l] == null) continue;
+            out.textures()[filled] = floor.textures()[l];
+            out.heights()[filled] = floor.heights()[l];
+            out.colors()[filled] = floor.colors()[l];
+            filled++;
+        }
+        return filled;
     }
 }

@@ -199,16 +199,21 @@ public final class ChangeWatcher {
      * the rock over the cave is taken off ({@link #caveTop}).
      */
     static Column read(Minecraft mc, ClientLevel level, LevelChunk chunk, int x, int z, boolean colors, Worlds.Area area) {
-        Column column = Column.empty();
         int minY = level.getMinY(), maxY = minY + level.getHeight() - 1;
         if (area != null && area.sliced()) {
             minY = Math.max(minY, area.yMin());
             maxY = Math.min(maxY, area.yMax());
         }
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        int seeThrough = 0;
         int top = area != null && area.sliced() ? caveTop(chunk, x, z, minY, maxY)
                 : Math.min(maxY, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15));
+        return column(mc, level, chunk, x, z, colors, top, minY);
+    }
+
+    /** The column from {@code top} down to {@code minY}, as seen from above. */
+    static Column column(Minecraft mc, ClientLevel level, LevelChunk chunk, int x, int z, boolean colors, int top, int minY) {
+        Column column = Column.empty();
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        int seeThrough = 0;
         for (int y = top; y >= minY; y--) {
             pos.set(x, y, z);
             BlockState state = chunk.getBlockState(pos);
@@ -254,6 +259,11 @@ public final class ChangeWatcher {
             }
         }
         return top;
+    }
+
+    /** Whether a block is what mountains are made of. */
+    static boolean rock(BlockState state) {
+        return ROCK.contains(state.getBlock());
     }
 
     private static long fingerprint(Column column) {

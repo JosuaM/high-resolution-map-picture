@@ -53,6 +53,8 @@ public final class MinimapScreen extends CompatScreen {
             row += H + GAP;
             toggle(left, row, "milosmap_minimap.light", MinimapSettings::light, () -> MinimapSettings.light(!MinimapSettings.light()));
             toggle(right, row, "milosmap_minimap.clock", MinimapSettings::clock, () -> MinimapSettings.clock(!MinimapSettings.clock()));
+            row += H + GAP;
+            toggle(left, row, "milosmap_minimap.caves", MinimapSettings::caves, () -> MinimapSettings.caves(!MinimapSettings.caves()));
             row = top + 5 * (H + GAP);
             button(middle - W / 2, row, text("gui.back"), () -> {
                 more = false;

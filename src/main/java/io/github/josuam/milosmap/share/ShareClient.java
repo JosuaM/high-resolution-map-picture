@@ -508,6 +508,7 @@ public final class ShareClient {
             place(mc, scope);
             // Also while the map server cannot be reached: what is seen now is sent later.
             if (comparing && !Settings.mini) MapSync.tick(mc, sender, outbox, scope, syncing);
+            if (!Settings.mini) CaveWatcher.tick(mc, outbox, scope);
             if (!Settings.mini && mc.level != null) Biomes.share(sender, sharingMap, scope, ChangeWatcher.dimension(mc.level));
             if (System.currentTimeMillis() >= keepAt) {
                 keepAt = System.currentTimeMillis() + KEEP_EVERY_MS;
@@ -984,6 +985,7 @@ public final class ShareClient {
         state = null;
         ChangeWatcher.watch(null, null);
         MapSync.reset();
+        CaveWatcher.reset();
         outbox.clear();
         Members.forget();
     }

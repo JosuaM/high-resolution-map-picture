@@ -143,6 +143,11 @@ public final class Members {
         return welcome != null;
     }
 
+    static boolean caves() {
+        Sender.Welcome now = welcome;
+        return now != null && now.caves();
+    }
+
     static boolean everywhere() {
         Sender.Welcome now = welcome;
         return now != null && now.everywhere();

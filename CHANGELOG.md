@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.42.0
+**Großes Update**
+
+- Gemeinsame Höhlenkarte in drei Höhen (Y 40, 0, -40): Wer unter der Erde ist, zeichnet die Höhlen um sich mit auf.
+- Sehen können sie nur angemeldete Mitglieder, auf der großen Karte, auf der Minimap und mit dem Höhenregler auf der Webseite.
+- Abschalten: „Höhlen teilen“ bei „Teilen“, „Höhlenkarte“ bei den Minimap-Einstellungen.
+
 ## 0.41.0
 **Großes Update**
 

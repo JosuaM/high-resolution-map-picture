@@ -31,7 +31,7 @@ public final class MapBridge {
 
     /** Die Ebene, auf der du stehst, so wie die große Karte sie zeigt (mit der Gemeinschaftskarte darauf). */
     public static String layer() {
-        return SharedMap.shown(MilosMapClient.currentLayer());
+        return SharedMap.shown(MilosMapClient.nearLayer());
     }
 
     /** Beginnt ein Bild: neue Kartenbilder werden angefordert, fertige hochgeladen. */

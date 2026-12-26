@@ -25,6 +25,7 @@
   "milosmap_minimap.biome": "Biom: %s",
   "milosmap_minimap.light": "Licht: %s",
   "milosmap_minimap.clock": "Uhrzeit: %s",
+  "milosmap_minimap.caves": "Höhlenkarte: %s",
   "milosmap_minimap.light_line": "Licht %s · Himmel %s",
   "milosmap_minimap.seed.usage": "/map seed <Zahl> trägt den Seed dieser Welt für die Schleim-Chunks ein, /map seed off vergisst ihn.",
   "milosmap_minimap.seed.saved": "Seed gespeichert, Schleim-Chunks sind an.",

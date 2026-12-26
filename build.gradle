@@ -103,6 +103,10 @@ if (hasProperty('m9')) {
 if (hasProperty('m5')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'milosmap.m5', 'true' }
 }
+// -Pe2e -Phoehlen together with -PmapShareLine: the shared cave map against that server instead (test/CaveScene).
+if (hasProperty('hoehlen')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'milosmap.hoehlen', 'true' }
+}
 // -Pe2e -Pwaypoints together with -PmapShareLine: the waypoints against that server instead (test/WaypointScene).
 if (hasProperty('waypoints')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'milosmap.waypoints', 'true' }

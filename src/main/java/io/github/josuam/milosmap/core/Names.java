@@ -32,6 +32,17 @@ public final class Names {
 
     public static boolean isRoof(String layer) { return plain(layer).endsWith(ROOF); }
 
+    private static final Pattern CAVE = Pattern.compile("_hoehle(-?\\d{1,3})$");
+
+    /** A level of the shared cave map. */
+    public static String caveLayer(int height) { return "minecraft_overworld_hoehle" + height; }
+
+    /** The height of a level of the shared cave map, {@code null} for every other layer. */
+    public static Integer caveHeight(String layer) {
+        Matcher m = CAVE.matcher(plain(layer));
+        return m.find() ? Integer.valueOf(m.group(1)) : null;
+    }
+
     /** A layer that only looks between two heights; {@code from == null}: everything below {@code to}. */
     public static String rangeLayer(String dimension, Integer from, int to) {
         return from == null ? belowLayer(dimension, to) : MapStore.folderName(dimension) + "_y" + from + "to" + to;
@@ -55,6 +66,7 @@ public final class Names {
     public static String dimensionOf(String layer) {
         String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return id.substring(0, id.length() - ROOF.length());
+        if (caveHeight(id) != null) return id.substring(0, id.lastIndexOf("_hoehle"));
         return belowY(id) == null ? id : id.substring(0, id.lastIndexOf("_y"));
     }
 
@@ -73,6 +85,7 @@ public final class Names {
     public static String label(String layer) {
         String id = MapStore.folderName(plain(layer));
         if (isRoof(id)) return dimensionLabel(id) + "-roof";
+        if (caveHeight(layer) != null) return dimensionLabel(id) + "-cave" + caveHeight(layer);
         Integer y = belowY(id);
         if (y == null) return dimensionLabel(id);
         Integer from = fromY(id);

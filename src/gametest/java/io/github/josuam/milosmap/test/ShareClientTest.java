@@ -61,7 +61,8 @@ public class ShareClientTest implements FabricClientGameTest {
         }
         String file = System.getProperty("milosmap.lineFile");
         if (file != null && System.getProperty("milosmap.e2e") != null) {
-            if (System.getProperty("milosmap.waypoints") != null) WaypointScene.run(ctx, Path.of(file));
+            if (System.getProperty("milosmap.hoehlen") != null) CaveScene.run(ctx, Path.of(file));
+            else if (System.getProperty("milosmap.waypoints") != null) WaypointScene.run(ctx, Path.of(file));
             else if (System.getProperty("milosmap.m5") != null) PostScene.run(ctx, Path.of(file));
             else if (System.getProperty("milosmap.m6") != null) TaskScene.run(ctx, Path.of(file));
             else if (System.getProperty("milosmap.m8") != null) TrailScene.run(ctx, Path.of(file));

@@ -14,6 +14,7 @@ public final class MinimapSettings {
 
     private static boolean loaded;
     private static boolean on = true, border = true, coords = true, rotate, grid, slime, biome, light, clock;
+    private static boolean caves = true;
     private static int size = 100, roundness = 20, thickness = 3, zoom = 4;
     private static double x = 1, y = 0;
     private static Marks players = Marks.EDGE, points = Marks.EDGE;
@@ -32,6 +33,7 @@ public final class MinimapSettings {
         biome = "on".equals(Settings.option("minimap.biome", "off"));
         light = "on".equals(Settings.option("minimap.light", "off"));
         clock = "on".equals(Settings.option("minimap.clock", "off"));
+        caves = !"off".equals(Settings.option("minimap.caves", "on"));
         size = number("minimap.size", size, SIZE_LEAST, SIZE_MOST);
         roundness = number("minimap.round", roundness, 0, 100);
         thickness = number("minimap.thickness", thickness, 1, THICK_MOST);
@@ -88,6 +90,9 @@ public final class MinimapSettings {
     public static boolean biome() { load(); return biome; }
     public static boolean light() { load(); return light; }
     public static boolean clock() { load(); return clock; }
+    /** Unter der Erde die Höhlenstufe der gemeinsamen Karte zeigen. */
+    public static boolean caves() { load(); return caves; }
+    public static void caves(boolean value) { load(); caves = value; keep("minimap.caves", value ? "on" : "off"); }
     public static void rotate(boolean value) { load(); rotate = value; keep("minimap.rotate", value ? "on" : "off"); }
     public static void grid(boolean value) { load(); grid = value; keep("minimap.grid", value ? "on" : "off"); }
     public static void slime(boolean value) { load(); slime = value; keep("minimap.slime", value ? "on" : "off"); }

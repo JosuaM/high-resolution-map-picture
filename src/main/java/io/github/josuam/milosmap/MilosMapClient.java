@@ -1,6 +1,9 @@
 package io.github.josuam.milosmap;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import io.github.josuam.milosmap.minimap.MinimapSettings;
+import io.github.josuam.milosmap.share.CaveWatcher;
+import io.github.josuam.milosmap.share.core.Caves;
 import io.github.josuam.milosmap.core.ChunkTimes;
 import io.github.josuam.milosmap.core.ImageRenderer;
 import io.github.josuam.milosmap.core.MapStore;
@@ -251,11 +254,26 @@ public final class MilosMapClient implements ClientModInitializer {
         return pickedLayer == null || ServerRules.blocked(ServerRules.Block.CAVE) ? currentLayer() : pickedLayer;
     }
 
+    /**
+     * Die Ebene um dich herum (Minimap, Vorbereitung): unter der Erde die Höhlenstufe der gemeinsamen Karte, sonst die, auf der
+     * du stehst.
+     */
+    static String nearLayer() {
+        if (MinimapSettings.on() && MinimapSettings.caves() && CaveWatcher.available() && SharedMap.active()) {
+            int level = CaveWatcher.level(Minecraft.getInstance());
+            if (level >= 0) return Names.caveLayer(Caves.LEVELS[level]);
+        }
+        return currentLayer();
+    }
+
     /** Jede zeigbare Ebene dieser Welt; {@code recorded}: die mit Kacheln ({@link MapStore#layers}, liest die Platte). */
     static List<String> layers(List<String> recorded) {
         TreeSet<String> all = new TreeSet<>(recorded);
         all.removeIf(layer -> layer.startsWith("shared_")); // the shared map lies on top of the own layers, it is none of its own
         all.add(currentLayer());
+        if (CaveWatcher.available() && Names.dimensionOf(currentLayer()).equals("minecraft_overworld")) {
+            for (int height : Caves.LEVELS) all.add(Names.caveLayer(height));
+        }
         ClientLevel level = Minecraft.getInstance().level;
         if (scanner != null && level != null && level.dimensionType().hasCeiling()) {
             String dim = level.dimension().identifier().toString();
@@ -382,7 +400,7 @@ public final class MilosMapClient implements ClientModInitializer {
             // itself what it is looking at.
             int rx = Math.floorDiv((int) Math.floor(mc.player.getX()), Region.SIZE);
             int rz = Math.floorDiv((int) Math.floor(mc.player.getZ()), Region.SIZE);
-            SharedMap.look(viewedLayer(), rx - 1, rx + 1, rz - 1, rz + 1);
+            SharedMap.look(pickedLayer == null ? nearLayer() : viewedLayer(), rx - 1, rx + 1, rz - 1, rz + 1);
         }
         if (level == null || mc.player == null || !Settings.enabled || !Settings.view) return;
         WorldGuard.tick(mc, level);
@@ -398,7 +416,7 @@ public final class MilosMapClient implements ClientModInitializer {
         }
         MapTextures.pump(200_000L);
         if (ticks % 40 == 0) warmAround(mc);
-        if (ticks % 5 == 0) MapTextures.prebuild(store, SharedMap.shown(viewedLayer()));
+        if (ticks % 5 == 0) MapTextures.prebuild(store, SharedMap.shown(pickedLayer == null ? nearLayer() : viewedLayer()));
         Guide.tick(mc);
     }
 

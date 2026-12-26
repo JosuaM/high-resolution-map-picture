@@ -1326,6 +1326,8 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
     }
 
     private static String layerName(String layer) {
+        Integer cave = Names.caveHeight(layer);
+        if (cave != null) return Component.translatable("milos_map.screen.cave", cave).getString();
         return Names.isRoof(layer) && Names.dimensionOf(layer).equals("minecraft_the_nether") ? text("milos_map.screen.nether_roof") : Names.label(layer);
     }
 

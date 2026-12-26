@@ -73,6 +73,7 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
 
         /** Whether a lock zone of the map covers this column. */
         public boolean locked(String dimension, int x, int z) {
+            dimension = Caves.surface(dimension);
             for (Area a : locked) if (a.dimension.equals(dimension) && x >= a.x1 && x <= a.x2 && z >= a.z1 && z <= a.z2) return true;
             return false;
         }
@@ -91,6 +92,7 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
         /** The area a column belongs to, or {@code null}. */
         public Area areaAt(String dimension, int x, int z) {
             if (locked(dimension, x, z)) return null;
+            dimension = Caves.surface(dimension);
             for (Area a : areas) if (a.dimension.equals(dimension) && x >= a.x1 && x <= a.x2 && z >= a.z1 && z <= a.z2) return a;
             return null;
         }
@@ -99,6 +101,7 @@ public record Worlds(List<World> list, Map<String, String> lobbies) {
             int x = cx << 4, z = cz << 4;
             // Zones cover whole chunks.
             if (locked(dimension, x, z)) return false;
+            dimension = Caves.surface(dimension);
             for (Area a : areas) if (a.dimension.equals(dimension) && x + 15 >= a.x1 && x <= a.x2 && z + 15 >= a.z1 && z <= a.z2) return true;
             return false;
         }

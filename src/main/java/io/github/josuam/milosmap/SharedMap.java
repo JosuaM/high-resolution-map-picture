@@ -106,6 +106,11 @@ public final class SharedMap {
     /** The server dimension that belongs on top of a layer, or {@code null} (a height under the nether ceiling has none). */
     private static String dimensionFor(String layer) {
         if (layer.equals("minecraft_overworld")) return "overworld";
+        Integer cave = io.github.josuam.milosmap.core.Names.caveHeight(layer);
+        if (cave != null) {
+            int level = io.github.josuam.milosmap.share.core.Caves.ofHeight(cave);
+            return level < 0 ? null : io.github.josuam.milosmap.share.core.Caves.dimension(level);
+        }
         if (layer.equals("minecraft_the_nether_roof")) return "nether";
         if (layer.equals("minecraft_the_end")) return "end";
         return null;

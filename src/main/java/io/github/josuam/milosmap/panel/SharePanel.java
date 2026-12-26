@@ -99,6 +99,11 @@ public final class SharePanel extends PanelTab {
         panel.halfToggle("position", "milos_map.panel.position", () -> ShareConfig.position, () -> ShareClient.showPosition(!ShareConfig.position), false);
         panel.halfButton("tempo", null, SidePanel.text("milos_map.panel.tempo", SidePanel.text("milos_map.panel.tempo." + ShareConfig.tempo)), ShareClient::cycleTempo, null, true);
         panel.gap(ROW + GAP);
+        panel.halfToggle("caves", "milos_map.panel.caves", () -> ShareConfig.caves, () -> {
+            ShareConfig.caves = !ShareConfig.caves;
+            ShareConfig.save();
+        }, false);
+        panel.gap(ROW + GAP);
         panel.button("areas", areasOpen ? "less" : "more", "milos_map.panel.server_areas", () -> areasOpen = !areasOpen, null);
         if (areasOpen) liveAreas();
         panel.button("data", explained ? "less" : "more", "milos_map.panel.data", () -> explained = !explained, null);

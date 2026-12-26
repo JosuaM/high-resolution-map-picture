@@ -119,6 +119,12 @@ public final class Outbox {
         }
     }
 
+    /** Nothing of the cave map may go out any more. */
+    public synchronized void removeCaves() {
+        live.keySet().removeIf(key -> Caves.isCave(key.dimension()));
+        background.keySet().removeIf(key -> Caves.isCave(key.dimension()));
+    }
+
     /** How many columns have been given up (no room left, or too old) without ever being sent. It only grows. */
     public synchronized int lost() {
         return lost;

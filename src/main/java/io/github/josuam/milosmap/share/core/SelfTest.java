@@ -58,6 +58,7 @@ public final class SelfTest {
         flownPast();
         lanes();
         worlds();
+        caves();
         maps();
         pace();
         limits();
@@ -68,6 +69,23 @@ public final class SelfTest {
             System.exit(1);
         }
         System.out.println("all good");
+    }
+
+    private static void caves() {
+        check(Caves.level(59) == 0 && Caves.level(20) == 0 && Caves.level(19) == 1 && Caves.level(-21) == 2, "a height belongs to one cave level");
+        check(Caves.level(60) == -1 && Caves.level(-64) == 2, "above the levels there is none, below them the lowest");
+        Worlds.Area area = new Worlds.Area("A", "overworld", 0, 0, 255, 255);
+        Worlds.World world = new Worlds.World("T", "", List.of(), List.of(area), List.of(new Worlds.Area("Z", "overworld", 0, 0, 15, 15)));
+        check(world.areaAt(Caves.dimension(1), 100, 100) == area && world.touchesChunk(Caves.dimension(1), 5, 5), "areas count below ground too");
+        check(world.areaAt(Caves.dimension(1), 5, 5) == null && !world.touchesChunk(Caves.dimension(1), 0, 0), "lock zones count below ground too");
+        Outbox outbox = new Outbox();
+        outbox.offer(new Outbox.Item("overworld", 1, 1, Column.empty(), 1, true));
+        outbox.offer(new Outbox.Item(Caves.dimension(2), 1, 1, Column.empty(), 1, true));
+        outbox.removeCaves();
+        check(outbox.size() == 1, "a forbidden cave view takes the waiting caves out");
+        List<Outbox.Item> many = new java.util.ArrayList<>();
+        for (String dimension : new String[] {"overworld", "nether", "end", Caves.dimension(0), Caves.dimension(1)}) many.add(new Outbox.Item(dimension, 1, 1, Column.empty(), 1));
+        check(Part.fits(many, java.util.Map.of()) == 4, "a part carries at most four dimensions");
     }
 
     private static void worlds() {

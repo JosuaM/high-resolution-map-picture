@@ -9,9 +9,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPOutputStream;
 
 /**
@@ -26,15 +28,19 @@ public final class Part {
     static final int OWN_FROM = 40000;
     static final int MAX_TEXTURES = 128;
     static final int MAX_COLUMNS = 4000;
+    static final int MAX_DIMENSIONS = 4;
 
     private Part() {}
 
     /** How many of these columns, from the start, fit into one part. */
     public static int fits(List<Outbox.Item> items, Map<String, Integer> known) {
         Map<String, Tex> own = new LinkedHashMap<>();
+        Set<String> dimensions = new HashSet<>();
         int n = 0;
         for (Outbox.Item item : items) {
             if (n == MAX_COLUMNS) break;
+            // The map server takes at most four dimensions in one part.
+            if (dimensions.add(item.dimension()) && dimensions.size() > MAX_DIMENSIONS) break;
             Map<String, Tex> more = new LinkedHashMap<>();
             for (Tex t : item.column().textures()) {
                 if (t == null) continue;

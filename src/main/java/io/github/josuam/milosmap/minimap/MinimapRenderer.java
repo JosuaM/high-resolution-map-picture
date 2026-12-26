@@ -1,6 +1,12 @@
 package io.github.josuam.milosmap.minimap;
 
 import io.github.josuam.milosmap.MapScreen;
+import io.github.josuam.milosmap.daynight.DayNightFeature;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+import net.minecraft.world.level.LightLayer;
 import io.github.josuam.milosmap.MilosMapClient;
 import io.github.josuam.milosmap.Icons;
 import io.github.josuam.milosmap.ServerRules;
@@ -31,7 +37,11 @@ public final class MinimapRenderer {
     /** Die Fläche auf dem Schirm, ohne die Koordinaten darunter: {x, y, Seitenlänge}. */
     public static int[] area(int width, int height) {
         int size = Math.min(MinimapSettings.size(), Math.min(width, height) - 8);
-        int extra = MinimapSettings.coords() ? 12 : 0;
+        int extra = extra();
+        if (enlarged) {
+            int big = Math.min(Math.max(size, MinimapSettings.size() * 5 / 2), Math.min(width, height - extra) - 24);
+            return new int[] {(width - big) / 2, Math.max(4, (height - big - extra) / 2), big};
+        }
         int x = 4 + (int) Math.round(MinimapSettings.x() * Math.max(0, width - size - 8));
         int y = 4 + (int) Math.round(MinimapSettings.y() * Math.max(0, height - size - extra - 8));
         // Oben rechts stehen die Wirkungssymbole des Spiels und auf Wunsch die Netzanzeige: darunter ausweichen.
@@ -43,6 +53,19 @@ public final class MinimapRenderer {
             y = Math.max(y, Math.min(below, height - size - extra - 4));
         }
         return new int[] {x, y, size};
+    }
+
+    /** Solange die Taste zum Vergrößern gehalten wird: groß in der Mitte. */
+    static boolean enlarged;
+
+    /** Höhe der Zeilen unter der Minimap. */
+    static int extra() {
+        int lines = 0;
+        if (MinimapSettings.coords()) lines++;
+        if (MinimapSettings.biome()) lines++;
+        if (MinimapSettings.light()) lines++;
+        if (MinimapSettings.clock()) lines++;
+        return lines * 12;
     }
 
     /** Ob es gerade etwas zu zeigen gibt. */
@@ -60,7 +83,7 @@ public final class MinimapRenderer {
     public static int[] covered(int width, int height) {
         if (!visible()) return null;
         int[] area = area(width, height);
-        return new int[] {area[0], area[1], area[2], area[2] + (MinimapSettings.coords() ? 13 : 0)};
+        return new int[] {area[0], area[1], area[2], area[2] + (extra() > 0 ? extra() + 1 : 0)};
     }
 
     /** Beim Verschwinden: die Kartenbilder freigeben. */
@@ -85,26 +108,75 @@ public final class MinimapRenderer {
         // Auf ganze Bildschirmpunkte: sonst flimmern die harten Bildpunkte beim Gehen.
         double centerX = Math.round(here.x * zoom * guiScale) / (zoom * guiScale);
         double centerZ = Math.round(here.z * zoom * guiScale) / (zoom * guiScale);
-        View view = new View(x + size / 2, y + size / 2, centerX, centerZ, zoom);
+        boolean rotate = MinimapSettings.rotate();
+        // So gedreht, dass die Blickrichtung nach oben zeigt.
+        float turn = rotate ? (float) -Math.toRadians(mc.player.getViewYRot(partial) + 180) : 0;
+        View view = new View(x + size / 2, y + size / 2, centerX, centerZ, zoom, turn);
 
         int segments = Math.max(1, Math.min(16, (int) Math.ceil(radius * guiScale / 6)));
         float[] shape = Shape.outline(x, y, size, radius, 0, segments);
         ScreenRectangle bounds = Geometry.bounds(x - 1, y - 1, size + 2, size + 2);
         String layer = MapBridge.layer();
         Geometry.fill(g, shape, BACKGROUND, bounds);
-        tiles(g, store, layer, view, shape, bounds, size, zoom * guiScale);
+        Geometry.turn(turn, view.middleX(), view.middleY());
+        float reach = rotate ? size * 1.42f : size;
+        try {
+            tiles(g, store, layer, view, shape, bounds, reach, zoom * guiScale);
+            chunks(g, view, layer, shape, bounds, reach, (float) (1 / guiScale));
+        } finally {
+            Geometry.straight();
+        }
         if (MinimapSettings.border()) border(g, x, y, size, radius, segments, (float) (1 / guiScale), bounds);
         marks(g, view, layer, x, y, size, radius);
         creatures(g, view, layer, x, y, size, radius);
         players(g, view, layer, x, y, size, radius);
         arrow(g, view, mc.player.getViewYRot(partial), here.x, here.z, bounds);
-        if (MinimapSettings.coords()) coords(g, mc.font, x, y, size);
+        if (rotate) north(g, mc.font, view, x, y, size, radius);
+        lines(g, mc, x, y, size);
+    }
+
+    /** Chunk-Gitter und Schleim-Chunks auf der Karte. */
+    private static void chunks(GuiGraphicsExtractor g, View view, String layer, float[] shape, ScreenRectangle bounds, float reach, float pixel) {
+        boolean grid = MinimapSettings.grid() && view.zoom() * 16 >= 6;
+        Long seed = MinimapSettings.slime() && view.zoom() * 16 >= 4 ? Chunks.slimeSeed(layer) : null;
+        if (!grid && seed == null) return;
+        double half = reach / 2 / view.zoom();
+        int fromX = (int) Math.floor((view.centerX() - half) / 16), toX = (int) Math.floor((view.centerX() + half) / 16);
+        int fromZ = (int) Math.floor((view.centerZ() - half) / 16), toZ = (int) Math.floor((view.centerZ() + half) / 16);
+        for (int cx = fromX; cx <= toX && seed != null; cx++) {
+            for (int cz = fromZ; cz <= toZ; cz++) {
+                if (Chunks.slime(seed, cx, cz)) {
+                    Geometry.rect(g, view.x(cx * 16.0), view.z(cz * 16.0), view.x(cx * 16.0 + 16), view.z(cz * 16.0 + 16), Chunks.SLIME, shape, bounds);
+                }
+            }
+        }
+        if (!grid) return;
+        float left = view.x(fromX * 16.0), right = view.x(toX * 16.0 + 16), top = view.z(fromZ * 16.0), bottom = view.z(toZ * 16.0 + 16);
+        for (int cx = fromX; cx <= toX + 1; cx++) Geometry.rect(g, view.x(cx * 16.0), top, view.x(cx * 16.0) + pixel, bottom, Chunks.GRID, shape, bounds);
+        for (int cz = fromZ; cz <= toZ + 1; cz++) Geometry.rect(g, left, view.z(cz * 16.0), right, view.z(cz * 16.0) + pixel, Chunks.GRID, shape, bounds);
+    }
+
+    /** Dreht sich die Karte, zeigt ein N am Rand, wo Norden ist. */
+    private static void north(GuiGraphicsExtractor g, Font font, View view, float x, float y, float size, float radius) {
+        float[] far = view.at(view.centerX(), view.centerZ() - 100000);
+        double[] at = Shape.edge(far[0], far[1], x, y, size, radius, MinimapSettings.thickness() + 5);
+        int nx = (int) Math.round(at[0]), ny = (int) Math.round(at[1]);
+        g.fill(nx - 5, ny - 5, nx + 5, ny + 6, 0xC0101820);
+        g.text(font, "N", nx - font.width("N") / 2, ny - 3, 0xFFFFFFFF);
     }
 
     /** Umrechnung von Blöcken in Oberflächen-Punkte. */
-    private record View(float middleX, float middleY, double centerX, double centerZ, double zoom) {
+    private record View(float middleX, float middleY, double centerX, double centerZ, double zoom, float turn) {
+        /** Ungedreht; für Karte und Gitter, die als Ganzes gedreht werden. */
         float x(double blockX) { return (float) (middleX + (blockX - centerX) * zoom); }
-        float y(double blockZ) { return (float) (middleY + (blockZ - centerZ) * zoom); }
+        float z(double blockZ) { return (float) (middleY + (blockZ - centerZ) * zoom); }
+
+        /** Auf dem Schirm, mit Drehung; für Marken und Köpfe, die aufrecht bleiben. */
+        float[] at(double blockX, double blockZ) {
+            float dx = x(blockX) - middleX, dy = z(blockZ) - middleY;
+            float cos = (float) Math.cos(turn), sin = (float) Math.sin(turn);
+            return new float[] {middleX + dx * cos - dy * sin, middleY + dx * sin + dy * cos};
+        }
     }
 
     private static void tiles(GuiGraphicsExtractor g, MapStore store, String layer, View view, float[] shape, ScreenRectangle bounds,
@@ -115,7 +187,7 @@ public final class MinimapRenderer {
         float side = (float) (Region.SIZE * view.zoom());
         for (int rz = Math.floorDiv((int) Math.floor(top), Region.SIZE); rz <= Math.floorDiv((int) Math.floor(bottom), Region.SIZE); rz++) {
             for (int rx = Math.floorDiv((int) Math.floor(left), Region.SIZE); rx <= Math.floorDiv((int) Math.floor(right), Region.SIZE); rx++) {
-                float tx = view.x(rx * (double) Region.SIZE), ty = view.y(rz * (double) Region.SIZE);
+                float tx = view.x(rx * (double) Region.SIZE), ty = view.z(rz * (double) Region.SIZE);
                 MapBridge.Tile tile = MapBridge.tile(store, layer, rx, rz, lod);
                 Identifier over = MapBridge.overview(layer, rx, rz, pixels <= 2 || tile == null);
                 if (over != null) Geometry.image(g, over, tx, ty, side, side, shape, bounds);
@@ -130,7 +202,7 @@ public final class MinimapRenderer {
         for (int bz = Math.floorDiv((int) Math.floor(top), blocks); bz <= Math.floorDiv((int) Math.floor(bottom), blocks); bz++) {
             for (int bx = Math.floorDiv((int) Math.floor(left), blocks); bx <= Math.floorDiv((int) Math.floor(right), blocks); bx++) {
                 Identifier id = MapBridge.detail(store, layer, bx, bz, px);
-                if (id != null) Geometry.image(g, id, view.x(bx * (double) blocks), view.y(bz * (double) blocks), piece, piece, shape, bounds);
+                if (id != null) Geometry.image(g, id, view.x(bx * (double) blocks), view.z(bz * (double) blocks), piece, piece, shape, bounds);
             }
         }
     }
@@ -151,7 +223,8 @@ public final class MinimapRenderer {
     }
 
     /** Wo eine Marke hinkommt; {@code null}: sie wird nicht gezeigt. */
-    private static float[] spot(float sx, float sy, MinimapSettings.Marks mode, float x, float y, float size, float radius) {
+    private static float[] spot(float[] point, MinimapSettings.Marks mode, float x, float y, float size, float radius) {
+        float sx = point[0], sy = point[1];
         double inset = (MinimapSettings.border() ? MinimapSettings.thickness() : 0) + 1;
         if (mode == MinimapSettings.Marks.OFF) return null;
         if (Shape.inside(sx, sy, x, y, size, radius, inset)) return new float[] {sx, sy, 0};
@@ -172,7 +245,7 @@ public final class MinimapRenderer {
         var mode = MinimapSettings.points();
         if (mode == MinimapSettings.Marks.OFF) return;
         for (Marks.Mark mark : Marks.in(Points.dimensionOf(layer))) {
-            float[] spot = spot(view.x(mark.x() + 0.5), view.y(mark.z() + 0.5), mode, x, y, size, radius);
+            float[] spot = spot(view.at(mark.x() + 0.5, mark.z() + 0.5), mode, x, y, size, radius);
             if (spot == null) continue;
             at(g, spot, () -> {
                 if (mark.death()) {
@@ -193,7 +266,7 @@ public final class MinimapRenderer {
         if (!RadarSettings.onMinimap()) return;
         int head = RadarSettings.size();
         for (Radar.Spot creature : Radar.around()) {
-            float[] spot = spot(view.x(creature.x()), view.y(creature.z()), MinimapSettings.Marks.INSIDE, x, y, size, radius);
+            float[] spot = spot(view.at(creature.x(), creature.z()), MinimapSettings.Marks.INSIDE, x, y, size, radius);
             if (spot != null) at(g, spot, () -> MobIcons.draw(g, creature, head));
         }
     }
@@ -202,7 +275,7 @@ public final class MinimapRenderer {
         var mode = MinimapSettings.players();
         if (mode == MinimapSettings.Marks.OFF) return;
         for (MapBridge.Other other : MapBridge.others(layer)) {
-            float[] spot = spot(view.x(other.x()), view.y(other.z()), mode, x, y, size, radius);
+            float[] spot = spot(view.at(other.x(), other.z()), mode, x, y, size, radius);
             if (spot == null) continue;
             at(g, spot, () -> {
                 g.fill(-5, -5, 5, 5, 0xFF000000);
@@ -214,9 +287,11 @@ public final class MinimapRenderer {
 
     /** Du selbst: ein Pfeil in Blickrichtung (Norden ist oben). */
     private static void arrow(GuiGraphicsExtractor g, View view, float yaw, double blockX, double blockZ, ScreenRectangle bounds) {
-        double angle = Math.toRadians(yaw);
+        // Dreht sich die Karte, zeigt der Pfeil immer nach oben.
+        double angle = view.turn() == 0 ? Math.toRadians(yaw) : Math.PI;
         float dx = (float) -Math.sin(angle), dy = (float) Math.cos(angle);
-        float x = view.x(blockX), y = view.y(blockZ);
+        float[] here = view.at(blockX, blockZ);
+        float x = here[0], y = here[1];
         triangle(g, x, y, dx, dy, 6, 4.2f, 0xFF101010, bounds);
         triangle(g, x, y, dx, dy, 4.6f, 2.8f, 0xFFFFFFFF, bounds);
     }
@@ -228,14 +303,29 @@ public final class MinimapRenderer {
                 color, bounds);
     }
 
-    private static void coords(GuiGraphicsExtractor g, Font font, float x, float y, float size) {
-        var pos = Minecraft.getInstance().player.blockPosition();
-        String words = pos.getX() + " " + pos.getY() + " " + pos.getZ();
-        int w = font.width(words) + 6;
-        int left = Math.max(2, Math.min(g.guiWidth() - w - 2, Math.round(x + size / 2) - w / 2));
+    /** Unter der Minimap: Koordinaten, Biom, Licht und Uhrzeit, je nach Wahl. Passt es unten nicht, stehen sie darüber. */
+    private static void lines(GuiGraphicsExtractor g, Minecraft mc, float x, float y, float size) {
+        List<String> words = new ArrayList<>();
+        var pos = mc.player.blockPosition();
+        if (MinimapSettings.coords()) words.add(pos.getX() + " " + pos.getY() + " " + pos.getZ());
+        if (MinimapSettings.biome() && mc.level != null) {
+            mc.level.getBiome(pos).unwrapKey().ifPresent(key -> words.add(Component.translatable(Util.makeDescriptionId("biome", key.identifier())).getString()));
+        }
+        if (MinimapSettings.light() && mc.level != null) {
+            words.add(Component.translatable("milosmap_minimap.light_line", mc.level.getBrightness(LightLayer.BLOCK, pos),
+                    mc.level.getBrightness(LightLayer.SKY, pos)).getString());
+        }
+        if (MinimapSettings.clock() && mc.level != null) words.add(DayNightFeature.clock(mc.level.getOverworldClockTime()));
+        if (words.isEmpty()) return;
         int top = Math.round(y + size) + 2;
-        if (top + 11 > g.guiHeight()) top = Math.round(y) - 12;
-        g.fill(left, top, left + w, top + 11, 0xA0101820);
-        g.text(font, words, left + 3, top + 2, 0xFFFFFFFF);
+        if (top + words.size() * 12 > g.guiHeight()) top = Math.round(y) - words.size() * 12;
+        Font font = mc.font;
+        for (String line : words) {
+            int w = font.width(line) + 6;
+            int left = Math.max(2, Math.min(g.guiWidth() - w - 2, Math.round(x + size / 2) - w / 2));
+            g.fill(left, top, left + w, top + 11, 0xA0101820);
+            g.text(font, line, left + 3, top + 2, 0xFFFFFFFF);
+            top += 12;
+        }
     }
 }

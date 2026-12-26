@@ -37,17 +37,17 @@ final class WorldMarkers {
             List<Marks.Mark> marks = new ArrayList<>();
             if (waypoints) {
                 for (Marks.Mark mark : Marks.in(dimension)) {
-                    if (!mark.death() && (active == null || active.equals(mark.set()))) marks.add(mark);
+                    if (!mark.death() && (active == null || mark.set().isEmpty() || active.equals(mark.set()))) marks.add(mark);
                 }
             }
             if (deaths) marks.addAll(Marks.deaths(dimension));
             return marks;
-        }, dimension, waypoints, deaths, active, Marks.testing(), io.github.josuam.milosmap.ServerRules.revision(), Members.objects().revision(), Members.world(), Members.role());
+        }, dimension, waypoints, deaths, active, Marks.testing(), io.github.josuam.milosmap.ServerRules.revision(), Members.objects().revision(), Members.world(), Members.role(), OwnPointsFeature.revision(), OwnPointsFeature.points());
     }
 
     static void draw(GuiGraphicsExtractor g) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || !Waypoints.connected() && !Marks.testing()) return;
+        if (mc.player == null || mc.level == null) return;
         String dimension = Waypoints.dimension();
         if (dimension == null) return;
         List<Marks.Mark> marks = shown(dimension);

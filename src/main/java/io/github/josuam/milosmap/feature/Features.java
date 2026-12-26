@@ -24,7 +24,7 @@ public final class Features {
     private static final List<Feature> ALL = List.of(new TeamCommands(), new Waypoints(), new ReportFeature(), new FriendsFeature(),
             new InboxFeature(), new DrawingFeature(), new DayNightFeature(), new TaskFeature(),
             new TrailFeature(), new HelpFeature(), new MinimapFeature(), new StatsFeature(),
-            new io.github.josuam.milosmap.radar.RadarFeature());
+            new io.github.josuam.milosmap.radar.RadarFeature(), new io.github.josuam.milosmap.xaero.XaeroOffer(), new io.github.josuam.milosmap.waypoints.OwnPointsFeature());
 
     private Features() {}
 

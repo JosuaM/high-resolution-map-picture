@@ -31,6 +31,11 @@ public class MilosMapClientTest implements FabricClientGameTest {
             RadarScene.run(ctx);
             return;
         }
+        // Nur Minimap-Zusätze, eigene Wegpunkte und die Xaero-Frage: -Pextras.
+        if (System.getProperty("milosmap.extras") != null) {
+            ExtrasScene.run(ctx);
+            return;
+        }
         if (System.getProperty("milosmap.vergleich") != null) {
             XaeroScene.run(ctx);
             return;
@@ -349,6 +354,7 @@ public class MilosMapClientTest implements FabricClientGameTest {
         MeldungScene.run(ctx);
         MinimapScene.run(ctx);
         RadarScene.run(ctx);
+        ExtrasScene.run(ctx);
         StatsScene.run(ctx);
     }
 

@@ -191,6 +191,10 @@ tasks.register('namenPruefen') {
     }
 }
 tasks.named('check') { dependsOn 'namenPruefen' }
+// -Pextras: nur die Szene mit Drehen, Gitter, Zeilen und eigenen Wegpunkten.
+if (hasProperty('extras')) {
+    tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'milosmap.extras', 'true' }
+}
 // -Pradar: nur die Spieltest-Szene mit den Kreaturen.
 if (hasProperty('radar')) {
     tasks.matching { it.name == 'runClientGameTest' }.configureEach { systemProperty 'milosmap.radar', 'true' }

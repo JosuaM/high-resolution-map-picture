@@ -328,5 +328,10 @@
   "milos_map.rules.items": "Gegenstände",
   "milos_map.rules.cave": "Höhlenansicht",
   "milos_map.rules.waypoints": "Wegpunkte",
-  "milos_map.rules.players": "Spieler auf der Karte"
+  "milos_map.rules.players": "Spieler auf der Karte",
+  "milos_map.xaero.offer": "Von diesem Server gibt es schon eine Xaero-Karte. In Milo’s Map übernehmen? Deine Karte wird dadurch größer.",
+  "milos_map.xaero.offer.yes": "Importieren",
+  "milos_map.xaero.offer.no": "Nicht jetzt",
+  "milos_map.xaero.offer.later": "In Ordnung. Du kannst sie später in den Bild-Einstellungen oder mit /map xaeroimport holen.",
+  "milos_map.rules.slime": "Schleim-Chunks"
 }

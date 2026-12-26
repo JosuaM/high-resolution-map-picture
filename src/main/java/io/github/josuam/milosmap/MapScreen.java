@@ -1428,6 +1428,7 @@ public final class MapScreen extends CompatScreen implements MapView, MapSearch.
         if (!dragged) {
             entries.add("copy", Component.translatable("milos_map.menu.copy"),
                     () -> Minecraft.getInstance().keyboardHandler.setClipboard(point.blockX() + " " + point.blockZ()));
+            io.github.josuam.milosmap.waypoints.OwnPointsFeature.addMenu(entries, point, this);
         }
         if (!dragged && Members.member()) {
             entries.add("share", Component.translatable("milos_map.menu.share"), () -> {

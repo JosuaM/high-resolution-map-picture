@@ -55,5 +55,20 @@
   "milosmap_waypoints.in_world_tip": "Markierung mit Name und Entfernung in der Welt",
   "milosmap_waypoints.active_tip": "Nur dieses Set im Spiel zeigen",
   "milosmap_waypoints.state.live": "In Xaero, läuft live mit",
-  "milosmap_waypoints.state.fetched": "In Xaero (bleibt, wie es ist)"
+  "milosmap_waypoints.state.fetched": "In Xaero (bleibt, wie es ist)",
+  "milosmap_waypoints.own.death": "Tod",
+  "milosmap_waypoints.own.died": "Todespunkt gemerkt: %s",
+  "milosmap_waypoints.own.point": "Punkt",
+  "milosmap_waypoints.own.added": "Wegpunkt „%s“ bei %s. Liste: /map point",
+  "milosmap_waypoints.own.removed": "„%s“ gelöscht.",
+  "milosmap_waypoints.own.failed": "Der Wegpunkt ließ sich nicht speichern.",
+  "milosmap_waypoints.own.forbidden": "Dieser Server erlaubt keine Wegpunkte.",
+  "milosmap_waypoints.own.none": "Noch keine eigenen Punkte. Taste J setzt einen.",
+  "milosmap_waypoints.own.delete": "Löschen",
+  "milosmap_waypoints.own.menu_add": "Eigener Wegpunkt hier",
+  "milosmap_waypoints.own.menu_delete": "„%s“ löschen",
+  "milosmap_waypoints.own.deaths_on": "Todespunkte werden gemerkt.",
+  "milosmap_waypoints.own.deaths_off": "Todespunkte werden nicht mehr gemerkt.",
+  "milosmap_waypoints.own.help": "/map point – eigene Wegpunkte (add, remove, deaths)",
+  "key.milosmap_waypoints.add": "Wegpunkt hier setzen"
 }

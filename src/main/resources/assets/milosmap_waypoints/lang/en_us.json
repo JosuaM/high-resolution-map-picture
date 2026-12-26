@@ -55,5 +55,20 @@
   "milosmap_waypoints.in_world_tip": "A mark with name and distance in the world",
   "milosmap_waypoints.active_tip": "Show only this set in the world",
   "milosmap_waypoints.state.live": "In Xaero, updates live",
-  "milosmap_waypoints.state.fetched": "In Xaero (stays as it is)"
+  "milosmap_waypoints.state.fetched": "In Xaero (stays as it is)",
+  "milosmap_waypoints.own.death": "Death",
+  "milosmap_waypoints.own.died": "Death point kept: %s",
+  "milosmap_waypoints.own.point": "Point",
+  "milosmap_waypoints.own.added": "Waypoint “%s” at %s. List: /map point",
+  "milosmap_waypoints.own.removed": "“%s” deleted.",
+  "milosmap_waypoints.own.failed": "The waypoint could not be saved.",
+  "milosmap_waypoints.own.forbidden": "This server does not allow waypoints.",
+  "milosmap_waypoints.own.none": "No own points yet. Key J sets one.",
+  "milosmap_waypoints.own.delete": "Delete",
+  "milosmap_waypoints.own.menu_add": "Own waypoint here",
+  "milosmap_waypoints.own.menu_delete": "Delete “%s”",
+  "milosmap_waypoints.own.deaths_on": "Death points are kept.",
+  "milosmap_waypoints.own.deaths_off": "Death points are no longer kept.",
+  "milosmap_waypoints.own.help": "/map point – own waypoints (add, remove, deaths)",
+  "key.milosmap_waypoints.add": "Set a waypoint here"
 }

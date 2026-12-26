@@ -69,6 +69,12 @@ A client-side [Fabric](https://fabricmc.net/) mod for Minecraft Java Edition. It
 
 Everything with rectangles, pictures, heights, gaps, layers and the network display is in the panel instead of commands. `/map team …` for managing a map is only suggested and run while the connected map server recognises you as its owner or a team member; `/map team discover on` allows members to find the current world automatically and `/map team discover off` stops that again. An incomplete or unknown command is answered by the mod with the matching help.
 
+## Minimap extras, own waypoints, Xaero import
+
+- **Minimap** (`/map minimap`, then “More …”): rotate with your view, chunk grid, slime chunks (on servers enter the seed with `/map seed <number>`), biome, light level and time below it. Hold **H** to enlarge it.
+- **Own waypoints and death points** work without a map server and stay on your computer: key **J**, right click on the map, or `/map point`.
+- **Xaero:** the first time you join a server for which Xaero's World Map already has a map, the mod asks in chat whether to import it (overworld surface; only fills what your map has never seen).
+
 ## Creatures
 
 Monsters, animals, villagers and (optionally) items around you appear on the map and minimap with their faces, always smaller than player heads. `/map creatures` turns kinds on or off, switches between heads and dots and sets size and height range. Players are not part of this: they only appear if they share their location.
@@ -86,13 +92,14 @@ Send players a **system message** (a plugin, function, command block or console 
 | `milonocave` | the view below a ceiling and height slices |
 | `milonowaypoints` | waypoints, death points and markers in the world |
 | `milonoplayers` | other players on the map |
-| `milofair` | creatures and cave view |
+| `milonoslime` | slime chunks |
+| `milofair` | creatures, cave view and slime chunks |
 | `milonetherfair` | allows the cave view in the Nether despite the above |
 | `miloreset` | allows everything again |
 
 Example (no radar): `/tellraw @a {text:"§m§i§l§o§n§o§r§a§d§a§r"}`
 
-Xaero's codes (`fairxaero`, `nominimap`, `resetxaero`, `…netherisfair`) and Xaero's status effects are honoured too, so servers that already restrict Xaero restrict Milo’s Map the same way. This relies on the client: it keeps honest players fair, it cannot stop a modified one.
+Xaero's codes (`fairxaero`, `nominimap`, `resetxaero`, `…netherisfair`) and Xaero's status effects are honoured too, so servers that already restrict Xaero restrict Milo’s Map the same way. This relies on the client: it keeps honest players fair, it cannot stop a modified one (see [Disclaimer](#disclaimer)).
 
 ## What it records
 
@@ -132,6 +139,16 @@ Minecraft Java 26.4.1 (Fabric Loader 0.20.0 or newer), Fabric API and Java 25. C
 ```
 
 The jar ends up in `build/libs/`. The core (`io.github.josuam.milosmap.core`) needs no Minecraft classes and has a self test: `./gradlew selfTest`.
+
+## Disclaimer
+
+Milo’s Map is free software and comes **“as is”, without any warranty**. To the extent the law allows, the author is not liable for damage or other consequences of using it, including lost data or a ban from a Minecraft server.
+
+- **You are responsible for following the rules of the server you play on.** Check whether maps, radar and cave views are allowed there.
+- The server switches above only work with the unmodified mod. **The source is open, so anyone can change or remove them.** The author has no control over modified copies and is not responsible for them.
+- Not affiliated with Mojang, Microsoft or Xaero.
+
+*Deutsch:* Nutzung auf eigene Gefahr, ohne Gewähr. Für die Regeln des Servers ist jeder Spieler selbst verantwortlich. Für veränderte Kopien der Mod haftet der Autor nicht. Die gesetzliche Haftung bei Vorsatz und grober Fahrlässigkeit bleibt unberührt.
 
 ## License
 

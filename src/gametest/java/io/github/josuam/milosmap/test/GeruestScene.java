@@ -101,7 +101,7 @@ final class GeruestScene {
         Settings.selection = before.clone();
         double x = width / 2.0, y = height / 2.0 + 20;
         click(ctx, InputConstants.MOUSE_BUTTON_RIGHT, x, y);
-        if (!entries(ctx).equals(List.of("copy"))) throw new AssertionError("Right click menu: " + entries(ctx));
+        if (!entries(ctx).equals(List.of("copy", "own_add"))) throw new AssertionError("Right click menu: " + entries(ctx));
         if (!java.util.Arrays.equals(Settings.selection, before)) throw new AssertionError("A right click changed the selection");
         ctx.takeScreenshot("geruest-menu");
         String clipboard = ctx.computeOnClient(mc -> mc.keyboardHandler.getClipboard());

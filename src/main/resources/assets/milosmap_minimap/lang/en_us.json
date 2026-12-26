@@ -17,5 +17,17 @@
   "milosmap_minimap.help": "/map minimap – set up the minimap (N on/off, arrow up/down zoom)",
   "key.milosmap_minimap.toggle": "Minimap on/off",
   "key.milosmap_minimap.zoom_in": "Minimap zoom in",
-  "key.milosmap_minimap.zoom_out": "Minimap zoom out"
+  "key.milosmap_minimap.zoom_out": "Minimap zoom out",
+  "milosmap_minimap.more": "More …",
+  "milosmap_minimap.rotate": "Rotate: %s",
+  "milosmap_minimap.grid": "Chunk grid: %s",
+  "milosmap_minimap.slime": "Slime chunks: %s",
+  "milosmap_minimap.biome": "Biome: %s",
+  "milosmap_minimap.light": "Light: %s",
+  "milosmap_minimap.clock": "Time: %s",
+  "milosmap_minimap.light_line": "Light %s · Sky %s",
+  "milosmap_minimap.seed.usage": "/map seed <number> stores the seed of this world for slime chunks, /map seed off forgets it.",
+  "milosmap_minimap.seed.saved": "Seed saved, slime chunks are on.",
+  "milosmap_minimap.seed.off": "Seed forgotten.",
+  "key.milosmap_minimap.enlarge": "Enlarge minimap (hold)"
 }

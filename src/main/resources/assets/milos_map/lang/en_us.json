@@ -328,5 +328,10 @@
   "milos_map.rules.items": "items",
   "milos_map.rules.cave": "cave view",
   "milos_map.rules.waypoints": "waypoints",
-  "milos_map.rules.players": "players on the map"
+  "milos_map.rules.players": "players on the map",
+  "milos_map.xaero.offer": "Xaero already has a map of this server. Import it into Milo’s Map? Your map gets bigger.",
+  "milos_map.xaero.offer.yes": "Import",
+  "milos_map.xaero.offer.no": "Not now",
+  "milos_map.xaero.offer.later": "Okay. You can import it later in the picture settings or with /map xaeroimport.",
+  "milos_map.rules.slime": "Slime chunks"
 }

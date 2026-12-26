@@ -22,6 +22,8 @@ public final class MinimapScreen extends CompatScreen {
     private static final int W = 130, H = 20, GAP = 4;
 
     private final Screen back;
+    /** Die zweite Seite mit Drehen, Gitter und den Zeilen darunter. */
+    private boolean more;
     private boolean dragging;
     private double grabX, grabY;
     private int top, middle;
@@ -42,6 +44,22 @@ public final class MinimapScreen extends CompatScreen {
         int left = middle - W - GAP / 2, right = middle + GAP / 2;
         top = Math.max(24, height / 2 - (7 * (H + GAP)) / 2);
         int row = top;
+        if (more) {
+            toggle(left, row, "milosmap_minimap.rotate", MinimapSettings::rotate, () -> MinimapSettings.rotate(!MinimapSettings.rotate()));
+            toggle(right, row, "milosmap_minimap.grid", MinimapSettings::grid, () -> MinimapSettings.grid(!MinimapSettings.grid()));
+            row += H + GAP;
+            toggle(left, row, "milosmap_minimap.slime", MinimapSettings::slime, () -> MinimapSettings.slime(!MinimapSettings.slime()));
+            toggle(right, row, "milosmap_minimap.biome", MinimapSettings::biome, () -> MinimapSettings.biome(!MinimapSettings.biome()));
+            row += H + GAP;
+            toggle(left, row, "milosmap_minimap.light", MinimapSettings::light, () -> MinimapSettings.light(!MinimapSettings.light()));
+            toggle(right, row, "milosmap_minimap.clock", MinimapSettings::clock, () -> MinimapSettings.clock(!MinimapSettings.clock()));
+            row = top + 5 * (H + GAP);
+            button(middle - W / 2, row, text("gui.back"), () -> {
+                more = false;
+                rebuildWidgets();
+            });
+            return;
+        }
         toggle(left, row, "milosmap_minimap.on", MinimapSettings::on, () -> MinimapSettings.on(!MinimapSettings.on()));
         slider(right, row, () -> text("milosmap_minimap.size", MinimapSettings.size()),
                 share(MinimapSettings.size(), MinimapSettings.SIZE_LEAST, MinimapSettings.SIZE_MOST),
@@ -67,7 +85,11 @@ public final class MinimapScreen extends CompatScreen {
             rebuildWidgets();
         });
         row += H + GAP;
-        button(middle - W / 2, row, text("milosmap_radar.settings"), () -> Minecraft.getInstance().setScreenAndShow(new RadarScreen(this)));
+        button(left, row, text("milosmap_radar.settings"), () -> Minecraft.getInstance().setScreenAndShow(new RadarScreen(this)));
+        button(right, row, text("milosmap_minimap.more"), () -> {
+            more = !more;
+            rebuildWidgets();
+        });
         row += H + GAP;
         button(middle - W / 2, row, text("gui.done"), this::onClose);
     }
@@ -157,7 +179,7 @@ public final class MinimapScreen extends CompatScreen {
     @Override
     public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
         if (!dragging) return super.mouseDragged(e, dx, dy);
-        int size = area()[2], extra = MinimapSettings.coords() ? 12 : 0;
+        int size = area()[2], extra = MinimapRenderer.extra();
         MinimapSettings.place((e.x() - grabX - 4) / Math.max(1, width - size - 8), (e.y() - grabY - 4) / Math.max(1, height - size - extra - 8));
         return true;
     }

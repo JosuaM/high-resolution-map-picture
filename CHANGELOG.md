@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.41.0
+**Großes Update**
+
+- Beim ersten Betreten eines Servers fragt die Mod, ob sie Xaeros Karte übernehmen soll, falls es eine gibt.
+- Die Minimap kann sich mit der Blickrichtung drehen; mit gehaltener Taste H wird sie groß.
+- Eigene Wegpunkte (Taste J, Rechtsklick auf die Karte, /map point) und Todespunkte, auch ohne Kartenserver.
+- Auf Wunsch Chunk-Gitter, Schleim-Chunks (auf Servern mit /map seed) sowie Biom, Lichtstufe und Uhrzeit unter der Minimap.
+
 ## 0.40.0
 **Großes Update**
 

@@ -13,7 +13,7 @@ import net.minecraft.network.chat.Component;
  * Spieler selbst können kein Farbzeichen senden, und Spielerchat wird nicht gelesen. Gilt bis zum nächsten Weltbeitritt.
  */
 public final class ServerRules {
-    public enum Block { MAP, MINIMAP, RADAR, MONSTERS, ANIMALS, VILLAGERS, ITEMS, CAVE, WAYPOINTS, PLAYERS }
+    public enum Block { MAP, MINIMAP, RADAR, MONSTERS, ANIMALS, VILLAGERS, ITEMS, CAVE, WAYPOINTS, PLAYERS, SLIME }
 
     /** Der Stand aus den Nachrichten. */
     public static final class State {
@@ -56,7 +56,8 @@ public final class ServerRules {
         if (has(message, "milonocave")) add(state, Block.CAVE);
         if (has(message, "milonowaypoints")) add(state, Block.WAYPOINTS);
         if (has(message, "milonoplayers")) add(state, Block.PLAYERS);
-        if (has(message, "milofair") || has(message, "fairxaero")) add(state, Block.RADAR, Block.CAVE);
+        if (has(message, "milonoslime")) add(state, Block.SLIME);
+        if (has(message, "milofair") || has(message, "fairxaero")) add(state, Block.RADAR, Block.CAVE, Block.SLIME);
         if (has(message, "milonetherfair") || has(message, "xaerommnetherisfair") || has(message, "xaerowmnetherisfair")) state.netherFair = true;
         return !before.equals(state.blocked) || fair != state.netherFair;
     }

@@ -29,7 +29,7 @@ public final class MinimapSelfTest {
         ServerRules.State state = new ServerRules.State();
         check(!ServerRules.apply(state, "Willkommen \u00a7aauf dem Server"), "ordinary colors change nothing");
         check(ServerRules.apply(state, ServerRules.code("fairxaero")) && state.blocked.equals(java.util.Set.of(ServerRules.Block.RADAR,
-                ServerRules.Block.CAVE)), "Xaero's fair play");
+                ServerRules.Block.CAVE, ServerRules.Block.SLIME)), "Xaero's fair play");
         check(ServerRules.code("nominimap").equals("\u00a7n\u00a7o\u00a7m\u00a7i\u00a7n\u00a7i\u00a7m\u00a7a\u00a7p"), "the code of a word");
         check(ServerRules.apply(state, "x" + ServerRules.code("miloreset") + ServerRules.code("milonowaypoints"))
                 && state.blocked.equals(java.util.Set.of(ServerRules.Block.WAYPOINTS)), "reset, then block");

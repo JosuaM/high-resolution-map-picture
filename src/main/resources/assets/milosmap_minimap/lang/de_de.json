@@ -17,5 +17,17 @@
   "milosmap_minimap.help": "/map minimap – Minimap einstellen (N an/aus, Pfeil hoch/runter Zoom)",
   "key.milosmap_minimap.toggle": "Minimap an/aus",
   "key.milosmap_minimap.zoom_in": "Minimap näher",
-  "key.milosmap_minimap.zoom_out": "Minimap weiter"
+  "key.milosmap_minimap.zoom_out": "Minimap weiter",
+  "milosmap_minimap.more": "Mehr …",
+  "milosmap_minimap.rotate": "Drehen: %s",
+  "milosmap_minimap.grid": "Chunk-Gitter: %s",
+  "milosmap_minimap.slime": "Schleim-Chunks: %s",
+  "milosmap_minimap.biome": "Biom: %s",
+  "milosmap_minimap.light": "Licht: %s",
+  "milosmap_minimap.clock": "Uhrzeit: %s",
+  "milosmap_minimap.light_line": "Licht %s · Himmel %s",
+  "milosmap_minimap.seed.usage": "/map seed <Zahl> trägt den Seed dieser Welt für die Schleim-Chunks ein, /map seed off vergisst ihn.",
+  "milosmap_minimap.seed.saved": "Seed gespeichert, Schleim-Chunks sind an.",
+  "milosmap_minimap.seed.off": "Seed vergessen.",
+  "key.milosmap_minimap.enlarge": "Minimap vergrößern (halten)"
 }
